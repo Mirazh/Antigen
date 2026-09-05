@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" height="300">
+<title>Антиген · палитра направления sketchbook</title>
+<style>
+.hw{font-family:Caveat, 'Comic Sans MS', 'Bradley Hand', cursive;fill:#2B2B2B}
+.t{font-family:'IBM Plex Sans', 'Atkinson Hyperlegible', system-ui, Arial, sans-serif;fill:#2B2B2B}
+.m{font-family:'JetBrains Mono', Menlo, monospace;fill:#2B2B2B}
+.cap{font-family:'IBM Plex Sans', 'Atkinson Hyperlegible', system-ui, Arial, sans-serif;font-weight:600;font-size:11px;fill:#2B2B2B;fill-opacity:0.62;letter-spacing:0.7px}
+.id{font-family:'JetBrains Mono', Menlo, monospace;font-size:11px;fill:#2B2B2B;fill-opacity:0.55}
+</style>
+<defs><pattern id="paper" width="23" height="19" patternUnits="userSpaceOnUse"><circle cx="4" cy="5" r="0.6" fill="#8C7B5E" opacity="0.13"/><circle cx="15" cy="12" r="0.5" fill="#8C7B5E" opacity="0.11"/></pattern><pattern id="hred" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#C4432B" stroke-width="1.6" opacity="0.55"/></pattern><pattern id="hsig" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#8E6BC1" stroke-width="1.3" opacity="0.4"/></pattern></defs>
+<rect width="800" height="300" fill="#F4ECD8"/>
+<rect width="800" height="300" fill="url(#paper)"/>
+<path d="M9,0 L8.7,20 L8.4,40 L8.3,60 L7.9,80 L8.4,100 L8,120 L10.1,140 L9.1,160 L7.9,180 L8.6,200 L8,220 L9.9,240 L9.1,260 L9.6,280 L9,300" fill="none" stroke="#C4432B" stroke-width="1.4" opacity="0.35"/>
+<text x="22" y="24" class="hw" font-size="21">Антиген · палитра <tspan class="id">sketchbook</tspan> · «Тетрадь биолога»</text>
+<path d="M25,37 L55,36.4 L85,36.4 L115,37 L114.6,65 L115,93 L85,92.4 L55,92.8 L25,93 L24.7,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M22,34 L52,33.8 L82,34.1 L112,34 L111.7,62 L112,90 L82,90.1 L52,89.9 L22,90 L21.7,62 Z" fill="#F4ECD8" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="22" y="108" class="m" font-size="12">#F4ECD8</text>
+<text x="22" y="123" class="t" font-size="12">Фон (бумага)</text>
+<path d="M125,37 L155,37.4 L185,37 L215,37 L215.7,65 L215,93 L185,92.9 L155,93.5 L125,93 L125.1,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M122,34 L152,34.2 L182,33.8 L212,34 L212.1,62 L212,90 L182,90.5 L152,89.4 L122,90 L121.5,62 Z" fill="#EADFC4" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="122" y="108" class="m" font-size="12">#EADFC4</text>
+<text x="122" y="123" class="t" font-size="12">Ткань</text>
+<path d="M225,37 L255,37.5 L285,37.5 L315,37 L315.7,65 L315,93 L285,92.3 L255,92.4 L225,93 L225.6,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M222,34 L252,33.6 L282,34 L312,34 L312.7,62 L312,90 L282,90.1 L252,90.8 L222,90 L221.6,62 Z" fill="#2B4C8C" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="222" y="108" class="m" font-size="12">#2B4C8C</text>
+<text x="222" y="123" class="t" font-size="12">Союзник</text>
+<path d="M325,37 L355,36.2 L385,36.4 L415,37 L414.2,65 L415,93 L385,93.5 L355,93.8 L325,93 L324.3,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M322,34 L352,33.8 L382,33.6 L412,34 L412,62 L412,90 L382,90.2 L352,90.8 L322,90 L322.8,62 Z" fill="#C4432B" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="322" y="108" class="m" font-size="12">#C4432B</text>
+<text x="322" y="123" class="t" font-size="12">Враг</text>
+<path d="M425,37 L455,37.6 L485,36.8 L515,37 L514.6,65 L515,93 L485,93.4 L455,93.2 L425,93 L425.7,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M422,34 L452,34.5 L482,33.2 L512,34 L512.3,62 L512,90 L482,90.4 L452,89.5 L422,90 L422.7,62 Z" fill="#9C1C1C" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="422" y="108" class="m" font-size="12">#9C1C1C</text>
+<text x="422" y="123" class="t" font-size="12">Опасность</text>
+<path d="M525,37 L555,37.5 L585,36.1 L615,37 L615.3,65 L615,93 L585,93.1 L555,93.4 L525,93 L525.9,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M522,34 L552,34 L582,33.4 L612,34 L611.5,62 L612,90 L582,90.7 L552,89.8 L522,90 L521.7,62 Z" fill="#2B2B2B" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="522" y="108" class="m" font-size="12">#2B2B2B</text>
+<text x="522" y="123" class="t" font-size="12">UI / текст</text>
+<path d="M625,37 L655,37.2 L685,37.7 L715,37 L715.4,65 L715,93 L685,92.7 L655,93 L625,93 L625.1,65 Z" fill="#2B2B2B" fill-opacity="0.16"/>
+<path d="M622,34 L652,33.4 L682,34.4 L712,34 L712.5,62 L712,90 L682,89.3 L652,89.3 L622,90 L622,62 Z" fill="#E0A100" stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.7"/>
+<text x="622" y="108" class="m" font-size="12">#E0A100</text>
+<text x="622" y="123" class="t" font-size="12">Акцент</text>
+<path d="M724,34 L752,33.9 L780,34 L779.8,62 L780,90 L752,90.6 L724,90 L724.1,62 Z" fill="#8C7B5E" stroke="#2B2B2B" stroke-width="1.4" stroke-linejoin="round" stroke-opacity="0.6"/>
+<text x="780" y="108" text-anchor="end" class="m" font-size="12">#8C7B5E</text>
+<text x="780" y="123" text-anchor="end" class="t" font-size="12">Штрих стенки</text>
+<text x="780" y="136" text-anchor="end" class="id">производный</text>
+<text x="22" y="150" class="cap">СЕМАНТИЧЕСКИЙ СЛОЙ · ТИП УРОНА = ЦВЕТ = ФОРМА ЭФФЕКТА</text>
+<path d="M22,158 L33,158.5 L44,158 L44.4,169 L44,180 L33,180.6 L22,180 L22.6,169 Z" fill="#6B7A8C" stroke="#2B2B2B" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+<text x="50" y="168" class="m" font-size="11">#6B7A8C</text>
+<text x="50" y="182" class="t" font-size="11" fill-opacity="0.65">kinetic · фагоцитоз</text>
+<path d="M156,158 L167,158 L178,158 L177.5,169 L178,180 L167,180.3 L156,180 L155.8,169 Z" fill="#E0A100" stroke="#2B2B2B" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+<text x="184" y="168" class="m" font-size="11">#E0A100</text>
+<text x="184" y="182" class="t" font-size="11" fill-opacity="0.65">oxidative · огонь</text>
+<path d="M292,158 L303,158.3 L314,158 L313.7,169 L314,180 L303,180.4 L292,180 L292.4,169 Z" fill="#3F9A4A" stroke="#2B2B2B" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+<text x="320" y="168" class="m" font-size="11">#3F9A4A</text>
+<text x="320" y="182" class="t" font-size="11" fill-opacity="0.65">enzymatic · кислота</text>
+<path d="M428,158 L439,157.7 L450,158 L450.5,169 L450,180 L439,180.1 L428,180 L428.5,169 Z" fill="#8E6BC1" stroke="#2B2B2B" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.6"/>
+<text x="456" y="168" class="m" font-size="11">#8E6BC1</text>
+<text x="456" y="182" class="t" font-size="11" fill-opacity="0.65">signal · замедление</text>
+<path d="M586,142 L610.5,142.4 L635,142 L659.5,142.8 L684,141.7 L708.5,141.9 L733,142.4 L757.5,141.7 L782,142 L782.5,172 L782,202 L757.5,201.3 L733,201.4 L708.5,201.5 L684,201.4 L659.5,201.5 L635,202.6 L610.5,202.4 L586,202 L586.5,172 Z" fill="none" stroke="#2B2B2B" stroke-width="1.3" stroke-opacity="0.35" stroke-linejoin="round"/>
+<g transform="translate(612,166)"><path d="M11.7,-4.3 Q12.8,0.1 11.8,4.1 Q10.8,8.1 6.4,10.1 Q1.9,12.1 -1.9,10.6 Q-5.7,9 -8.8,6.4 Q-11.8,3.8 -11.9,0 Q-12,-3.8 -9.2,-7.6 Q-6.4,-11.5 -1.9,-11.8 Q2.6,-12.1 6.6,-10.4 Q10.6,-8.7 11.7,-4.3 Z" fill="#FBF6E9" fill-opacity="0.9" stroke="#2B4C8C" stroke-width="2" stroke-linejoin="round"/><path d="M13.1,4.1 Q14,5.8 13.3,7.1 Q12.6,8.5 11.1,9.1 Q9.6,9.6 8.2,9.1 Q6.7,8.7 5.8,7.1 Q4.9,5.6 5.5,4 Q6.1,2.3 7.8,2 Q9.6,1.7 10.9,2.1 Q12.3,2.5 13.1,4.1 Z" fill="#FBF6E9" stroke="#2B4C8C" stroke-width="1.8"/><path d="M-5.5,3.9 Q-4.7,5.7 -5.6,7 Q-6.6,8.4 -8,9.4 Q-9.3,10.4 -11.1,9.7 Q-12.9,8.9 -13.5,7.3 Q-14.2,5.7 -13.3,4.2 Q-12.4,2.7 -10.9,2.1 Q-9.4,1.5 -7.8,1.9 Q-6.3,2.2 -5.5,3.9 Z" fill="#FBF6E9" stroke="#2B4C8C" stroke-width="1.8"/><path d="M4.1,-12.7 Q4.8,-11 3.8,-9.7 Q2.8,-8.4 1.5,-7.1 Q0.3,-5.9 -1.4,-7 Q-3,-8.1 -3.8,-9.5 Q-4.6,-10.8 -4,-12.4 Q-3.3,-14 -1.7,-14.4 Q-0.2,-14.9 1.6,-14.7 Q3.3,-14.5 4.1,-12.7 Z" fill="#FBF6E9" stroke="#2B4C8C" stroke-width="1.8"/><path d="M4.4,-0.6 Q4.7,1.3 4.2,2.6 Q3.7,3.9 2.3,4.8 Q0.9,5.7 -0.8,5.6 Q-2.5,5.6 -3.6,4.2 Q-4.8,2.8 -4.6,1 Q-4.4,-0.7 -3.6,-2.1 Q-2.9,-3.5 -1.1,-3.5 Q0.7,-3.5 2.4,-3 Q4.1,-2.4 4.4,-0.6 Z" fill="#2B4C8C" fill-opacity="0.55" stroke="#2B4C8C" stroke-width="1.1"/></g>
+<text x="612" y="196" text-anchor="middle" class="t" font-size="11" fill-opacity="0.65">башня</text>
+<g transform="translate(672,166)"><path d="M-9.8,2.1 Q-16.7,5.1 -18.6,4" fill="none" stroke="#2B4C8C" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/><path d="M-9.8,-2.1 Q-16.7,-1.1 -18.6,-4" fill="none" stroke="#2B4C8C" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/><path d="M9.2,-2.4 Q10.1,-0.1 9.3,2.5 Q8.6,5.1 7.2,6.7 Q5.8,8.4 3.7,9.1 Q1.6,9.9 -1.1,9.8 Q-3.9,9.7 -5.4,8.2 Q-6.9,6.8 -8.5,4.9 Q-10.1,3 -9.5,0.3 Q-8.9,-2.4 -8.3,-5 Q-7.6,-7.6 -5.5,-8.6 Q-3.4,-9.6 -1.4,-9.4 Q0.7,-9.2 3,-8.4 Q5.3,-7.6 6.8,-6.2 Q8.3,-4.8 9.2,-2.4 Z" fill="#C4432B" stroke="#2B4C8C" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.8,-1.4 Q6.7,0.4 6.5,1.9 Q6.3,3.5 5,4.8 Q3.7,6 2.1,6.4 Q0.5,6.8 -1.2,6.6 Q-2.9,6.5 -4,5.7 Q-5.1,4.8 -5.8,3.2 Q-6.5,1.5 -6.5,-0 Q-6.4,-1.5 -5.9,-2.9 Q-5.3,-4.2 -4,-5.3 Q-2.7,-6.4 -0.8,-6.7 Q1.1,-7 2.9,-6.6 Q4.6,-6.1 5.8,-4.7 Q7,-3.3 6.8,-1.4 Z" fill="none" stroke="#2B4C8C" stroke-width="1" opacity="0.8"/><line x1="-3.4" y1="4.3" x2="-6" y2="7.7" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><line x1="-4.7" y1="2.9" x2="-8.3" y2="5.2" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><line x1="-5.4" y1="1.1" x2="-9.6" y2="2" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><line x1="-5.4" y1="-0.8" x2="-9.7" y2="-1.4" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><line x1="-4.9" y1="-2.6" x2="-8.7" y2="-4.6" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><line x1="-3.7" y1="-4.1" x2="-6.6" y2="-7.3" stroke="#E0A100" stroke-width="1.7" stroke-linecap="round"/><path d="M4,-1.3 Q4.6,-0.1 4.4,1.1 Q4.3,2.4 3.1,3.5 Q1.9,4.5 0.7,4.4 Q-0.5,4.2 -1.5,3.8 Q-2.6,3.4 -3.5,2.5 Q-4.4,1.6 -4.5,0.1 Q-4.6,-1.3 -3.7,-2.3 Q-2.8,-3.4 -1.8,-3.9 Q-0.8,-4.3 0.4,-4.3 Q1.7,-4.3 2.6,-3.4 Q3.5,-2.4 4,-1.3 Z" fill="url(#hred)" stroke="#9C1C1C" stroke-width="0.9"/><circle r="1.6" fill="#9C1C1C" opacity="0.8"/></g>
+<text x="672" y="196" text-anchor="middle" class="t" font-size="11" fill-opacity="0.65">патоген</text>
+<path d="M710,152 L741,151.6 L772,152 L771.6,169 L772,186 L741,186.4 L710,186 L709.7,169 Z" fill="#2B2B2B" fill-opacity="0.14"/>
+<path d="M708,150 L739,150.2 L770,150 L769.3,167 L770,184 L739,184.5 L708,184 L707.4,167 Z" fill="#FBF6E9" stroke="#2B2B2B" stroke-width="1.3" stroke-opacity="0.6" stroke-linejoin="round"/>
+<polygon points="758,184 770,184 770,172" fill="#E7DBBE" stroke="#2B2B2B" stroke-width="1" stroke-opacity="0.5" stroke-linejoin="round"/>
+<rect x="712" y="155" width="32" height="3.5" rx="1" fill="#2B2B2B"/>
+<rect x="712" y="163" width="48" height="2" rx="1" fill="#2B2B2B" opacity="0.4"/>
+<rect x="712" y="168" width="38" height="2" rx="1" fill="#2B2B2B" opacity="0.4"/>
+<path d="M736,173 L750,172.5 L764,173 L764.3,177 L764,181 L750,181.2 L736,181 L736.4,177 Z" fill="none" stroke="#E0A100" stroke-width="1.4" stroke-opacity="0.85" stroke-linejoin="round"/>
+<text x="739" y="196" text-anchor="middle" class="t" font-size="11" fill-opacity="0.65">карточка</text>
+<text x="22" y="216" class="cap">ТИПОГРАФИКА · CAVEAT — ЗАГОЛОВКИ И ПОДПИСИ ОТ РУКИ · IBM PLEX SANS — ТЕКСТ · JETBRAINS MONO — ЧИСЛА</text>
+<text x="22" y="246" class="hw" font-size="26">Поколение 7 · кислотостойкость <tspan fill="#9C1C1C">+40%</tspan></text>
+<path d="M22,252 L42.5,253.1 L63,251.2 L83.5,251.9 L104,251 L124.5,251.5 L145,251.1 L165.5,251.7 L186,252.4 L206.5,253 L227,252.5 L247.5,250.9 L268,252.4 L288.5,251 L309,252.7 L329.5,251.5 L350,252 L370.5,251.5 L391,252.5 L411.5,252.6 L432,252" fill="none" stroke="#E0A100" stroke-width="2.4" stroke-opacity="0.55" stroke-linecap="round"/>
+<text x="22" y="270" class="t" font-size="13">Патогены эволюционируют против вашей обороны — карандаш, штриховка, неровный контур.</text>
+<text x="22" y="291" class="m" font-size="13">0123456789 · АТФ 162 · #3A7F19C2 · resist_enzymatic +0,40 · <tspan fill-opacity="0.6">complement.a1</tspan></text>
+</svg>
