@@ -78,7 +78,7 @@
 <text x="312" y="24" class="cap">ЯДРО</text>
 <rect x="312" y="36" width="160" height="12" rx="2" fill="#E4DCCB"/>
 <rect x="312" y="36" width="134" height="12" rx="2" fill="#B3261E"/>
-<text x="480" y="47" class="m s" font-size="13">84 / 100</text>
+<text x="480" y="47" class="m s" font-size="13">840 / 1000</text>
 <text x="576" y="24" class="cap">СИД</text>
 <text x="576" y="47" class="m" font-size="13">daily-2026-09-04</text>
 <text x="726" y="24" class="cap">РАЗНООБРАЗИЕ ЛИНИЙ</text>
@@ -88,7 +88,7 @@
 <rect x="836.5" y="36" width="8.5" height="12" fill="#D9532B" opacity="0.3"/>
 <text x="854" y="47" class="m" font-size="13">H = 1,6 / 2,0</text>
 <text x="1264" y="27" text-anchor="end" class="s" font-size="13">Кровеносное русло <tspan class="id">· bloodstream</tspan></text>
-<text x="1264" y="47" text-anchor="end" class="t mu" font-size="11">Вспышка · фаза: строительство → волна 10</text>
+<text x="1264" y="47" text-anchor="end" class="t mu" font-size="11">Вспышка · фаза: строительство → волна 9</text>
 <line x1="16" y1="64" x2="1264" y2="64" stroke="#1E2430" stroke-opacity="0.18" stroke-width="1"/>
 </g>
 <g id="field">
@@ -209,7 +209,7 @@
 <path d="M693,322 C690,300 712,297 722,302 C736,296 750,312 747,330 C750,350 730,359 716,354 C702,360 690,342 693,322 Z" fill="#B3261E" fill-opacity="0.22" stroke="#B3261E" stroke-width="2"/>
 <path d="M706,320 q8,-4 14,2 t14,4" fill="none" stroke="#B3261E" stroke-width="1.2" opacity="0.6"/>
 <path d="M704,336 q10,-3 16,3 t12,-2" fill="none" stroke="#B3261E" stroke-width="1.2" opacity="0.6"/>
-<text x="720" y="374" text-anchor="middle" class="lbl" fill="#B3261E">Ядро · 84</text>
+<text x="720" y="374" text-anchor="middle" class="lbl" fill="#B3261E">Ядро · 840</text>
 <polyline points="54.0,152.0 672.0,152.0 672.0,312.0 684,312.0" fill="none" stroke="#1F6FB2" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7"/>
 <polyline points="54.0,504.0 672.0,504.0 672.0,344.0 684,344.0" fill="none" stroke="#1F6FB2" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7"/>
 <polyline points="288.0,166.0 288.0,328 684,328" fill="none" stroke="#1F6FB2" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.45"/>
@@ -374,7 +374,7 @@
 </g>
 <g id="bottom">
 <line x1="16" y1="596" x2="1264" y2="596" stroke="#1E2430" stroke-opacity="0.18"/>
-<text x="16" y="616" class="cap">СТРОИТЕЛЬСТВО · ДО ВОЛНЫ 10</text>
+<text x="16" y="616" class="cap">СТРОИТЕЛЬСТВО · ДО ВОЛНЫ 9</text>
 <text x="16" y="648" class="m s" font-size="26">0:42</text>
 <text x="86" y="648" class="t mu" font-size="12">из 1:00</text>
 <rect x="16" y="660" width="300" height="8" rx="2" fill="#E4DCCB"/>
