@@ -1,0 +1,415 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+<title>Антиген · мокап игрового экрана · направление infographic</title>
+<style>
+.h{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:700;fill:#1E2430}
+.s{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;fill:#1E2430}
+.t{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:400;fill:#1E2430}
+.m{font-family:'IBM Plex Mono', Menlo, monospace;fill:#1E2430}
+.mu{fill:#1E2430;fill-opacity:0.62}
+.cap{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;font-size:11px;fill:#1E2430;fill-opacity:0.7;letter-spacing:0.6px}
+.lbl{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;font-size:11px;fill:#1E2430}
+.id{font-family:'IBM Plex Mono', Menlo, monospace;font-size:11px;fill:#1E2430;fill-opacity:0.6}
+.lead{stroke:#1E2430;stroke-width:0.8;stroke-opacity:0.55;fill:none}
+</style>
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32,0 H0 V32" fill="none" stroke="#1E2430" stroke-width="0.6" opacity="0.10"/></pattern>
+<pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.9" fill="#1E2430" opacity="0.14"/></pattern>
+<pattern id="buildhatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#1E2430" stroke-width="0.5" opacity="0.06"/></pattern>
+<clipPath id="fieldclip"><rect x="16" y="72" width="768" height="512"/></clipPath>
+<g id="t-macrophage"><path d="M4.9,-9.9 A11.0,11.0 0 0 1 11.0,0.7 A5.0,5.0 0 1 1 6.1,9.1 A11.0,11.0 0 0 1 -6.1,9.1 A5.0,5.0 0 1 1 -11.0,0.7 A11.0,11.0 0 0 1 -4.9,-9.9 A5.0,5.0 0 1 1 4.9,-9.9 Z" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2" stroke-linejoin="round"/><ellipse cx="0" cy="1" rx="5" ry="3.5" fill="#1F6FB2"/></g>
+<g id="t-neutrophil"><circle r="13" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><path d="M-5,2 Q-2,-6 0,-4 Q2,-6 5,2" fill="none" stroke="#1F6FB2" stroke-width="2"/><circle cx="-5.5" cy="2" r="3.2" fill="#1F6FB2"/><circle cx="0" cy="-4" r="3.2" fill="#1F6FB2"/><circle cx="5.5" cy="2" r="3.2" fill="#1F6FB2"/></g>
+<g id="t-complement"><circle cx="-9" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="9" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="0" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle r="2" fill="#1F6FB2"/></g>
+<g id="t-mast_cell"><circle r="13" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="6.0" cy="0.0" r="1.7" fill="#1F6FB2"/><circle cx="4.2" cy="4.2" r="1.7" fill="#1F6FB2"/><circle cx="0.0" cy="6.0" r="1.7" fill="#1F6FB2"/><circle cx="-4.2" cy="4.2" r="1.7" fill="#1F6FB2"/><circle cx="-6.0" cy="0.0" r="1.7" fill="#1F6FB2"/><circle cx="-4.2" cy="-4.2" r="1.7" fill="#1F6FB2"/><circle cx="-0.0" cy="-6.0" r="1.7" fill="#1F6FB2"/><circle cx="4.2" cy="-4.2" r="1.7" fill="#1F6FB2"/><circle r="1.7" fill="#1F6FB2"/></g>
+<g id="p-wild"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-fire"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><line x1="4.9" y1="3.4" x2="7.8" y2="5.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="3.9" y1="4.6" x2="6.1" y2="7.3" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="2.5" y1="5.4" x2="4.0" y2="8.6" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="1.0" y1="5.9" x2="1.6" y2="9.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-0.5" y1="6.0" x2="-0.8" y2="9.5" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-2.1" y1="5.6" x2="-3.2" y2="8.9" stroke="#E39B1B" stroke-width="1.6"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-fire-burning"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><line x1="4.9" y1="3.4" x2="7.8" y2="5.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="3.9" y1="4.6" x2="6.1" y2="7.3" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="2.5" y1="5.4" x2="4.0" y2="8.6" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="1.0" y1="5.9" x2="1.6" y2="9.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-0.5" y1="6.0" x2="-0.8" y2="9.5" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-2.1" y1="5.6" x2="-3.2" y2="8.9" stroke="#E39B1B" stroke-width="1.6"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g><circle r="10" fill="#E39B1B" opacity="0.45"/><path d="M-6,-7 q1,-6 4,-8 q0,4 3,5 q1,-4 4,-5 q-1,7 3,9" fill="none" stroke="#E39B1B" stroke-width="1.6" stroke-linecap="round"/></g>
+<g id="p-runner"><circle cx="-13" cy="0" r="2.6" fill="#D9532B" opacity="0.45"/><circle cx="-16.5" cy="0" r="2.1" fill="#D9532B" opacity="0.28"/><circle cx="-19.5" cy="0" r="1.6" fill="#D9532B" opacity="0.14"/><path d="M-9,-4.5 q-5.7,1.8 -11.4,0.3" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,0 q-5.7,1.8 -11.4,3.0" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,4.5 q-5.7,-1.8 -11.4,-0.3" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-runner-slow"><circle cx="-13" cy="0" r="2.2" fill="#D9532B" opacity="0.3"/><path d="M-9,-4.5 q-5.7,1.8 -11.4,0.3" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,0 q-5.7,1.8 -11.4,3.0" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,4.5 q-5.7,-1.8 -11.4,-0.3" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-armor"><path d="M-12,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-12,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="13" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="8.8" fill="none" stroke="#1E2430" stroke-width="3.5" opacity="0.7"/><circle r="5.9" fill="#B3261E"/><circle r="2.1" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-swarm"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="p-avoid"><line x1="0" y1="-12" x2="0" y2="-30" stroke="#1E2430" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/><g transform="rotate(90)"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/></g><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g><circle r="2.6" fill="#FFFFFF"/><circle r="1.2" fill="#1E2430"/><g transform="translate(13,-13)"><circle r="6.5" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><path d="M-3.5,2.5 Q-3.5,-3 1.5,-3 L3.5,-3" fill="none" stroke="#1E2430" stroke-width="1.3"/><polygon points="1.5,-5 4.5,-3 1.5,-1" fill="#1E2430"/></g></g>
+<g id="p-burrow"><line x1="-12" y1="1" x2="-26" y2="1" stroke="#1E2430" stroke-width="3.5" stroke-linecap="round" opacity="0.28"/><g opacity="0.4"><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5" stroke-dasharray="2.5 2"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g><g transform="translate(13,-13)"><circle r="6.5" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><line x1="0" y1="-3.5" x2="0" y2="2.5" stroke="#1E2430" stroke-width="1.4"/><polygon points="-3,1 3,1 0,4.5" fill="#1E2430"/></g></g>
+<g id="p-leak"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g><circle r="15" fill="none" stroke="#B3261E" stroke-width="1.5" opacity="0.6"/><circle r="21" fill="none" stroke="#B3261E" stroke-width="1" opacity="0.3"/></g>
+<g id="m-plain"><path d="M-11,-3 q-4.0,1.8 -8.0,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-11,3 q-4.0,-1.8 -8.0,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="12" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="9.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="5.4" fill="#B3261E"/><circle r="1.9" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="m-fire13"><path d="M-11,-3 q-4.0,1.8 -8.0,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-11,3 q-4.0,-1.8 -8.0,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="12" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="9.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><line x1="6.1" y1="4.3" x2="9.0" y2="6.3" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="4.8" y1="5.7" x2="7.1" y2="8.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="3.2" y1="6.8" x2="4.6" y2="10.0" stroke="#E39B1B" stroke-width="1.6"/><circle r="5.4" fill="#B3261E"/><circle r="1.9" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="m-avoid"><line x1="-13" y1="0" x2="-30" y2="0" stroke="#1E2430" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/><g><circle r="12" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="9.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="5.4" fill="#B3261E"/><circle r="1.9" fill="#1E2430" opacity="0.75"/></g><circle r="2.8" fill="#FFFFFF"/><circle r="1.3" fill="#1E2430"/><g transform="translate(12,-12)"><circle r="6.5" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><path d="M-3.5,2.5 Q-3.5,-3 1.5,-3 L3.5,-3" fill="none" stroke="#1E2430" stroke-width="1.3"/><polygon points="1.5,-5 4.5,-3 1.5,-1" fill="#1E2430"/></g></g>
+<g id="m-armor2"><path d="M-11,-3 q-4.0,1.8 -8.0,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-11,3 q-4.0,-1.8 -8.0,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="12" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="8.5" fill="none" stroke="#1E2430" stroke-width="2" opacity="0.7"/><circle r="5.4" fill="#B3261E"/><circle r="1.9" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="m-armor35"><path d="M-11,-3 q-4.0,1.8 -8.0,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-11,3 q-4.0,-1.8 -8.0,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="12" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.8" fill="none" stroke="#1E2430" stroke-width="3.5" opacity="0.7"/><circle r="5.4" fill="#B3261E"/><circle r="1.9" fill="#1E2430" opacity="0.75"/></g></g>
+<g id="ic-ribs"><circle r="8" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><line x1="3.3" y1="2.3" x2="6.1" y2="4.3" stroke="#E39B1B" stroke-width="1.6"/><line x1="2.4" y1="3.2" x2="4.5" y2="6.0" stroke="#E39B1B" stroke-width="1.6"/><line x1="1.3" y1="3.8" x2="2.4" y2="7.1" stroke="#E39B1B" stroke-width="1.6"/><line x1="0.1" y1="4.0" x2="0.1" y2="7.5" stroke="#E39B1B" stroke-width="1.6"/><line x1="-1.2" y1="3.8" x2="-2.2" y2="7.2" stroke="#E39B1B" stroke-width="1.6"/><line x1="-2.3" y1="3.3" x2="-4.3" y2="6.1" stroke="#E39B1B" stroke-width="1.6"/><line x1="-3.2" y1="2.4" x2="-6.0" y2="4.5" stroke="#E39B1B" stroke-width="1.6"/></g>
+<g id="ic-avoid"><circle r="8" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><path d="M-5,4 Q-5,-4 2,-4 L4,-4" fill="none" stroke="#1E2430" stroke-width="1.5"/><polygon points="2,-6.5 6,-4 2,-1.5" fill="#1E2430"/></g>
+<g id="ic-shell"><circle r="8" fill="#FFFFFF" stroke="#1E2430" stroke-width="1"/><circle r="5" fill="none" stroke="#1E2430" stroke-width="3"/></g>
+<g id="lg-kin"><line x1="-10" y1="0" x2="2" y2="0" stroke="#6B7A8C" stroke-width="2"/><circle cx="6" cy="0" r="4" fill="none" stroke="#6B7A8C" stroke-width="1.5"/></g>
+<g id="lg-oxi"><circle r="7" fill="#E39B1B" opacity="0.6"/><path d="M-9,-3 l3,-3 M8,-4 l3,-2 M0,-8 l1,-4 M-6,7 l-3,3" stroke="#E39B1B" stroke-width="1.6" stroke-linecap="round"/></g>
+<g id="lg-enz"><path d="M-6,-2 q0,-6 3,-8 q3,2 3,8 a3,3 0 0 1 -6,0z" fill="#3F9A4A"/><circle cx="6" cy="4" r="1.5" fill="#3F9A4A"/><circle cx="8" cy="-2" r="1.2" fill="#3F9A4A"/><circle cx="-8" cy="6" r="1.4" fill="#3F9A4A"/></g>
+<g id="lg-sig"><circle r="8" fill="#8E6BC1" opacity="0.18"/><circle r="8" fill="none" stroke="#8E6BC1" stroke-width="1.2" stroke-dasharray="3 2"/><circle r="4" fill="none" stroke="#8E6BC1" stroke-width="1" opacity="0.5"/></g>
+</defs>
+<rect width="1280" height="720" fill="#F7F4EE"/>
+<g id="hud">
+<text x="16" y="24" class="cap">АТФ</text><text x="16" y="50" class="m s" font-size="20">162</text>
+<text x="96" y="24" class="cap">ВОЛНА</text><text x="96" y="50" class="m s" font-size="20">9 / 20</text>
+<text x="196" y="24" class="cap">ПОКОЛЕНИЕ</text><text x="196" y="50" class="m s" font-size="20">9</text>
+<text x="312" y="24" class="cap">ЯДРО</text>
+<rect x="312" y="36" width="160" height="12" rx="2" fill="#E4DCCB"/>
+<rect x="312" y="36" width="134" height="12" rx="2" fill="#B3261E"/>
+<text x="480" y="47" class="m s" font-size="13">84 / 100</text>
+<text x="576" y="24" class="cap">СИД</text>
+<text x="576" y="47" class="m" font-size="13">daily-2026-09-04</text>
+<text x="726" y="24" class="cap">РАЗНООБРАЗИЕ ЛИНИЙ</text>
+<rect x="726.0" y="36" width="65.0" height="12" fill="#D9532B" opacity="1.0"/>
+<rect x="792.0" y="36" width="29.0" height="12" fill="#D9532B" opacity="0.72"/>
+<rect x="822.0" y="36" width="13.5" height="12" fill="#D9532B" opacity="0.48"/>
+<rect x="836.5" y="36" width="8.5" height="12" fill="#D9532B" opacity="0.3"/>
+<text x="854" y="47" class="m" font-size="13">H = 1,6 / 2,0</text>
+<text x="1264" y="27" text-anchor="end" class="s" font-size="13">Кровеносное русло <tspan class="id">· bloodstream</tspan></text>
+<text x="1264" y="47" text-anchor="end" class="t mu" font-size="11">Вспышка · фаза: строительство → волна 10</text>
+<line x1="16" y1="64" x2="1264" y2="64" stroke="#1E2430" stroke-opacity="0.18" stroke-width="1"/>
+</g>
+<g id="field">
+<rect x="16" y="72" width="768" height="512" fill="#F7F4EE"/>
+<rect x="80" y="104" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="168" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="168" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="272" y="200" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="528" y="200" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="272" y="232" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="528" y="232" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="264" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="264" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="48" y="296" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="296" width="64" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="48" y="328" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="328" width="64" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="360" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="360" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="272" y="392" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="528" y="392" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="272" y="424" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="528" y="424" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="456" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="688" y="456" width="32" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="520" width="576" height="32" fill="#E4DCCB" fill-opacity="0.45"/>
+<rect x="80" y="104" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="80" y="168" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="688" y="168" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="272" y="200" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="528" y="200" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="272" y="232" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="528" y="232" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="80" y="264" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="688" y="264" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="48" y="296" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="48" y="328" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="80" y="360" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="688" y="360" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="272" y="392" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="528" y="392" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="272" y="424" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="528" y="424" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="80" y="456" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="688" y="456" width="32" height="32" fill="url(#buildhatch)"/>
+<rect x="80" y="520" width="576" height="32" fill="url(#buildhatch)"/>
+<rect x="16" y="136" width="736" height="32" fill="#E4DCCB"/>
+<rect x="656" y="168" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="200" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="232" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="264" width="32" height="32" fill="#E4DCCB"/>
+<rect x="624" y="296" width="64" height="32" fill="#E4DCCB"/>
+<rect x="624" y="328" width="64" height="32" fill="#E4DCCB"/>
+<rect x="656" y="360" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="392" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="424" width="32" height="32" fill="#E4DCCB"/>
+<rect x="656" y="456" width="32" height="32" fill="#E4DCCB"/>
+<rect x="16" y="488" width="736" height="32" fill="#E4DCCB"/>
+<rect x="16" y="136" width="736" height="32" fill="url(#dots)"/>
+<rect x="656" y="168" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="200" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="232" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="264" width="32" height="32" fill="url(#dots)"/>
+<rect x="624" y="296" width="64" height="32" fill="url(#dots)"/>
+<rect x="624" y="328" width="64" height="32" fill="url(#dots)"/>
+<rect x="656" y="360" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="392" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="424" width="32" height="32" fill="url(#dots)"/>
+<rect x="656" y="456" width="32" height="32" fill="url(#dots)"/>
+<rect x="16" y="488" width="736" height="32" fill="url(#dots)"/>
+<rect x="16" y="72" width="768" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="104" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="656" y="104" width="128" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="752" y="136" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="168" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="720" y="168" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="200" width="256" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="304" y="200" width="224" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="560" y="200" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="688" y="200" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="232" width="256" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="304" y="232" width="224" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="560" y="232" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="688" y="232" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="264" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="720" y="264" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="296" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="752" y="296" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="328" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="752" y="328" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="360" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="720" y="360" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="392" width="256" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="304" y="392" width="224" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="560" y="392" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="688" y="392" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="424" width="256" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="304" y="424" width="224" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="560" y="424" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="688" y="424" width="96" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="456" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="720" y="456" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="752" y="488" width="32" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="520" width="64" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="656" y="520" width="128" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="552" width="768" height="32" fill="#B9AE9B" stroke="#B9AE9B" stroke-width="0.5"/>
+<rect x="16" y="72" width="768" height="512" fill="url(#grid)"/>
+<rect x="16" y="141" width="38" height="22" rx="6" fill="#1F6FB2"/>
+<rect x="16" y="146" width="36" height="12" rx="4" fill="#FFFFFF" opacity="0.35"/>
+<line x1="22" y1="152.0" x2="44" y2="152.0" stroke="#FFFFFF" stroke-width="1.5"/>
+<polygon points="42,148.0 49,152.0 42,156.0" fill="#FFFFFF"/>
+<text x="18" y="132" class="lbl">Вход A · север</text>
+<rect x="16" y="493" width="38" height="22" rx="6" fill="#1F6FB2"/>
+<rect x="16" y="498" width="36" height="12" rx="4" fill="#FFFFFF" opacity="0.35"/>
+<line x1="22" y1="504.0" x2="44" y2="504.0" stroke="#FFFFFF" stroke-width="1.5"/>
+<polygon points="42,500.0 49,504.0 42,508.0" fill="#FFFFFF"/>
+<text x="18" y="533" class="lbl">Вход B · юг</text>
+<path d="M693,322 C690,300 712,297 722,302 C736,296 750,312 747,330 C750,350 730,359 716,354 C702,360 690,342 693,322 Z" fill="#B3261E" fill-opacity="0.22" stroke="#B3261E" stroke-width="2"/>
+<path d="M706,320 q8,-4 14,2 t14,4" fill="none" stroke="#B3261E" stroke-width="1.2" opacity="0.6"/>
+<path d="M704,336 q10,-3 16,3 t12,-2" fill="none" stroke="#B3261E" stroke-width="1.2" opacity="0.6"/>
+<text x="720" y="374" text-anchor="middle" class="lbl" fill="#B3261E">Ядро · 84</text>
+<polyline points="54.0,152.0 672.0,152.0 672.0,312.0 684,312.0" fill="none" stroke="#1F6FB2" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7"/>
+<polyline points="54.0,504.0 672.0,504.0 672.0,344.0 684,344.0" fill="none" stroke="#1F6FB2" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.7"/>
+<polyline points="288.0,166.0 288.0,328 684,328" fill="none" stroke="#1F6FB2" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.45"/>
+<polyline points="288.0,490.0 288.0,328" fill="none" stroke="#1F6FB2" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.45"/>
+<polyline points="544.0,166.0 544.0,328" fill="none" stroke="#1F6FB2" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.45"/>
+<polyline points="544.0,490.0 544.0,328" fill="none" stroke="#1F6FB2" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.45"/>
+<polygon points="345.0,152.0 337.0,155.5 337.0,148.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="605.0,152.0 597.0,155.5 597.0,148.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="672.0,201.0 668.5,193.0 675.5,193.0" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="345.0,504.0 337.0,507.5 337.0,500.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="605.0,504.0 597.0,507.5 597.0,500.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="672.0,415.0 675.5,423.0 668.5,423.0" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="679.0,312.0 671.0,315.5 671.0,308.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="679.0,344.0 671.0,347.5 671.0,340.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="635.0,328.0 627.0,331.5 627.0,324.5" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="288.0,245.0 284.5,237.0 291.5,237.0" fill="#1F6FB2" opacity="0.8"/>
+<polygon points="544.0,425.0 547.5,433.0 540.5,433.0" fill="#1F6FB2" opacity="0.8"/>
+<path d="M276.0,248.0 h-14" class="lead"/>
+<text x="258.0" y="252.0" text-anchor="end" class="lbl mu">северные перемычки</text>
+<path d="M276.0,408.0 h-14" class="lead"/>
+<text x="258.0" y="412.0" text-anchor="end" class="lbl mu">южные перемычки</text>
+<text x="400" y="380" class="lbl mu">центральная камера</text>
+<rect x="16" y="72" width="768" height="512" fill="none" stroke="#1E2430" stroke-opacity="0.25" stroke-width="1"/>
+</g>
+<g id="towers">
+<circle cx="288.0" cy="184.0" r="56" fill="#1F6FB2" fill-opacity="0.04" stroke="#1F6FB2" stroke-width="1" stroke-dasharray="3 3" opacity="0.9"/>
+<text x="347.0" y="188.0" class="id">R 1,75</text>
+<use href="#t-macrophage" transform="translate(160.0,120.0)"/>
+<use href="#t-neutrophil" transform="translate(288.0,184.0)"/>
+<use href="#t-complement" transform="translate(544.0,280.0)"/>
+<use href="#t-mast_cell" transform="translate(224.0,472.0)"/>
+<path d="M160.0,106.0 v-8" class="lead"/>
+<text x="160.0" y="94.0" text-anchor="middle" class="lbl">Макрофаг <tspan class="id">· macrophage</tspan></text>
+<path d="M298.0,193.0 l12,12 h6" class="lead"/>
+<text x="320.0" y="209.0" class="lbl">Нейтрофил <tspan class="id">· neutrophil</tspan></text>
+<path d="M553.0,289.0 l6,7 h4" class="lead"/>
+<text x="566.0" y="300.0" class="lbl">Комплемент</text>
+<text x="566.0" y="313.0" class="id">complement</text>
+<path d="M224.0,458.0 v-10" class="lead"/>
+<text x="224.0" y="444.0" text-anchor="middle" class="lbl">Тучная клетка <tspan class="id">· mast_cell</tspan></text>
+</g>
+<g id="swarm">
+<use href="#p-wild" transform="translate(96.0,154.0)"/>
+<use href="#p-wild" transform="translate(128.0,149.0)"/>
+<use href="#p-wild" transform="translate(160.0,155.0)"/>
+<use href="#p-wild" transform="translate(192.0,151.0)"/>
+<use href="#p-fire-burning" transform="translate(256.0,150.0)"/>
+<use href="#p-fire" transform="translate(288.0,156.0)"/>
+<use href="#p-fire" transform="translate(320.0,149.0)"/>
+<use href="#p-runner" transform="translate(96.0,505.0)"/>
+<use href="#p-runner-slow" transform="translate(192.0,501.0)"/>
+<use href="#p-runner-slow" transform="translate(256.0,507.0)"/>
+<use href="#p-armor" transform="translate(416.0,281.0)"/>
+<use href="#p-armor" transform="translate(480.0,279.0)"/>
+<line x1="412.0" y1="468.0" x2="450.0" y2="476.0" stroke="#1E2430" stroke-width="1" opacity="0.4"/>
+<line x1="412.0" y1="468.0" x2="430.0" y2="446.0" stroke="#1E2430" stroke-width="1" opacity="0.25" stroke-dasharray="2 2"/>
+<line x1="450.0" y1="476.0" x2="472.0" y2="458.0" stroke="#1E2430" stroke-width="1" opacity="0.25" stroke-dasharray="2 2"/>
+<use href="#p-swarm" transform="translate(412.0,468.0)"/>
+<use href="#p-swarm" transform="translate(450.0,476.0)"/>
+<use href="#p-avoid" transform="translate(544.0,248.0)"/>
+<use href="#p-burrow" transform="translate(352.0,312.0)"/>
+<use href="#p-leak" transform="translate(702.0,310.0)"/>
+<path d="M126.0,161.0 L118.0,182.0" class="lead"/>
+<text x="114.0" y="186.0" text-anchor="end" class="lbl mu">дикий тип · wild</text>
+<path d="M328.0,144.0 L350.0,128.0" class="lead"/>
+<text x="354.0" y="132.0" text-anchor="start" class="lbl mu">«Огнестойкие» · рёбра 120–240°</text>
+<path d="M98.0,514.0 L102.0,542.0" class="lead"/>
+<text x="106.0" y="546.0" text-anchor="start" class="lbl mu">«Бегуны» · 3 жгутика, шлейф</text>
+<path d="M476.0,267.0 L466.0,246.0" class="lead"/>
+<text x="462.0" y="250.0" text-anchor="end" class="lbl mu">«Панцирные» · кольцо 3,5 px</text>
+<path d="M456.0,482.0 L474.0,494.0" class="lead"/>
+<text x="478.0" y="498.0" text-anchor="start" class="lbl mu">«Роевые» · связи</text>
+<path d="M554.0,250.0 L574.0,226.0" class="lead"/>
+<text x="578.0" y="230.0" text-anchor="start" class="lbl mu">«Обходящий» · пунктир, глазок</text>
+<path d="M348.0,321.0 L350.0,342.0" class="lead"/>
+<text x="346.0" y="346.0" text-anchor="end" class="lbl mu">«Норный» · под тканью</text>
+<text x="720.0" y="285.0" text-anchor="middle" class="lbl" fill="#B3261E">утечка −10</text>
+</g>
+<g id="effects">
+<line x1="168.0" y1="130.0" x2="186.0" y2="145.0" stroke="#6B7A8C" stroke-width="2" stroke-linecap="round"/>
+<circle cx="188.0" cy="147.0" r="4" fill="none" stroke="#6B7A8C" stroke-width="1.5"/>
+<circle cx="188.0" cy="147.0" r="7" fill="none" stroke="#6B7A8C" stroke-width="0.8" opacity="0.5"/>
+<circle cx="272.0" cy="152.0" r="24" fill="#E39B1B" opacity="0.42"/>
+<circle cx="272.0" cy="152.0" r="24" fill="none" stroke="#E39B1B" stroke-width="1.2"/>
+<polygon points="287.3,135.4 289.0,122.6 278.7,130.4" fill="#E39B1B" opacity="0.8"/>
+<polygon points="291.0,164.2 303.9,163.6 294.4,154.8" fill="#E39B1B" opacity="0.8"/>
+<polygon points="259.8,171.0 260.4,183.9 269.2,174.4" fill="#E39B1B" opacity="0.8"/>
+<polygon points="253.0,139.8 240.1,140.4 249.6,149.2" fill="#E39B1B" opacity="0.8"/>
+<text x="244.0" y="190.0" text-anchor="end" class="id">12 + горение</text>
+<path d="M514.0,280.0 q3,-5 8,-2 q-1,5 -8,2z" fill="#3F9A4A"/>
+<line x1="523.0" y1="280.0" x2="536.0" y2="280.0" stroke="#3F9A4A" stroke-width="1" opacity="0.5" stroke-dasharray="2 2"/>
+<circle cx="480.0" cy="279.0" r="17" fill="none" stroke="#3F9A4A" stroke-width="2.2" stroke-dasharray="3 3.5"/>
+<circle cx="496.0" cy="267.0" r="2" fill="#3F9A4A"/>
+<circle cx="499.0" cy="285.0" r="1.6" fill="#3F9A4A"/>
+<circle cx="489.0" cy="260.0" r="1.4" fill="#3F9A4A"/>
+<circle cx="501.0" cy="276.0" r="1.2" fill="#3F9A4A"/>
+<circle cx="492.0" cy="296.0" r="1.6" fill="#3F9A4A"/>
+<path d="M487.0,283.0 q4,4 2,10" fill="none" stroke="#3F9A4A" stroke-width="1.3" stroke-linecap="round"/>
+<circle cx="224.0" cy="472.0" r="64" fill="#8E6BC1" opacity="0.18"/>
+<circle cx="224.0" cy="472.0" r="64" fill="none" stroke="#8E6BC1" stroke-width="1.2" stroke-dasharray="4 4"/>
+<circle cx="224.0" cy="472.0" r="30" fill="none" stroke="#8E6BC1" stroke-width="1" opacity="0.5" stroke-dasharray="26 22"/>
+<circle cx="224.0" cy="472.0" r="47" fill="none" stroke="#8E6BC1" stroke-width="1" opacity="0.35" stroke-dasharray="40 34"/>
+<text x="276.0" y="526.0" class="id" fill="#8E6BC1" fill-opacity="1">−35% скорости · R 2,0</text>
+</g>
+<g id="panel">
+<text x="800" y="88" class="h" font-size="15">Поколение 9 → карты мутаций</text>
+<text x="1264" y="88" text-anchor="end" class="id">3 карты · до 5 слотов</text>
+<line x1="800" y1="96" x2="1264" y2="96" stroke="#1E2430" stroke-opacity="0.18"/>
+<g id="cards">
+<rect x="802" y="106" width="464" height="150" rx="8" fill="#1E2430" opacity="0.06"/>
+<rect x="800" y="104" width="464" height="150" rx="8" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.12"/>
+<use href="#ic-ribs" transform="translate(822,126)"/>
+<text x="838" y="131" class="s" font-size="15">Поколение 3 · линия „Огнестойкие“</text>
+<use href="#m-plain" transform="translate(1168,134)"/>
+<use href="#m-fire13" transform="translate(1230,134)"/>
+<line x1="1188" y1="134" x2="1206" y2="134" stroke="#1E2430" stroke-width="1" opacity="0.6"/>
+<polygon points="1206,131 1211,134 1206,137" fill="#1E2430" opacity="0.6"/>
+<text x="1199" y="160" text-anchor="middle" class="id">до → после</text>
+<text x="816" y="150" class="t" font-size="12"><tspan class="s">Что изменилось · </tspan>Стойкость к огню — теперь получают</text>
+<text x="816" y="165" class="t" font-size="12">на 20% меньше урона от огня (+20 п. п.).</text>
+<text x="816" y="182" class="t" font-size="12"><tspan class="s">Почему · </tspan>62% смертей линии были от нейтрофила у северной перемычки.</text>
+<rect x="816" y="189" width="120" height="7" rx="1.5" fill="#E4DCCB"/>
+<rect x="816" y="189" width="74" height="7" rx="1.5" fill="#1F6FB2"/>
+<text x="944" y="197" class="m" font-size="11">нейтрофил 62 %</text>
+<text x="816" y="214" class="t" font-size="12"><tspan class="s" fill="#159A8E">Ответ · </tspan>комплемент (140 АТФ) или сыворотка памяти</text>
+<rect x="1076" y="222" width="172" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
+<text x="1162" y="238" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать комплемент · 140</text>
+<rect x="802" y="264" width="464" height="176" rx="8" fill="#1E2430" opacity="0.06"/>
+<rect x="800" y="262" width="464" height="176" rx="8" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.12"/>
+<use href="#ic-avoid" transform="translate(822,284)"/>
+<text x="838" y="289" class="s" font-size="15">Поколение 7 · линия „Обходящие“</text>
+<use href="#m-plain" transform="translate(1168,292)"/>
+<use href="#m-avoid" transform="translate(1230,292)"/>
+<line x1="1188" y1="292" x2="1206" y2="292" stroke="#1E2430" stroke-width="1" opacity="0.6"/>
+<polygon points="1206,289 1211,292 1206,295" fill="#1E2430" opacity="0.6"/>
+<text x="1199" y="318" text-anchor="middle" class="id">до → после</text>
+<text x="816" y="308" class="t" font-size="12"><tspan class="s">Что изменилось · </tspan>Новое поведение — обход зон.</text>
+<text x="816" y="323" class="t mu" font-size="11" font-style="italic">Огибают зоны огня: закройте обход стеной или поставьте</text>
+<text x="816" y="336" class="t mu" font-size="11" font-style="italic">башню там, где они идут.</text>
+<text x="816" y="351" class="t" font-size="12"><tspan class="s">Почему · </tspan>Научились огибать зону нейтрофила у северной перемычки</text>
+<text x="816" y="366" class="t" font-size="12">через южную перемычку: потери там упали на 70%.</text>
+<text x="816" y="383" class="t" font-size="12"><tspan class="s" fill="#159A8E">Ответ · </tspan>фибробласт на южной перемычке (40 АТФ)</text>
+<text x="816" y="398" class="t" font-size="12">или хемокиновый градиент</text>
+<rect x="1076" y="406" width="172" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
+<text x="1162" y="422" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать фибробласт · 40</text>
+<rect x="802" y="448" width="464" height="122" rx="8" fill="#1E2430" opacity="0.06"/>
+<rect x="800" y="446" width="464" height="122" rx="8" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.12"/>
+<use href="#ic-shell" transform="translate(822,468)"/>
+<text x="838" y="473" class="s" font-size="15">Поколение 9 · линия „Панцирные“</text>
+<use href="#m-armor2" transform="translate(1168,476)"/>
+<use href="#m-armor35" transform="translate(1230,476)"/>
+<line x1="1188" y1="476" x2="1206" y2="476" stroke="#1E2430" stroke-width="1" opacity="0.6"/>
+<polygon points="1206,473 1211,476 1206,479" fill="#1E2430" opacity="0.6"/>
+<text x="1199" y="502" text-anchor="middle" class="id">до → после</text>
+<text x="816" y="492" class="t" font-size="12"><tspan class="s">Что изменилось · </tspan>Оболочка +8.</text>
+<text x="816" y="509" class="t" font-size="12"><tspan class="s">Почему · </tspan>Удары макрофага стали на 40% слабее.</text>
+<text x="816" y="526" class="t" font-size="12"><tspan class="s" fill="#159A8E">Ответ · </tspan>комплемент с улучшением „МАК“ (80 АТФ) —</text>
+<text x="816" y="541" class="t" font-size="12">пробивает оболочку полностью</text>
+<rect x="1098" y="530" width="150" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
+<text x="1173" y="546" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать „МАК“ · 80</text>
+</g>
+</g>
+<g id="bottom">
+<line x1="16" y1="596" x2="1264" y2="596" stroke="#1E2430" stroke-opacity="0.18"/>
+<text x="16" y="616" class="cap">СТРОИТЕЛЬСТВО · ДО ВОЛНЫ 10</text>
+<text x="16" y="648" class="m s" font-size="26">0:42</text>
+<text x="86" y="648" class="t mu" font-size="12">из 1:00</text>
+<rect x="16" y="660" width="300" height="8" rx="2" fill="#E4DCCB"/>
+<rect x="16" y="660" width="210" height="8" rx="2" fill="#159A8E"/>
+<text x="16" y="688" class="t mu" font-size="11">Волна начнётся по таймеру или по кнопке «Готов»</text>
+<rect x="344" y="616" width="128" height="42" rx="6" fill="#159A8E"/>
+<text x="408" y="643" text-anchor="middle" class="s" font-size="17" fill="#FFFFFF">Готов</text>
+<text x="408" y="688" text-anchor="middle" class="id">↵ Enter</text>
+<rect x="496" y="622" width="34" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
+<text x="513" y="640" text-anchor="middle" class="s" font-size="12">×1</text>
+<rect x="538" y="622" width="34" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
+<text x="555" y="640" text-anchor="middle" class="s" font-size="12">×2</text>
+<rect x="580" y="622" width="30" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
+<text x="595" y="640" text-anchor="middle" class="s" font-size="12">⏸</text>
+<rect x="618" y="622" width="66" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
+<text x="651" y="640" text-anchor="middle" class="s" font-size="12">Досье</text>
+<rect x="692" y="622" width="90" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
+<text x="737" y="640" text-anchor="middle" class="s" font-size="12">Магазин</text>
+<text x="496" y="670" class="t mu" font-size="11">Доступно: макрофаг 100 · нейтрофил 120</text>
+<text x="496" y="686" class="t mu" font-size="11">комплемент 140 · тучная клетка 90</text>
+<g id="legend">
+<text x="800" y="616" class="cap">ТИПЫ УРОНА · ЦВЕТ = ФОРМА = ЧТО РЕЗИСТИТСЯ</text>
+<use href="#lg-kin" transform="translate(812,634)"/>
+<text x="830" y="638" class="lbl">Фагоцитоз <tspan class="id">· kinetic</tspan></text>
+<text x="830" y="650" class="t mu" font-size="11">удар + кольцо</text>
+<use href="#lg-oxi" transform="translate(812,662)"/>
+<text x="830" y="666" class="lbl">Огонь <tspan class="id">· oxidative</tspan></text>
+<text x="830" y="678" class="t mu" font-size="11">взрыв R 0,75 + горение</text>
+<use href="#lg-enz" transform="translate(1048,634)"/>
+<text x="1066" y="638" class="lbl">Кислота <tspan class="id">· enzymatic</tspan></text>
+<text x="1066" y="650" class="t mu" font-size="11">капля, брызги, растворение</text>
+<use href="#lg-sig" transform="translate(1048,662)"/>
+<text x="1066" y="666" class="lbl">Замедление <tspan class="id">· signal</tspan></text>
+<text x="1066" y="678" class="t mu" font-size="11">поле с пунктирной кромкой</text>
+<text x="800" y="702" class="t mu" font-size="11">Стойкости на кольце патогена: шестиугольники · рёбра · точки — те же цвета</text>
+</g>
+</g>
+</svg>

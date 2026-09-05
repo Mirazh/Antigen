@@ -1,0 +1,42 @@
+# IDE / editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
+
+# Node / pnpm / TypeScript build output (packages/*, apps/*)
+node_modules/
+dist/
+build/
+out/
+.vite/
+.turbo/
+.pnpm-store/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+
+# Local env and logs
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Steam / Electron / Tauri / Capacitor build artifacts (later phases)
+release/
+src-tauri/target/
+android/
+ios/
+
+# Claude Code local settings and temp check pages
+.claude/settings.local.json
+.mermaid-check/
+
+# Rendered previews of SVG mockups (generated, not sources)
+docs/art/mockups/*.png

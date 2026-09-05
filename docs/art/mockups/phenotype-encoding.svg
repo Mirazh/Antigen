@@ -1,0 +1,389 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+<title>Антиген · как читаются гены: один патоген, четыре генома · phenotype-encoding</title>
+<style>
+.h{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:700;fill:#1E2430}
+.s{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;fill:#1E2430}
+.t{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:400;fill:#1E2430}
+.m{font-family:'IBM Plex Mono', Menlo, monospace;fill:#1E2430}
+.mu{fill-opacity:0.62}
+.acc{fill:#159A8E}
+.lead{stroke:#1E2430;stroke-width:1;stroke-opacity:0.7;fill:none}
+.link{stroke:#1E2430;stroke-width:2;stroke-opacity:0.38;fill:none}
+.badge{fill:#1E2430}
+.bt{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:700;font-size:11px;fill:#FFFFFF;text-anchor:middle}
+</style>
+<defs>
+<symbol id="hex" viewBox="-6 -6 12 12" overflow="visible"><polygon points="0,-5 4.5,-2.5 4.5,2.5 0,5 -4.5,2.5 -4.5,-2.5" fill="#6B7A8C" stroke="#1E2430" stroke-width="0.8"/></symbol>
+<symbol id="dot" viewBox="-6 -6 12 12" overflow="visible"><circle r="4" fill="#3F9A4A"/></symbol>
+<symbol id="rib" viewBox="-6 -12 12 24" overflow="visible"><line x1="0" y1="-11" x2="0" y2="11" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/></symbol>
+<symbol id="drop" viewBox="-7 -8 14 16" overflow="visible"><path d="M0,-7.5 C3.5,-3 6,0.5 6,3 A6,6 0 1,1 -6,3 C-6,0.5 -3.5,-3 0,-7.5 Z" fill="#7B3FBF"/></symbol>
+<g id="ghost"><circle r="18" fill="#D9532B" fill-opacity="0.12" stroke="#D9532B" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3"/><circle r="7" fill="#D9532B" fill-opacity="0.35"/></g>
+<g id="icon-burrow"><circle r="12" fill="#1E2430" stroke="#F7F4EE" stroke-width="2"/><line x1="0" y1="-6.5" x2="0" y2="4" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/><polyline points="-4.5,0 0,4.5 4.5,0" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><line x1="-5.5" y1="7.5" x2="5.5" y2="7.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/></g>
+<path id="flag50" d="M0,0 C-7,-8.5 -9,-16.5 0,-25 S8,-41.5 0,-50" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
+<path id="flag60" d="M0,0 C-7,-10 -9,-20 0,-30 S8,-50 0,-60" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
+<path id="flag80" d="M0,0 C-7,-13.5 -9,-26.5 0,-40 S8,-66.5 0,-80" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
+<rect id="trail-seg" x="-9" y="-13" width="18" height="26" rx="6" fill="#D9532B"/>
+<path id="quatrefoil" d="M61.5,0 A43.5,43.5 0 0 1 0,61.5 A43.5,43.5 0 0 1 -61.5,0 A43.5,43.5 0 0 1 0,-61.5 A43.5,43.5 0 0 1 61.5,0 Z"/>
+<circle id="badge" r="8.5" class="badge"/>
+</defs>
+<rect width="1280" height="720" fill="#F7F4EE"/>
+<g id="header">
+<text x="24" y="30" class="h" font-size="22">Как читаются гены: один патоген, четыре генома</text>
+<text x="24" y="50" class="t mu" font-size="12">Одна схема слоёв: тело → оболочка (кольцо) → паттерн → отростки → сердцевина → иконка поведения → шлейф · стиль infographic · масштаб 7× (r = 70 px при size 1,0)</text>
+<text x="1256" y="30" text-anchor="end" class="m mu" font-size="11">docs/art/mockups/phenotype-encoding.svg · C21 / C22.3</text>
+</g>
+<g id="arrows">
+<line x1="312" y1="84" x2="312" y2="482" stroke="#E4DCCB" stroke-width="1"/>
+<circle cx="312" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
+<polyline points="309,305 315,310 309,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="312" y="70" text-anchor="middle" class="s acc" font-size="11.5">+сектор рёбер, +жгутик, +шлейф</text>
+<line x1="608" y1="84" x2="608" y2="482" stroke="#E4DCCB" stroke-width="1"/>
+<circle cx="608" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
+<polyline points="605,305 611,310 605,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="70" text-anchor="middle" class="s acc" font-size="11.5">+кольцо, +сектор шестиугольников</text>
+<line x1="904" y1="84" x2="904" y2="482" stroke="#E4DCCB" stroke-width="1"/>
+<circle cx="904" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
+<polyline points="901,305 907,310 901,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="904" y="70" text-anchor="middle" class="s acc" font-size="11.5">доли, связи, капли, контур, иконка</text>
+</g>
+<g id="pathogens">
+<g id="pA" transform="translate(164,200)">
+<g id="pA-body">
+<circle r="70" fill="#D9532B"/>
+</g>
+<g id="pA-shell">
+<circle r="73.5" fill="none" stroke="#8F3418" stroke-width="7"/>
+</g>
+<g id="pA-pattern">
+</g>
+<g id="pA-appendages">
+<use href="#flag60" transform="translate(-71.5,18) rotate(256)"/>
+<use href="#flag60" transform="translate(-71.5,-18) rotate(284)"/>
+</g>
+<g id="pA-nucleus">
+<circle r="31.5" fill="#C2461F"/>
+<circle r="10" fill="#6E2410"/>
+</g>
+</g>
+<g id="pB" transform="translate(474,200)">
+<g id="pB-trail">
+<use href="#trail-seg" transform="translate(-88.5,0) scale(1,1)" opacity="0.35"/>
+<use href="#trail-seg" transform="translate(-107,0) scale(1,1)" opacity="0.2"/>
+<use href="#trail-seg" transform="translate(-125.5,0) scale(1,1)" opacity="0.1"/>
+</g>
+<g id="pB-body">
+<circle r="70" fill="#D9532B"/>
+</g>
+<g id="pB-shell">
+<circle r="73.5" fill="none" stroke="#8F3418" stroke-width="7"/>
+</g>
+<g id="pB-pattern">
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(61,41) rotate(124)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(54.5,49) rotate(132)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(47,56.5) rotate(140)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(39,62.5) rotate(148)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(30,67) rotate(156)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(20.5,70.5) rotate(164)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(10,73) rotate(172)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(0,73.5) rotate(180)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(-10,73) rotate(188)"/>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(-20.5,70.5) rotate(196)"/>
+</g>
+<g id="pB-appendages">
+<use href="#flag80" transform="translate(-69,25) rotate(250)"/>
+<use href="#flag80" transform="translate(-73.5,0) rotate(270)"/>
+<use href="#flag80" transform="translate(-69,-25) rotate(290)"/>
+<line x1="60" y1="-49" x2="108" y2="-88" class="link"/>
+<use href="#ghost" transform="translate(108,-88)"/>
+<line x1="68" y1="37" x2="114" y2="62" class="link"/>
+<use href="#ghost" transform="translate(114,62)"/>
+</g>
+<g id="pB-nucleus">
+<circle r="31.5" fill="#C2461F"/>
+<circle r="10" fill="#6E2410"/>
+</g>
+</g>
+<g id="pC" transform="translate(764,200)">
+<g id="pC-body">
+<circle r="98" fill="#D9532B"/>
+</g>
+<g id="pC-shell">
+<circle r="110" fill="none" stroke="#8F3418" stroke-width="24.5"/>
+</g>
+<g id="pC-pattern">
+<use href="#hex" x="1.5" y="-118" width="16" height="16"/>
+<use href="#hex" x="21.5" y="-114" width="16" height="16"/>
+<use href="#hex" x="40.5" y="-107" width="16" height="16"/>
+<use href="#hex" x="57.5" y="-96.5" width="16" height="16"/>
+<use href="#hex" x="72.5" y="-83" width="16" height="16"/>
+<use href="#hex" x="85" y="-67" width="16" height="16"/>
+<use href="#hex" x="94" y="-49.5" width="16" height="16"/>
+</g>
+<g id="pC-appendages">
+<use href="#flag50" transform="translate(-110,0) rotate(270)"/>
+</g>
+<g id="pC-nucleus">
+<circle r="59" fill="#AE330D"/>
+<circle r="13.5" fill="#6E2410"/>
+</g>
+</g>
+<g id="pD" transform="translate(1030,200)">
+<g id="pD-body">
+<use href="#quatrefoil" fill="#D9532B"/>
+</g>
+<g id="pD-shell">
+<use href="#quatrefoil" fill="none" stroke="#8F3418" stroke-width="7"/>
+</g>
+<g id="pD-pattern">
+</g>
+<g id="pD-appendages">
+<use href="#flag60" transform="translate(-63,15.5) rotate(256)"/>
+<use href="#flag60" transform="translate(-63,-15.5) rotate(284)"/>
+<line x1="68.5" y1="-5.5" x2="120" y2="-10" class="link"/>
+<use href="#ghost" transform="translate(120,-10)"/>
+<line x1="62.5" y1="28.5" x2="135" y2="62" class="link"/>
+<use href="#ghost" transform="translate(135,62)"/>
+<use href="#drop" x="-7" y="-8" width="14" height="16" transform="translate(-90,18) rotate(-90) scale(1.25)" opacity="0.9"/>
+<use href="#drop" x="-7" y="-8" width="14" height="16" transform="translate(-106,4) rotate(-90) scale(0.9)" opacity="0.55"/>
+</g>
+<g id="pD-nucleus">
+<circle r="31.5" fill="#C2461F"/>
+<circle r="10" fill="#6E2410"/>
+</g>
+<g id="pD-icon"><use href="#icon-burrow" transform="translate(10,-92)"/></g>
+</g>
+</g>
+<g id="pD-underground">
+<rect x="1116" y="52" width="76" height="66" rx="6" fill="#E4DCCB"/>
+<g transform="translate(1158,85)">
+<rect x="-38" y="-6" width="36" height="12" rx="6" fill="#B9AE9B" opacity="0.8"/>
+<g transform="scale(0.42)" opacity="0.4">
+<use href="#quatrefoil" fill="#D9532B"/>
+<use href="#quatrefoil" fill="none" stroke="#8F3418" stroke-width="7" stroke-dasharray="14 10"/>
+<circle r="31.5" fill="#C2461F"/>
+</g></g>
+<text x="1154" y="131" text-anchor="middle" class="t mu" font-size="11">под тканью: пунктир, alpha 0,4</text>
+</g>
+<text x="582" y="86" text-anchor="middle" class="t mu" font-size="11">связи: 1 с после спавна</text>
+<text x="1162" y="298" text-anchor="middle" class="t mu" font-size="11">связи роя (≤3 соседа)</text>
+<g id="columns">
+<g id="col-A">
+<text x="24" y="338" class="h" font-size="14">A · Дикий тип</text>
+<text x="24" y="354" class="m mu" font-size="11">wild_type</text>
+<line x1="256" y1="112" x2="214" y2="151" class="lead"/>
+<circle cx="214" cy="151" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="256" y="112"/><text x="256" y="116" class="bt">1</text>
+<line x1="260" y1="264" x2="182" y2="214" class="lead"/>
+<circle cx="182" cy="214" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="260" y="264"/><text x="260" y="268" class="bt">2</text>
+<line x1="224" y1="308" x2="168" y2="274" class="lead"/>
+<circle cx="168" cy="274" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="224" y="308"/><text x="224" y="312" class="bt">3</text>
+<line x1="94" y1="108" x2="112" y2="152" class="lead"/>
+<circle cx="112" cy="152" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="94" y="108"/><text x="94" y="112" class="bt">4</text>
+<line x1="69" y1="270" x2="59" y2="222" class="lead"/>
+<circle cx="59" cy="222" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="69" y="270"/><text x="69" y="274" class="bt">5</text>
+<use href="#badge" x="33" y="370"/><text x="33" y="374" class="bt">1</text>
+<text x="48" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">size</tspan> = 1,0 → тело r 70 px (10 px × 7)</text>
+<use href="#badge" x="33" y="387"/><text x="33" y="391" class="bt">2</text>
+<text x="48" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 1,0 → внутренний диск 0,45 r</text>
+<use href="#badge" x="33" y="404"/><text x="33" y="408" class="bt">3</text>
+<text x="48" y="408" class="t" font-size="11.5"><tspan class="m" font-size="11">armor_shell</tspan> = 0 → базовое кольцо 1 px</text>
+<use href="#badge" x="33" y="421"/><text x="33" y="425" class="bt">4</text>
+<text x="48" y="425" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_*</tspan> = 0 → три сектора кольца пусты</text>
+<use href="#badge" x="33" y="438"/><text x="33" y="442" class="bt">5</text>
+<text x="48" y="442" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,0 → 2 жгутика, без шлейфа</text>
+<use href="#badge" x="33" y="455"/><text x="33" y="459" class="bt">6</text>
+<text x="48" y="459" class="t" font-size="11.5"><tspan class="m" font-size="11">group_size</tspan> = 2 → на теле ничего · с волны 1</text>
+</g>
+<g id="col-B">
+<text x="320" y="338" class="h" font-size="14">B · Огнестойкие бегуны</text>
+<text x="320" y="354" class="m mu" font-size="11">runner_fireproof</text>
+<line x1="396" y1="104" x2="356" y2="196" class="lead"/>
+<circle cx="356" cy="196" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="396" y="104"/><text x="396" y="108" class="bt">1</text>
+<line x1="544" y1="308" x2="500" y2="272" class="lead"/>
+<circle cx="500" cy="272" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="544" y="308"/><text x="544" y="312" class="bt">2</text>
+<line x1="470" y1="100" x2="546" y2="142" class="lead"/>
+<circle cx="546" cy="142" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="470" y="100"/><text x="470" y="104" class="bt">3</text>
+<use href="#badge" x="329" y="370"/><text x="329" y="374" class="bt">1</text>
+<text x="344" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,5 → 3 жгутика длиннее, шлейф 8 px</text>
+<use href="#badge" x="329" y="387"/><text x="329" y="391" class="bt">2</text>
+<text x="344" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_oxidative</tspan> = 0,5 → сектор 120–240°</text>
+<text x="344" y="404" class="t" font-size="11.5">заполнен на 2/3: янтарные рёбра</text>
+<use href="#badge" x="329" y="417"/><text x="329" y="421" class="bt">3</text>
+<text x="344" y="421" class="t" font-size="11.5"><tspan class="m" font-size="11">group_size</tspan> = 4 → связи 1 с после спавна</text>
+<use href="#badge" x="329" y="434"/><text x="329" y="438" class="bt">4</text>
+<text x="344" y="438" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan>, size, кольцо — как у дикого типа</text>
+<use href="#badge" x="329" y="451"/><text x="329" y="455" class="bt">5</text>
+<text x="344" y="455" class="t" font-size="11.5">Σ отклонений 1,27 → достижимо с волны 4</text>
+</g>
+<g id="col-C">
+<text x="616" y="338" class="h" font-size="14">C · Панцирные</text>
+<text x="616" y="354" class="m mu" font-size="11">armored_tank</text>
+<line x1="884" y1="312" x2="835" y2="271" class="lead"/>
+<circle cx="835" cy="271" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="884" y="312"/><text x="884" y="316" class="bt">1</text>
+<line x1="639" y1="300" x2="674" y2="263" class="lead"/>
+<circle cx="674" cy="263" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="639" y="300"/><text x="639" y="304" class="bt">2</text>
+<line x1="646" y1="108" x2="739" y2="175" class="lead"/>
+<circle cx="739" cy="175" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="646" y="108"/><text x="646" y="112" class="bt">3</text>
+<line x1="886" y1="118" x2="848" y2="129" class="lead"/>
+<circle cx="848" cy="129" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="886" y="118"/><text x="886" y="122" class="bt">4</text>
+<line x1="639" y1="150" x2="639" y2="196" class="lead"/>
+<circle cx="639" cy="196" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="639" y="150"/><text x="639" y="154" class="bt">5</text>
+<use href="#badge" x="625" y="370"/><text x="625" y="374" class="bt">1</text>
+<text x="640" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">size</tspan> = 1,4 → тело r 98 px (не чемпион: &lt; 1,6)</text>
+<use href="#badge" x="625" y="387"/><text x="625" y="391" class="bt">2</text>
+<text x="640" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">armor_shell</tspan> = 18 → кольцо 3,5 px (1 + 18/6)</text>
+<use href="#badge" x="625" y="404"/><text x="625" y="408" class="bt">3</text>
+<text x="640" y="408" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 2,2 → диск 0,60 r, насыщеннее +20 %</text>
+<use href="#badge" x="625" y="421"/><text x="625" y="425" class="bt">4</text>
+<text x="640" y="425" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_kinetic</tspan> = 0,45 → сектор 0–120°</text>
+<text x="640" y="438" class="t" font-size="11.5">заполнен на 2/3: стальные шестиугольники</text>
+<use href="#badge" x="625" y="451"/><text x="625" y="455" class="bt">5</text>
+<text x="640" y="455" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 0,8 → 1 короткий жгутик, без шлейфа</text>
+<use href="#badge" x="625" y="468"/><text x="625" y="472" class="bt">6</text>
+<text x="640" y="472" class="t" font-size="11.5">Σ 1,95; hp × size = 3,08 ≤ 6 → с волны 7</text>
+</g>
+<g id="col-D">
+<text x="912" y="338" class="h" font-size="14">D · Норные роевые</text>
+<text x="912" y="354" class="m mu" font-size="11">burrowing_swarm</text>
+<line x1="945" y1="100" x2="970" y2="142" class="lead"/>
+<circle cx="970" cy="142" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="945" y="100"/><text x="945" y="104" class="bt">1</text>
+<line x1="1138" y1="155" x2="1126" y2="192" class="lead"/>
+<circle cx="1126" cy="192" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="1138" y="155"/><text x="1138" y="159" class="bt">2</text>
+<line x1="934" y1="270" x2="938" y2="214" class="lead"/>
+<circle cx="938" cy="214" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="934" y="270"/><text x="934" y="274" class="bt">3</text>
+<line x1="1075" y1="80" x2="1040" y2="96" class="lead"/>
+<circle cx="1040" cy="96" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="1075" y="80"/><text x="1075" y="84" class="bt">4</text>
+<use href="#badge" x="921" y="370"/><text x="921" y="374" class="bt">1</text>
+<text x="936" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">split_on_death</tspan> = 3 → тело из 4 долей</text>
+<use href="#badge" x="921" y="387"/><text x="921" y="391" class="bt">2</text>
+<text x="936" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">swarm</tspan> = 0,8 → линии-связи к ≤3 соседям</text>
+<use href="#badge" x="921" y="404"/><text x="921" y="408" class="bt">3</text>
+<text x="936" y="408" class="t" font-size="11.5"><tspan class="m" font-size="11">toxin</tspan> = 0,4 → фиолетовые капли позади</text>
+<use href="#badge" x="921" y="421"/><text x="921" y="425" class="bt">4</text>
+<text x="936" y="425" class="t" font-size="11.5"><tspan class="m" font-size="11">burrow</tspan> = 0,7 → иконка «нора» ↓; под тканью:</text>
+<text x="936" y="438" class="t" font-size="11.5">пунктирный контур, alpha 0,4, борозда</text>
+<use href="#badge" x="921" y="451"/><text x="921" y="455" class="bt">5</text>
+<text x="936" y="455" class="t" font-size="11.5"><tspan class="m" font-size="11">camouflage</tspan> = 0,3 → alpha 0,8 — НЕ рисуется:</text>
+<text x="936" y="468" class="t" font-size="11.5">5-й телесный канал (лимит 4), только тултип</text>
+<use href="#badge" x="921" y="481"/><text x="921" y="485" class="bt">6</text>
+<text x="936" y="485" class="t" font-size="11.5">Σ 3,2 → достижимо с волны 15</text>
+</g>
+</g>
+<g id="legend">
+<rect x="24" y="496" width="1232" height="216" rx="8" fill="#FFFFFF" stroke="#E4DCCB" stroke-width="1"/>
+<text x="40" y="521" class="h" font-size="13">Легенда: ген → визуальный канал (C21.1)</text>
+<text x="1240" y="521" text-anchor="end" class="t mu" font-size="11">приоритет: 1 форма · 2 паттерн · 3 контур/цвет · 4 движение · 5 иконка · на теле ≤ 4 телесных каналов + ≤ 2 иконок</text>
+<text x="40" y="538" class="m" font-size="11">size</text>
+<text x="158" y="538" class="t" font-size="11.5">масштаб тела, r = 10·size</text>
+<text x="400" y="538" text-anchor="end" class="t mu" font-size="11">форма</text>
+<text x="434" y="538" text-anchor="end" class="m" font-size="11">1</text>
+<text x="40" y="554" class="m" font-size="11">split_on_death</text>
+<text x="158" y="554" class="t" font-size="11.5">доли тела: 0 / 2 / 3 / 4</text>
+<text x="400" y="554" text-anchor="end" class="t mu" font-size="11">форма</text>
+<text x="434" y="554" text-anchor="end" class="m" font-size="11">1</text>
+<text x="40" y="570" class="m" font-size="11">armor_shell</text>
+<text x="158" y="570" class="t" font-size="11.5">толщина кольца 1–5 px</text>
+<text x="400" y="570" text-anchor="end" class="t mu" font-size="11">оболочка</text>
+<text x="434" y="570" text-anchor="end" class="m" font-size="11">1</text>
+<text x="40" y="586" class="m" font-size="11">hp</text>
+<text x="158" y="586" class="t" font-size="11.5">радиус диска 0,30–0,75 r</text>
+<text x="400" y="586" text-anchor="end" class="t mu" font-size="11">форма</text>
+<text x="434" y="586" text-anchor="end" class="m" font-size="11">2</text>
+<text x="40" y="602" class="m" font-size="11">resist_kinetic</text>
+<use href="#hex" x="158" y="592" width="12" height="12"/>
+<text x="174" y="602" class="t" font-size="11.5">кольцо 0–120°: шестиугольники</text>
+<text x="400" y="602" text-anchor="end" class="t mu" font-size="11">паттерн</text>
+<text x="434" y="602" text-anchor="end" class="m" font-size="11">2</text>
+<text x="40" y="618" class="m" font-size="11">resist_oxidative</text>
+<use href="#rib" x="-6" y="-12" width="12" height="24" transform="translate(164,614) rotate(90) scale(0.55)"/>
+<text x="174" y="618" class="t" font-size="11.5">кольцо 120–240°: рёбра</text>
+<text x="400" y="618" text-anchor="end" class="t mu" font-size="11">паттерн</text>
+<text x="434" y="618" text-anchor="end" class="m" font-size="11">2</text>
+<text x="40" y="634" class="m" font-size="11">resist_enzymatic</text>
+<use href="#dot" x="158" y="624" width="12" height="12"/>
+<text x="174" y="634" class="t" font-size="11.5">кольцо 240–360°: точки</text>
+<text x="400" y="634" text-anchor="end" class="t mu" font-size="11">паттерн</text>
+<text x="434" y="634" text-anchor="end" class="m" font-size="11">2</text>
+<text x="40" y="650" class="m" font-size="11">spores</text>
+<text x="158" y="650" class="t" font-size="11.5">пятна 2 px на диске</text>
+<text x="400" y="650" text-anchor="end" class="t mu" font-size="11">паттерн</text>
+<text x="434" y="650" text-anchor="end" class="m" font-size="11">2</text>
+<text x="448" y="538" class="m" font-size="11">burrow</text>
+<text x="566" y="538" class="t" font-size="11.5">пунктир контура, борозда, «нора» ↓</text>
+<text x="808" y="538" text-anchor="end" class="t mu" font-size="11">контур</text>
+<text x="842" y="538" text-anchor="end" class="m" font-size="11">3/5</text>
+<text x="448" y="554" class="m" font-size="11">camouflage</text>
+<text x="566" y="554" class="t" font-size="11.5">alpha тела 1,0 → 0,5</text>
+<text x="808" y="554" text-anchor="end" class="t mu" font-size="11">цвет</text>
+<text x="842" y="554" text-anchor="end" class="m" font-size="11">3</text>
+<text x="448" y="570" class="m" font-size="11">resist_signal</text>
+<text x="566" y="570" class="t" font-size="11.5">тёмный сплошной контур</text>
+<text x="808" y="570" text-anchor="end" class="t mu" font-size="11">контур</text>
+<text x="842" y="570" text-anchor="end" class="m" font-size="11">3</text>
+<text x="448" y="586" class="m" font-size="11">decoy</text>
+<text x="566" y="586" class="t" font-size="11.5">белое гало + шипы</text>
+<text x="808" y="586" text-anchor="end" class="t mu" font-size="11">цвет</text>
+<text x="842" y="586" text-anchor="end" class="m" font-size="11">3</text>
+<text x="448" y="602" class="m" font-size="11">speed</text>
+<text x="566" y="602" class="t" font-size="11.5">жгутики 1–4, шлейф 0–16 px</text>
+<text x="808" y="602" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="842" y="602" text-anchor="end" class="m" font-size="11">4</text>
+<text x="448" y="618" class="m" font-size="11">path_preference</text>
+<text x="566" y="618" class="t" font-size="11.5">наклон жгутиков 15°·v</text>
+<text x="808" y="618" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="842" y="618" text-anchor="end" class="m" font-size="11">4</text>
+<text x="448" y="634" class="m" font-size="11">regen</text>
+<text x="566" y="634" class="t" font-size="11.5">пульс сердцевины ±10–25 %</text>
+<text x="808" y="634" text-anchor="end" class="t mu" font-size="11">движение</text>
+<text x="842" y="634" text-anchor="end" class="m" font-size="11">4</text>
+<text x="448" y="650" class="m" font-size="11">mutability</text>
+<text x="566" y="650" class="t" font-size="11.5">мерцание, волна сердцевины</text>
+<text x="808" y="650" text-anchor="end" class="t mu" font-size="11">движение</text>
+<text x="842" y="650" text-anchor="end" class="m" font-size="11">4</text>
+<text x="856" y="538" class="m" font-size="11">toxin</text>
+<use href="#drop" x="-7" y="-8" width="14" height="16" transform="translate(980,534) scale(0.8)"/>
+<text x="990" y="538" class="t" font-size="11.5">фиолетовые капли-шлейф</text>
+<text x="1216" y="538" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="1250" y="538" text-anchor="end" class="m" font-size="11">4</text>
+<text x="856" y="554" class="m" font-size="11">swarm</text>
+<text x="974" y="554" class="t" font-size="11.5">линии-связи к ≤3 соседям</text>
+<text x="1216" y="554" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="1250" y="554" text-anchor="end" class="m" font-size="11">4</text>
+<text x="856" y="570" class="m" font-size="11">tower_fear</text>
+<text x="974" y="570" class="t" font-size="11.5">пунктирный шлейф, «обход»</text>
+<text x="1216" y="570" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="1250" y="570" text-anchor="end" class="m" font-size="11">4/5</text>
+<text x="856" y="586" class="m" font-size="11">group_size</text>
+<text x="974" y="586" class="t" font-size="11.5">линии-связи 1 с после спавна</text>
+<text x="1216" y="586" text-anchor="end" class="t mu" font-size="11">отростки</text>
+<text x="1250" y="586" text-anchor="end" class="m" font-size="11">4</text>
+<text x="856" y="602" class="m" font-size="11">choke_pause</text>
+<text x="974" y="602" class="t" font-size="11.5">иконка «пауза», покачивание</text>
+<text x="1216" y="602" text-anchor="end" class="t mu" font-size="11">иконка</text>
+<text x="1250" y="602" text-anchor="end" class="m" font-size="11">5</text>
+<text x="856" y="618" class="m" font-size="11">latency</text>
+<text x="974" y="618" class="t" font-size="11.5">иконка «часы», тело 0,7 r</text>
+<text x="1216" y="618" text-anchor="end" class="t mu" font-size="11">иконка</text>
+<text x="1250" y="618" text-anchor="end" class="m" font-size="11">5</text>
+<line x1="40" y1="662" x2="1240" y2="662" stroke="#E4DCCB" stroke-width="1"/>
+<circle cx="46" cy="680" r="5" fill="#159A8E"/><text x="58" y="684" class="s" font-size="11.5">Дальтоник-безопасность:</text>
+<text x="212" y="684" class="t" font-size="11.5">форма и паттерн дублируют цвет — три стойкости различаются формой знака (шестиугольник / ребро / точка) и фиксированным сектором кольца (0–120° / 120–240° / 240–360°),</text>
+<text x="58" y="701" class="t" font-size="11.5">цвет — лишь третий дубль; токсин — единственный цвет капель; на теле только 4 семантических цвета (стальной, янтарный, зелёный, фиолетовый) + ахроматика; цвет линии на теле не рисуется никогда.</text>
+</g>
+</svg>

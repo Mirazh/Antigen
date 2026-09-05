@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" height="300">
+<title>Антиген · палитра направления infographic</title>
+<style>
+.h{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:700;fill:#1E2430}
+.s{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;fill:#1E2430}
+.t{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:400;fill:#1E2430}
+.m{font-family:'IBM Plex Mono', Menlo, monospace;fill:#1E2430}
+.mu{fill:#1E2430;fill-opacity:0.62}
+.cap{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;font-size:11px;fill:#1E2430;fill-opacity:0.7;letter-spacing:0.6px}
+.lbl{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:600;font-size:11px;fill:#1E2430}
+.id{font-family:'IBM Plex Mono', Menlo, monospace;font-size:11px;fill:#1E2430;fill-opacity:0.6}
+.lead{stroke:#1E2430;stroke-width:0.8;stroke-opacity:0.55;fill:none}
+</style>
+<defs>
+<g id="t-macrophage"><path d="M4.9,-9.9 A11.0,11.0 0 0 1 11.0,0.7 A5.0,5.0 0 1 1 6.1,9.1 A11.0,11.0 0 0 1 -6.1,9.1 A5.0,5.0 0 1 1 -11.0,0.7 A11.0,11.0 0 0 1 -4.9,-9.9 A5.0,5.0 0 1 1 4.9,-9.9 Z" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2" stroke-linejoin="round"/><ellipse cx="0" cy="1" rx="5" ry="3.5" fill="#1F6FB2"/></g>
+<g id="p-fire"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><line x1="4.9" y1="3.4" x2="7.8" y2="5.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="3.9" y1="4.6" x2="6.1" y2="7.3" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="2.5" y1="5.4" x2="4.0" y2="8.6" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="1.0" y1="5.9" x2="1.6" y2="9.4" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-0.5" y1="6.0" x2="-0.8" y2="9.5" stroke="#E39B1B" stroke-width="1.6"/>
+<line x1="-2.1" y1="5.6" x2="-3.2" y2="8.9" stroke="#E39B1B" stroke-width="1.6"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
+</defs>
+<rect width="800" height="300" fill="#F7F4EE"/>
+<text x="20" y="22" class="h" font-size="14">Антиген · палитра <tspan class="id">infographic</tspan> · «Научный плакат, который двигается»</text>
+<rect x="20" y="34" width="90" height="56" rx="6" fill="#F7F4EE" stroke="#1E2430" stroke-opacity="0.25"/>
+<text x="20" y="106" class="m" font-size="12">#F7F4EE</text>
+<text x="20" y="121" class="t" font-size="12">Фон</text>
+<rect x="120" y="34" width="90" height="56" rx="6" fill="#E4DCCB" stroke="#1E2430" stroke-opacity="0.25"/>
+<text x="120" y="106" class="m" font-size="12">#E4DCCB</text>
+<text x="120" y="121" class="t" font-size="12">Ткань</text>
+<rect x="220" y="34" width="90" height="56" rx="6" fill="#1F6FB2" stroke="#1E2430" stroke-opacity="0"/>
+<text x="220" y="106" class="m" font-size="12">#1F6FB2</text>
+<text x="220" y="121" class="t" font-size="12">Союзник</text>
+<rect x="320" y="34" width="90" height="56" rx="6" fill="#D9532B" stroke="#1E2430" stroke-opacity="0"/>
+<text x="320" y="106" class="m" font-size="12">#D9532B</text>
+<text x="320" y="121" class="t" font-size="12">Враг</text>
+<rect x="420" y="34" width="90" height="56" rx="6" fill="#B3261E" stroke="#1E2430" stroke-opacity="0"/>
+<text x="420" y="106" class="m" font-size="12">#B3261E</text>
+<text x="420" y="121" class="t" font-size="12">Опасность</text>
+<rect x="520" y="34" width="90" height="56" rx="6" fill="#1E2430" stroke="#1E2430" stroke-opacity="0"/>
+<text x="520" y="106" class="m" font-size="12">#1E2430</text>
+<text x="520" y="121" class="t" font-size="12">UI / текст</text>
+<rect x="620" y="34" width="90" height="56" rx="6" fill="#159A8E" stroke="#1E2430" stroke-opacity="0"/>
+<text x="620" y="106" class="m" font-size="12">#159A8E</text>
+<text x="620" y="121" class="t" font-size="12">Акцент</text>
+<text x="20" y="147" class="cap">СЕМАНТИЧЕСКИЙ СЛОЙ · ТИП УРОНА = ЦВЕТ = ФОРМА ЭФФЕКТА</text>
+<rect x="730" y="34" width="50" height="56" rx="6" fill="#B9AE9B"/>
+<text x="730" y="106" class="m" font-size="12">#B9AE9B</text>
+<text x="730" y="121" class="t" font-size="12">Стенка</text>
+<rect x="20" y="156" width="22" height="22" rx="4" fill="#6B7A8C"/>
+<text x="48" y="166" class="m" font-size="11">#6B7A8C</text>
+<text x="48" y="180" class="t mu" font-size="11">kinetic · фагоцитоз</text>
+<rect x="156" y="156" width="22" height="22" rx="4" fill="#E39B1B"/>
+<text x="184" y="166" class="m" font-size="11">#E39B1B</text>
+<text x="184" y="180" class="t mu" font-size="11">oxidative · огонь</text>
+<rect x="292" y="156" width="22" height="22" rx="4" fill="#3F9A4A"/>
+<text x="320" y="166" class="m" font-size="11">#3F9A4A</text>
+<text x="320" y="180" class="t mu" font-size="11">enzymatic · кислота</text>
+<rect x="428" y="156" width="22" height="22" rx="4" fill="#8E6BC1"/>
+<text x="456" y="166" class="m" font-size="11">#8E6BC1</text>
+<text x="456" y="180" class="t mu" font-size="11">signal · замедление</text>
+<text x="20" y="208" class="cap">ТИПОГРАФИКА · Inter 600/700 — заголовки и UI · IBM Plex Mono — числа, сиды, id</text>
+<text x="20" y="236" class="h" font-size="22">Поколение 7 · кислотостойкость <tspan fill="#159A8E">+40%</tspan></text>
+<text x="20" y="258" class="t" font-size="13">Патогены эволюционируют против вашей обороны — тонкие контуры, плоские заливки, выноски.</text>
+<text x="20" y="282" class="m" font-size="13">0123456789 · АТФ 162 · daily-2026-09-04 · resist_enzymatic +0,40 · <tspan class="mu">complement.a1</tspan></text>
+<rect x="598" y="138" width="182" height="58" rx="6" fill="none" stroke="#1E2430" stroke-opacity="0.15"/>
+<use href="#t-macrophage" transform="translate(624,162)"/>
+<text x="624" y="190" text-anchor="middle" class="t mu" font-size="11">башня</text>
+<use href="#p-fire" transform="translate(678,162)"/>
+<text x="678" y="190" text-anchor="middle" class="t mu" font-size="11">патоген</text>
+<rect x="712" y="146" width="60" height="32" rx="3" fill="#1E2430" opacity="0.06"/>
+<rect x="710" y="144" width="60" height="32" rx="3" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.15"/>
+<rect x="715" y="149" width="30" height="3" rx="1" fill="#1E2430"/>
+<rect x="715" y="156" width="46" height="2" rx="1" fill="#1E2430" opacity="0.4"/>
+<rect x="715" y="161" width="38" height="2" rx="1" fill="#1E2430" opacity="0.4"/>
+<rect x="740" y="167" width="24" height="6" rx="2" fill="none" stroke="#159A8E" stroke-width="1"/>
+<text x="740" y="190" text-anchor="middle" class="t mu" font-size="11">карточка</text>
+</svg>

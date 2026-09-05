@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 300" width="800" height="300">
+<title>Антиген · палитра направления bauhaus</title>
+<style>.h{font-family:Space Grotesk, Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:700;fill:#141414;letter-spacing:0.4px}.b{font-family:Inter, 'Helvetica Neue', Arial, sans-serif;font-weight:400;fill:#141414}.m{font-family:'IBM Plex Mono', Menlo, 'Courier New', monospace;font-weight:500;fill:#141414}.mu{fill-opacity:0.62}</style>
+<defs>
+<pattern id="hazard" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#F2B01E"/><rect width="6" height="12" fill="#141414"/></pattern>
+<g id="t-macrophage"><g transform="translate(2,2)"><path d="M0,0 L12.5,-4.5 A13,13 0 1 0 12.5,4.5 Z" fill="#141414" /></g><path d="M0,0 L12.5,-4.5 A13,13 0 1 0 12.5,4.5 Z" fill="#1E4FD8" /></g>
+<g id="p-fire"><g transform="rotate(0)"><polygon points="-8.7,3.9 -9.3,2 -17.5,5.7" fill="#141414" /><polygon points="-9.3,-2 -8.7,-3.9 -17.5,-5.7" fill="#141414" /><circle cx="0" cy="0" r="11" fill="#141414" /><circle cx="0" cy="0" r="10" fill="#E63B1F" /><circle cx="0" cy="0" r="4.5" fill="#141414" fill-opacity="0.28"/><circle cx="0" cy="0" r="2" fill="#F2B01E" /><rect x="-1" y="-2.4" width="2" height="4.8" fill="#141414" transform="translate(-6.5,8.3) rotate(38)"/><rect x="-1" y="-2.4" width="2" height="4.8" fill="#141414" transform="translate(-8.3,6.5) rotate(52)"/><rect x="-1" y="-2.4" width="2" height="4.8" fill="#141414" transform="translate(-9.6,4.3) rotate(66)"/><rect x="-1" y="-2.4" width="2" height="4.8" fill="#141414" transform="translate(-10.3,1.8) rotate(80)"/><rect x="-1" y="-2.4" width="2" height="4.8" fill="#141414" transform="translate(-10.5,-0.7) rotate(94)"/></g></g>
+</defs>
+<rect x="0" y="0" width="800" height="300" fill="#EDEAE3" />
+<g id="swatches">
+<rect x="23" y="19" width="100" height="76" fill="#141414" />
+<rect x="20" y="16" width="100" height="76" fill="#EDEAE3" />
+<text x="20" y="112" class="m" font-size="12" >#EDEAE3</text>
+<text x="20" y="127" class="h" font-size="12" >Фон</text>
+<rect x="133" y="19" width="100" height="76" fill="#141414" />
+<rect x="130" y="16" width="100" height="76" fill="#D8D3C8" />
+<text x="130" y="112" class="m" font-size="12" >#D8D3C8</text>
+<text x="130" y="127" class="h" font-size="12" >Ткань</text>
+<rect x="243" y="19" width="100" height="76" fill="#141414" />
+<rect x="240" y="16" width="100" height="76" fill="#1E4FD8" />
+<text x="240" y="112" class="m" font-size="12" >#1E4FD8</text>
+<text x="240" y="127" class="h" font-size="12" >Союзник</text>
+<rect x="353" y="19" width="100" height="76" fill="#141414" />
+<rect x="350" y="16" width="100" height="76" fill="#E63B1F" />
+<text x="350" y="112" class="m" font-size="12" >#E63B1F</text>
+<text x="350" y="127" class="h" font-size="12" >Враг</text>
+<rect x="463" y="19" width="100" height="76" fill="#141414" />
+<rect x="460" y="16" width="100" height="76" fill="url(#hazard)" />
+<text x="460" y="112" class="m" font-size="11" >#141414/#F2B01E</text>
+<text x="460" y="127" class="h" font-size="12" >Опасность</text>
+<rect x="573" y="19" width="100" height="76" fill="#141414" />
+<rect x="570" y="16" width="100" height="76" fill="#141414" />
+<text x="570" y="112" class="m" font-size="12" >#141414</text>
+<text x="570" y="127" class="h" font-size="12" >UI / текст</text>
+<rect x="683" y="19" width="100" height="76" fill="#141414" />
+<rect x="680" y="16" width="100" height="76" fill="#F2B01E" />
+<text x="680" y="112" class="m" font-size="12" >#F2B01E</text>
+<text x="680" y="127" class="h" font-size="12" >Акцент</text>
+</g>
+<g id="type">
+<rect x="20" y="140" width="760" height="2" fill="#141414" />
+<text x="20" y="160" class="h mu" font-size="11" >SPACE GROTESK 700 · ЗАГОЛОВКИ ПРОПИСНЫМИ</text>
+<text x="20" y="184" class="h" font-size="18" >ПОКОЛЕНИЕ 7 · КИСЛОТОСТОЙКОСТЬ +40%</text>
+<text x="20" y="204" class="b" font-size="13" >Inter 400 · текст: Поколение 7 · кислотостойкость +40%</text>
+<text x="450" y="160" class="h mu" font-size="11" >IBM PLEX MONO · ЧИСЛА</text>
+<text x="450" y="184" class="m" font-size="16" >0123456789 АТФ 162</text>
+<text x="450" y="204" class="m" font-size="13" >#3A7F19C2 · 9/20 · 0:42</text>
+</g>
+<g id="motif">
+<circle cx="662" cy="162" r="12" fill="#1E4FD8" />
+<polygon points="682,174 706,174 694,150" fill="#E63B1F" />
+<rect x="716" y="150" width="24" height="24" fill="#F2B01E" />
+<rect x="750" y="150" width="24" height="24" fill="url(#hazard)" />
+<text x="650" y="190" class="h" font-size="11" >«БАКТЕРИАЛЬНЫЙ</text>
+<text x="650" y="202" class="h" font-size="11" >НЕО-БАУХАУС»</text>
+<text x="650" y="214" class="b mu" font-size="11" >плоско · без контуров</text>
+</g>
+<g id="samples">
+<rect x="20" y="218" width="760" height="2" fill="#141414" />
+<text x="20" y="236" class="h mu" font-size="11" >ОБРАЗЦЫ</text>
+<rect x="22" y="246" width="34" height="34" fill="#D8D3C8" />
+<rect x="20" y="244" width="34" height="34" fill="#EDEAE3" />
+<use xlink:href="#t-macrophage" x="37" y="261"/>
+<text x="37" y="295" class="b mu" font-size="11" text-anchor="middle">башня</text>
+<g transform="translate(96,261) scale(1.4)"><use xlink:href="#p-fire"/></g>
+<text x="96" y="295" class="b mu" font-size="11" text-anchor="middle">патоген</text>
+<rect x="152" y="246" width="250" height="40" fill="#141414" />
+<rect x="150" y="244" width="250" height="40" fill="#FFFFFF" />
+<rect x="150" y="244" width="250" height="4" fill="#141414" />
+<text x="158" y="262" class="h" font-size="11" >ПОКОЛЕНИЕ 7 · ЛИНИЯ „ОБХОДЯЩИЕ“</text>
+<text x="158" y="276" class="b" font-size="11" >Новое поведение — обход зон.</text>
+<rect x="326" y="264" width="68" height="16" fill="#F2B01E" />
+<text x="360" y="276" class="h" font-size="11" text-anchor="middle">ПОКАЗАТЬ</text>
+<text x="275" y="295" class="b mu" font-size="11" text-anchor="middle">карточка мутации</text>
+<text x="440" y="236" class="h mu" font-size="11" >СЕМАНТИКА УРОНА</text>
+<rect x="442" y="246" width="32" height="32" fill="#141414" />
+<rect x="440" y="244" width="32" height="32" fill="#FFFFFF" />
+<polygon points="446,251 467,260 446,269" fill="#141414" />
+<text x="456" y="295" class="b mu" font-size="11" text-anchor="middle">кинетика</text>
+<rect x="518" y="246" width="32" height="32" fill="#141414" />
+<rect x="516" y="244" width="32" height="32" fill="#FFFFFF" />
+<circle cx="532" cy="260" r="11" fill="#F2B01E" />
+<text x="532" y="295" class="b mu" font-size="11" text-anchor="middle">огонь</text>
+<rect x="594" y="246" width="32" height="32" fill="#141414" />
+<rect x="592" y="244" width="32" height="32" fill="#FFFFFF" />
+<polygon points="620,256 620,264 607,260" fill="#141414" />
+<circle cx="604" cy="260" r="7" fill="#2F9E44" />
+<circle cx="606" cy="257" r="2" fill="#141414" />
+<text x="608" y="295" class="b mu" font-size="11" text-anchor="middle">кислота</text>
+<rect x="670" y="246" width="32" height="32" fill="#141414" />
+<rect x="668" y="244" width="32" height="32" fill="#FFFFFF" />
+<circle cx="684" cy="260" r="12" fill="#141414" fill-opacity="0.12"/>
+<circle cx="684" cy="260" r="12" fill="none" stroke="#141414" stroke-width="1.5" stroke-dasharray="3 3"/>
+<text x="684" y="295" class="b mu" font-size="11" text-anchor="middle">замедление</text>
+</g>
+</svg>
