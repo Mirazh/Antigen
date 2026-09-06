@@ -94,6 +94,9 @@ CASES = [
     ("растровая вставка в мокапе", "S1",
      sub("art/mockups/mockup-infographic.svg", "<defs>", '<image href="x.png"/><defs>')),
 
+    ("строка журнала указывает на закрытый вопрос", "P2",
+     regex_sub("ANTIGEN_GDD.md", r"(\| D43 \|[^\n]*\| )Подтверждено D66( \|)", r"\g<1>Q3\g<2>", 1)),
+
     ("ссылка на несуществующее решение", "L2",
      append("ANTIGEN_PLAN.md", "Подробности см. в решении D99.")),
 
