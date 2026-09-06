@@ -4,9 +4,10 @@
 Use this after editing the assembled GDD directly (the assembled file is
 authoritative; _build/gdd-parts/ are historical build inputs).
 """
-import re, sys
+import os, re, sys
 
-DOC = "/Users/denissidorenko/WebstormProjects/Antigen/docs/ANTIGEN_GDD.md"
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+DOC = os.path.join(_ROOT, "docs", "ANTIGEN_GDD.md")
 
 
 def slug(text, seen):

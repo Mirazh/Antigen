@@ -7,10 +7,12 @@ two never drift apart again.
 
     python3 docs/canon/_build/sync_c262.py
 """
+import os
 import re
 import sys
 
-CANON = "/Users/denissidorenko/WebstormProjects/Antigen/docs/canon"
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+CANON = os.path.join(_ROOT, "docs", "canon")
 SRC = f"{CANON}/canon-systems.md"
 DST = f"{CANON}/canon-production.md"
 
