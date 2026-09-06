@@ -40,3 +40,6 @@ ios/
 
 # Rendered previews of SVG mockups (generated, not sources)
 docs/art/mockups/*.png
+
+# Generated mermaid validation page
+docs/canon/_build/mermaid/

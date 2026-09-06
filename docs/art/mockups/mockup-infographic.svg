@@ -20,6 +20,8 @@
 <g id="t-neutrophil"><circle r="13" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><path d="M-5,2 Q-2,-6 0,-4 Q2,-6 5,2" fill="none" stroke="#1F6FB2" stroke-width="2"/><circle cx="-5.5" cy="2" r="3.2" fill="#1F6FB2"/><circle cx="0" cy="-4" r="3.2" fill="#1F6FB2"/><circle cx="5.5" cy="2" r="3.2" fill="#1F6FB2"/></g>
 <g id="t-complement"><circle cx="-9" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="9" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="0" cy="0" r="6.5" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle r="2" fill="#1F6FB2"/></g>
 <g id="t-mast_cell"><circle r="13" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle cx="6.0" cy="0.0" r="1.7" fill="#1F6FB2"/><circle cx="4.2" cy="4.2" r="1.7" fill="#1F6FB2"/><circle cx="0.0" cy="6.0" r="1.7" fill="#1F6FB2"/><circle cx="-4.2" cy="4.2" r="1.7" fill="#1F6FB2"/><circle cx="-6.0" cy="0.0" r="1.7" fill="#1F6FB2"/><circle cx="-4.2" cy="-4.2" r="1.7" fill="#1F6FB2"/><circle cx="-0.0" cy="-6.0" r="1.7" fill="#1F6FB2"/><circle cx="4.2" cy="-4.2" r="1.7" fill="#1F6FB2"/><circle r="1.7" fill="#1F6FB2"/></g>
+<g id="t-dendritic"><line x1="8.5" y1="0" x2="14" y2="0" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><line x1="4.25" y1="7.4" x2="7" y2="12.1" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><line x1="-4.25" y1="7.4" x2="-7" y2="12.1" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><line x1="-8.5" y1="0" x2="-14" y2="0" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><line x1="-4.25" y1="-7.4" x2="-7" y2="-12.1" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><line x1="4.25" y1="-7.4" x2="7" y2="-12.1" stroke="#1F6FB2" stroke-width="2" stroke-linecap="round"/><circle r="9" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><circle r="3.2" fill="#1F6FB2"/></g>
+<g id="t-fibroblast"><rect x="-12.5" y="-7" width="25" height="14" rx="2" fill="#FFFFFF" stroke="#1F6FB2" stroke-width="2"/><path d="M-4,-7 V7 M4,-7 V7 M-12.5,0 H12.5" stroke="#1F6FB2" stroke-width="1.2" opacity="0.75"/></g>
 <g id="p-wild"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
 <path d="M-9,3 q-4.2,-1.8 -8.4,-1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/><g><circle r="10.0" fill="#D9532B" stroke="#1E2430" stroke-width="1.5"/><circle r="7.0" fill="none" stroke="#1E2430" stroke-width="1.0" opacity="0.7"/><circle r="4.5" fill="#B3261E"/><circle r="1.6" fill="#1E2430" opacity="0.75"/></g></g>
 <g id="p-fire"><path d="M-9,-3 q-4.2,1.8 -8.4,1.2" fill="none" stroke="#1E2430" stroke-width="1.2" stroke-linecap="round"/>
@@ -80,7 +82,7 @@
 <rect x="312" y="36" width="134" height="12" rx="2" fill="#B3261E"/>
 <text x="480" y="47" class="m s" font-size="13">840 / 1000</text>
 <text x="576" y="24" class="cap">СИД</text>
-<text x="576" y="47" class="m" font-size="13">daily-2026-09-04</text>
+<text x="576" y="47" class="m" font-size="13">#3A7F19C2</text>
 <text x="726" y="24" class="cap">РАЗНООБРАЗИЕ ЛИНИЙ</text>
 <rect x="726.0" y="36" width="65.0" height="12" fill="#D9532B" opacity="1.0"/>
 <rect x="792.0" y="36" width="29.0" height="12" fill="#D9532B" opacity="0.72"/>
@@ -355,8 +357,8 @@
 <text x="816" y="398" class="t" font-size="12">или хемокиновый градиент</text>
 <rect x="1076" y="406" width="172" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
 <text x="1162" y="422" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать фибробласт · 40</text>
-<rect x="802" y="448" width="464" height="122" rx="8" fill="#1E2430" opacity="0.06"/>
-<rect x="800" y="446" width="464" height="122" rx="8" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.12"/>
+<rect x="802" y="448" width="464" height="116" rx="8" fill="#1E2430" opacity="0.06"/>
+<rect x="800" y="446" width="464" height="116" rx="8" fill="#FFFFFF" stroke="#1E2430" stroke-opacity="0.12"/>
 <use href="#ic-shell" transform="translate(822,468)"/>
 <text x="838" y="473" class="s" font-size="15">Поколение 9 · линия „Панцирные“</text>
 <use href="#m-armor2" transform="translate(1168,476)"/>
@@ -371,6 +373,25 @@
 <rect x="1098" y="530" width="150" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
 <text x="1173" y="546" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать „МАК“ · 80</text>
 </g>
+<line x1="800" y1="568" x2="1264" y2="568" stroke="#1E2430" stroke-opacity="0.18"/>
+<use href="#t-macrophage" transform="translate(811,581) scale(0.62)"/>
+<text x="824" y="578" class="s" font-size="9.5">Макрофаг</text>
+<text x="824" y="590" class="m mu" font-size="10">100 АТФ</text>
+<use href="#t-neutrophil" transform="translate(888,581) scale(0.62)"/>
+<text x="901" y="578" class="s" font-size="9.5">Нейтрофил</text>
+<text x="901" y="590" class="m mu" font-size="10">120 АТФ</text>
+<use href="#t-complement" transform="translate(965,581) scale(0.62)"/>
+<text x="978" y="578" class="s" font-size="9.5">Комплем.</text>
+<text x="978" y="590" class="m mu" font-size="10">140 АТФ</text>
+<use href="#t-mast_cell" transform="translate(1042,581) scale(0.62)"/>
+<text x="1055" y="578" class="s" font-size="9.5">Тучная кл.</text>
+<text x="1055" y="590" class="m mu" font-size="10">90 АТФ</text>
+<use href="#t-dendritic" transform="translate(1119,581) scale(0.62)"/>
+<text x="1132" y="578" class="s" font-size="9.5">Дендрит.</text>
+<text x="1132" y="590" class="m mu" font-size="10">130 АТФ</text>
+<use href="#t-fibroblast" transform="translate(1196,581) scale(0.62)"/>
+<text x="1209" y="578" class="s" font-size="9.5">Фибробл.</text>
+<text x="1209" y="590" class="m mu" font-size="10">40 АТФ</text>
 </g>
 <g id="bottom">
 <line x1="16" y1="596" x2="1264" y2="596" stroke="#1E2430" stroke-opacity="0.18"/>
@@ -393,8 +414,7 @@
 <text x="651" y="640" text-anchor="middle" class="s" font-size="12">Досье</text>
 <rect x="692" y="622" width="90" height="26" rx="5" fill="none" stroke="#1E2430" stroke-opacity="0.35"/>
 <text x="737" y="640" text-anchor="middle" class="s" font-size="12">Магазин</text>
-<text x="496" y="670" class="t mu" font-size="11">Доступно: макрофаг 100 · нейтрофил 120</text>
-<text x="496" y="686" class="t mu" font-size="11">комплемент 140 · тучная клетка 90</text>
+<text x="496" y="670" class="t mu" font-size="11">Нельзя перекрыть путь: BFS от ядра к каждому сосуду</text>
 <g id="legend">
 <text x="800" y="616" class="cap">ТИПЫ УРОНА · ЦВЕТ = ФОРМА = ЧТО РЕЗИСТИТСЯ</text>
 <use href="#lg-kin" transform="translate(812,634)"/>

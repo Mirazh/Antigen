@@ -61,9 +61,9 @@
 <text x="456" y="166" class="m" font-size="11">#8E6BC1</text>
 <text x="456" y="180" class="t mu" font-size="11">signal · замедление</text>
 <text x="20" y="208" class="cap">ТИПОГРАФИКА · Inter 600/700 — заголовки и UI · IBM Plex Mono — числа, сиды, id</text>
-<text x="20" y="236" class="h" font-size="22">Поколение 7 · кислотостойкость <tspan fill="#159A8E">+40%</tspan></text>
+<text x="20" y="236" class="h" font-size="22">Поколение 7 · линия <tspan fill="#159A8E">„Обходящие“</tspan></text>
 <text x="20" y="258" class="t" font-size="13">Патогены эволюционируют против вашей обороны — тонкие контуры, плоские заливки, выноски.</text>
-<text x="20" y="282" class="m" font-size="13">0123456789 · АТФ 162 · daily-2026-09-04 · resist_enzymatic +0,40 · <tspan class="mu">complement.a1</tspan></text>
+<text x="20" y="282" class="m" font-size="13">0123456789 · АТФ 162 · #3A7F19C2 · daily-2026-09-04 · <tspan class="mu">complement.a1</tspan></text>
 <rect x="598" y="138" width="182" height="58" rx="6" fill="none" stroke="#1E2430" stroke-opacity="0.15"/>
 <use href="#t-macrophage" transform="translate(624,162)"/>
 <text x="624" y="190" text-anchor="middle" class="t mu" font-size="11">башня</text>
