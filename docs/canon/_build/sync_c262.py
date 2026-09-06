@@ -19,7 +19,9 @@ NOTE = (
     "Формулировки скопированы дословно из таблицы C17 и обновляются скриптом "
     "`_build/sync_c262.py` — правьте C17, а не эту таблицу. Обоснования и колонка "
     "«Как изменить» — только в C17. Допущения производства PD1–PD17 (= D39–D55) — в C26.1; "
-    "ответы Дениса D58–D64 — в C26.3."
+    "решения сборки документов D56–D57 — только в `ANTIGEN_OPEN_QUESTIONS.md` 2.3 и GDD §23.2 "
+    "(в канон не входят); ответы Дениса D58–D64 входят в C17 и потому в это зеркало, "
+    "их обоснования и закрываемые Q — в C26.3."
 )
 
 
@@ -54,11 +56,11 @@ def main():
         if lines[i].startswith("## ") or lines[i].startswith("### "):
             end = i
             break
-    while end > start and lines[end - 1].strip() == "":
-        end -= 1
+    if end < len(lines):
+        block = block + [""]  # ровно одна пустая строка перед следующим заголовком
 
     lines[start:end] = block
-    open(DST, "w", encoding="utf-8").write("\n".join(lines))
+    open(DST, "w", encoding="utf-8").write("\n".join(lines).rstrip("\n") + "\n")
     print(f"C26.2 regenerated from C17: {len(rows)} decisions ({rows[0][0]}…{rows[-1][0]})")
 
 
