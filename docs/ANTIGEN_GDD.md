@@ -3711,7 +3711,7 @@ flowchart LR
 {
   "version": 1,
   "economy": {
-    "startAtp": 350,
+    "startAtp": 300,
     "incomeBase": 40,
     "incomeSlope": 8,
     "killDivisor": 8,

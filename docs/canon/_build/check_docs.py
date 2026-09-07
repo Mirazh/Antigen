@@ -74,6 +74,12 @@ CONSTANTS = [
     ("B(w) = 100 + 25·w + 2·w²", r"B\(w\)\s*=\s*100\s*\+\s*25·?w\s*\+\s*2·?w²",
      r"B\(w\)\s*=\s*(?!100\s*\+\s*25·?w\s*\+\s*2·?w²)\S+"),
     ("μ = 16, λ = 48", r"μ\s*=\s*16.{0,12}λ\s*=\s*48", None),
+    # значения из JSON-примеров легко разъезжаются с прозой: ловим по ключу
+    ("startAtp 300", r'"startAtp":\s*300', r'"startAtp":\s*(?!300\b)\d+'),
+    ("coreHp 1000 в JSON", r'"coreHp":\s*1000', r'"coreHp":\s*(?!1000\b)\d+'),
+    ("waves 20 в JSON", r'"waves":\s*20', r'"waves":\s*(?!20\b)\d+'),
+    ("population 64 в JSON", r'"population":\s*64', r'"population":\s*(?!64\b)\d+'),
+    ("sellRefund 700 промилле", r'"sellRefundPermille":\s*700', r'"sellRefundPermille":\s*(?!700\b)\d+'),
 ]
 
 # Запрещённые слова в текстах для игроков: (регулярка, пояснение).

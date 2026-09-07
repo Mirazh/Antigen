@@ -380,7 +380,7 @@ penalty      = 3000 при «застрял» (нет прогресса 200 т�
 
 **Оценка одного генома:** однородная группа `n = max(1, floor(B_eval / cost))` (геном с `decoy` > 0 — смешанная группа по правилу 11 C5: 40% приманок + 60% эталона сопровождения), `B_eval = max(60, floor(B(w+1)/4))`, где `w+1` — номер **следующей** волны (оценивается против бюджета той волны, куда пойдёт потомство; с в. 8 формула совпадает с `B(w+1)/4`, на в. 1–7 минимум 60 даёт ≥6 диких существ — иначе оценка по 1–3 существам слишком шумная); спавн по правилам `group_size`, вход по `path_preference` — против текущей расстановки, `seeds = 4`, `fitness = mean по сидам` (целочисленное среднее), телеметрия суммируется по сидам. **256 прогонов на поколение** (64×4). В игре — **1 поколение на волну**; в лаборатории — до 3 на волну (или без ограничений). Сиды прогонов: `seed = hash(masterSeed, "sim", wave, generation, j)`; для боевой волны `generation = 0`, `j = 0` (таблица потоков ниже).
 
-**Операторы мутации** (`MutationBudget { genes: 2, amplitude: 0.25, nicheCount: 4, lockedGenes }` — ползунок сложности, C9; Атлас, §5):
+**Операторы мутации** (`MutationBudget { genes: 2, amplitudePermille: 250, nicheCount: 4, lockedGenes }` (D111) — ползунок сложности, C9; Атлас, §5):
 - число мутирующих генов `k = 1 + rng.evo.int(budget.genes)` (`budget.genes ≥ 1` всегда; `mutagen_block` даёт `max(1, genes − 1)`; `int(n)` в ядре — assert `n ≥ 1`);
 - индексы генов — без повторов, равномерно по 22 генам, кроме «замороженных» (`lockedGenes` = гены, не открытые в фазе контента, запертые биомом или не имеющие доступной контрмеры по `requiresAny`, C5);
 - `delta_i = U(−1, 1) × amplitude × range_i × clamp(mutability_parent, 0.5, 2.0)`, но `|delta_i| ≤ amplitude × range_i × 1.0` (изменчивость ускоряет внутри бюджета, не сверх него; для стойкостей — до +0.20 за поколение на «Вспышке», +0.12 на «Носителе», +0.28 на «Пандемии»);
@@ -473,17 +473,17 @@ export interface WaveResult { hash: number; ticks: number; leakedBiomass: number
   events: Int32Array; /* журнал событий для представления */ }
 export interface WaveState { /* сериализуемый снимок волны: существа, башни, ядро, тик, состояние rng.sim */ }
 export type Action = { t: number; type: 'priority' | 'vaccine' | 'zone'; [k: string]: unknown };
-export interface MutationCard { id: string; gen: number; niche: number; gene: number /* index */;
+export interface MutationCard { id: string; eliteIndex: number /* 0–15, D26 */; gen: number; niche: number; gene: number /* index */;
   delta: number; template: string; params: Record<string, string | number>;
   attribution: { tower?: string; route?: number; share: number };
   counterHints: { id: string; kind: 'tower' | 'upgrade' | 'vaccine' | 'zone' | 'action'; available: boolean }[]; }
-export interface MutationBudget { genes: number /* 1–3 */; amplitude: number /* 0..1 */; nicheCount: number;
+export interface MutationBudget { genes: number /* 1–3 */; amplitudePermille: number /* промилле, D111 */; nicheCount: number;
   lockedGenes: Uint8Array /* 22, 1 = заморожен — тот же тип, что BiomeData.lockedGenes */; crossover?: boolean; }
 
 export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number): WaveState;
 export function stepWave(state: WaveState, actions: Action[], ticks: number): Int32Array /* events */;
 export function simulateWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number, actions?: Action[]): WaveResult; // обёртка stepWave до конца
-export function evaluate(content: ContentIndex, population: Population, layout: Layout, wave: number /* следующая */, seeds: number[]): Fitness[];
+export function evaluate(content: ContentIndex, population: Population, layout: Layout, wave: number /* следующая */, budget: EvalBudget /* D93 */): Fitness[];
 export function select(population: Population, fitness: Fitness[], niches: Uint8Array, budget: MutationBudget): Int16Array /* 16 индексов элиты */;
 export function explain(population: Population, fitness: Fitness[], elite: Int16Array /* 16 */, content: ContentIndex): MutationCard[];
 export function evolve(population: Population, fitness: Fitness[], elite: Int16Array, budget: MutationBudget, wave: number, rng: Rng)
