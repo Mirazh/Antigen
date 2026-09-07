@@ -454,6 +454,9 @@ function canPlace(grid: Grid, i: number): boolean {
 
 ### 5.3 Flow-field с ценой клеток
 
+Столкновений между существами нет: они проходят друг сквозь друга, ёмкость клетки не ограничена (D100). Существо на клетке с `dir = −1` стоит на месте и попадает в детектор «застрял» (D102).
+
+
 Целочисленное движение, момент смены клетки и базовое поле расстояния `distBase` (используется приоритетом `first` и метрикой прогресса) заданы в §17.2 — решения D74, D77.
 
 
@@ -586,6 +589,9 @@ S......................#
 Башня — вопрос, который игрок задаёт популяции; ответ приходит через поколение картой мутации (см. §8, §9). Поэтому у каждой башни фиксированы три поля: что контрит, чем контрится, какой канал информации даёт. Четыре прототипные башни (Атлас, §5: «кинетика, огонь, кислота, поле замедления») — минимальное пространство, в котором эволюция уже вынуждена выбирать между стойкостями и скоростью. Все башни служат столпу P-B (тест: строка «башня → что контрит → чем контрится» заполнена); стена и детектор дополнительно — P-A и P-C (см. §6.4).
 
 ### 6.1 Типы урона и таблица стойкостей
+
+Площадной удар центрируется на позиции цели, цель получает урон один раз (D84); выстрелы мгновенные, полёт снаряда — только визуал (D85); скорострельность складывается аддитивно в промилле (D87); несколько замедлений типа `signal` не складываются — действует сильнейшее (D82).
+
 
 Все числа стартовые, настраиваются симуляцией (см. §18).
 
@@ -1036,6 +1042,9 @@ export interface MutationBudget { genes: number /* 1–3 */; amplitude: number /
 
 ### 8.5 Функция приспособленности
 
+`Fitness.value` — уже после вычитания штрафа и клампа, `penalty` дублируется отдельным полем для отчёта (D91); поля `coreDamage / progress / lifetime / absorbed` — нормированные промилле, усреднённые по сидам (D92).
+
+
 Столп P-A: измеряется только то, что существо сделало против обороны, — ни смерти, ни деньги игрока в формулу не входят (Атлас, §1, P4). Фаза 0, день 3; веса — день 8 и E4.2.
 
 Целое в [0, 10000] («промилле × 10»); все числа стартовые, настраиваются симуляцией (см. §18):
@@ -1230,7 +1239,7 @@ export function simulateWave(content, layout, wave, seed, actions = []): WaveRes
 ```
 
 ```ts
-export function evaluate(content, population, layout, wave, seeds): Fitness[] {
+export function evaluate(content, population, layout, wave, budget): Fitness[] {
   const biome = content.biomes[layout.biome];
   const bEval = Math.max(60, Math.trunc(biomass(content.tuning, wave) / 4));   // B(w+1)/4, минимум 60
   const tNorm = content.tuning.fitnessWeights.lifetimeNormTicks[biome.id];     // 1200 / 1800
@@ -2379,7 +2388,16 @@ export type WaveState = SimState;  // имя в сигнатурах §8
 export interface WaveSpec { wave: number; biomassBudget: number;
   groups: { genome: Genome; count: number; spawnIndex: number; delayTicks: number }[];
   champion?: { genome: Genome; budget: number }; fallback: boolean; }
-export interface GroupTelemetry {          // телеметрия одной группы волны; поля суммарные по группе
+export interface EvalBudget {                // ступени деградации §8.12 (D93)
+  runs: 256 | 128 | 96;               // прогонов на поколение
+  seeds: number[];                    // сиды оценки
+  only: 'all' | 'lambda';             // кого оценивать: всех или только потомков
+}
+
+// events: плоский Int32Array записями по 6 значений (D94)
+// [tick, type, subjectId, objectId, a, b]; EventType — packages/core/src/sim/events.ts
+
+interface GroupTelemetry {          // телеметрия одной группы волны; поля суммарные по группе
   genomeSlot: number;               // слот генома в популяции (0..63)
   count: number;                    // существ в группе
   killed: number; leaked: number; survived: number;
@@ -2390,6 +2408,9 @@ export interface GroupTelemetry {          // телеметрия одной г
   hitsByTower: Int32Array;          // попадания по башням, индекс = слот башни
   hitByTowerSurvived: Int32Array;   // из них по выжившим
   zoneTicksByTower: Int32Array;     // тики под зонами, индекс = слот башни
+  // счётчики волны (D101): в hashState НЕ входят — хэшируются только колонки сущностей и поля поля боя
+  alive: number; spawned: number; killed: number; leaked: number;
+  pendingGroups: number;
 }
 
 interface WaveResult { hash: number; ticks: number; leakedBiomass: number; spawnedBiomass: number;
@@ -2914,6 +2935,28 @@ flowchart LR
 | D78 | Периодические часы глобальные от тика 0: урон `%10`, `regen` `%20`, перевыбор цели `%5`; кулдаун удара — персональный счётчик башни | Закрывает G06, 2026-09-07; точка отсчёта не была задана | §6.1, §7.6, §17.8 | Смена — тайминги всех башен |
 | D79 | Контракт розыгрышей ГСЧ для `signedPermille`, `pickDistinct`, `weightedPick` и k-means++ (число и порядок вызовов `int()`) | Закрывает G07, 2026-09-07; расхождение в одном вызове расходит поколение целиком | §8.8, §8.9, §8.17, §17.3 | Изменение — новая версия реплея |
 | D80 | `genomeCost` в милли-единицах целыми, один `roundHalfUp` от `10000 + Σ`, затем `max(4, …)` | Закрывает G08, 2026-09-07; якорь «Панцирные» round(23.7) = 24 | §7.2, §7.6, §24.3 | Смена — стоимость всех геномов |
+| D81 | Округление в ядре — единственная функция `roundHalfUp(x_milli) = trunc(x_milli + 500) / 1000`: половина всегда к +∞, включая отрицательные | Закрывает пробел G09 отчёта готовности, 2026-09-07; режим «к ближайшему» выводился только из примера, а `.5` встречается регулярно | §7.6, §17.2 | Смена режима — стоимости геномов и урон |
+| D82 | Несколько замедлений типа `signal` не складываются: действует сильнейшее (максимум по `slowPermille`), при равенстве — источник с меньшим `damage:*`-id | Закрывает пробел G10 отчёта готовности, 2026-09-07; мультипликативное сложение шести источников загоняет скорость в 0 и даёт застревание; «сильнейший побеждает» дешевле и устойчивее | §5.3, §6.1, §7.3 | Переход к мультипликативному — пересчёт таймингов волн |
+| D83 | `markPenalty` — сумма активных источников с общим клампом `clamp(resist − Σ, 0, 800)`; при повторной метке `markedTicks = max(текущий, новый)`, источник «до конца волны» ставит `waveCapTicks` | Закрывает пробел G11 отчёта готовности, 2026-09-07; иначе повторная метка либо обнуляет, либо бесконечно продлевает эффект | §6.1, §6.2, §10.1 | Смена — баланс `b_cell` и `dendritic` |
+| D84 | Площадной удар: центр — позиция цели; цель получает урон ровно один раз; попадание при `dist² ≤ (R + aoeHitRadius)²`, то есть `aoeHitRadius` расширяет тело существа | Закрывает пробел G12 отчёта готовности, 2026-09-07; не было сказано ни где центр, ни попадает ли под удар сама цель | §6.1, §6.2, §7.6 | Смена центра — эффективность `neutrophil` и `eosinophil` |
+| D85 | Все выстрелы мгновенные (hitscan): урон применяется на том же тике, полёт снаряда — только визуал слоя представления | Закрывает пробел G13 отчёта готовности, 2026-09-07; колонки снарядов в `SimState` нет, а время полёта потребовало бы её и меняло бы хэш | §6.2, §17.5 | Летящие снаряды — новая колонка состояния и версия реплея |
+| D86 | Перевыбор цели немедленный при любой потере валидности — смерть, утечка, выход из радиуса, зарывание; плановый перевыбор раз в 5 тиков | Закрывает пробел G14 отчёта готовности, 2026-09-07; задан был только случай зарывания | §6.3, §17.8 | Смена — простой башен после смерти цели |
+| D87 | Скорострельность складывается аддитивно в промилле, как урон: `hitTicksEff = max(1, roundHalfUp(hitTicks × 1000 / (1000 + Σ rateBonus)))`; пересчёт при покупке улучшения и при входе или выходе из ауры | Закрывает пробел G15 отчёта готовности, 2026-09-07; для урона порядок был задан, для скорострельности — нет | §6.1, §6.2, §24.3 | Мультипликативная схема — пересчёт всех аур |
+| D88 | `dpsEffective(tower, genome) = max(1, trunc(hitDamage × (1000 − resist_eff) / 1000) − armor_eff) × 20 / hitTicks` при `markPenalty = 0`, плюс периодические источники по формуле `periodic` | Закрывает пробел G16 отчёта готовности, 2026-09-07; от неё зависят `fear_penalty` гена `tower_fear` и оценка `expectedDamage` | §5.3, §7.3 | Смена — поведение `tower_fear` и flow-field |
+| D89 | Тай-брейк во всех сортировках отбора: `value` по убыванию, при равенстве — меньший индекс слота (как в D27) | Закрывает пробел G17 отчёта готовности, 2026-09-07; D31 задавал порядок, но не разрешение равенства; квоты ниш от него зависят | §8.7, §8.10 | Смена — состав элиты при равных оценках |
+| D90 | При изменившейся расстановке ступень деградации оценивает всех заново с урезанными сидами: 16 родителей × 1 сид + 48 потомков × 1 сид = 64 прогона. Прошлые оценки родителей не переносятся | Закрывает пробел G18 отчёта готовности, 2026-09-07; перенос устаревших оценок с понижающим коэффициентом тихо искажает отбор — честнее уменьшить число сидов, чем смешивать оценки разных расстановок | §8.12, §17.7 | Возврат к переносу — пометка `stale` в `Fitness` |
+| D91 | `Fitness.value` — уже после вычитания штрафа и клампа; `Fitness.penalty` дублируется отдельным полем только для отчёта и детекторов | Закрывает пробел G19 отчёта готовности, 2026-09-07; псевдокод допускал двойное вычитание | §8.5, §8.17 | Смена — детектор вырожденных стратегий |
+| D92 | Поля `Fitness.coreDamage / progress / lifetime / absorbed` — нормированные величины в промилле (0–1000), усреднённые по сидам; взвешенная сумма живёт только в `value` | Закрывает пробел G20 отчёта готовности, 2026-09-07; единицы не были объявлены, а сырые и нормированные значения различаются на три порядка | §8.5, §17.5 | Смена единиц — карты мутаций и отчёт волны |
+| D93 | Сигнатура оценки — `evaluate(content, population, layout, wave, budget: EvalBudget)`, где `EvalBudget { runs: 256 \| 128 \| 96; seeds: number[]; only: 'all' \| 'lambda' }` | Закрывает пробел G21 отчёта готовности, 2026-09-07; параметр `seeds: number[]` не выражал ступени деградации, описанные в §8.12 | §8.12, §8.17, §17.5, §17.7 | Смена сигнатуры — протокол Worker |
+| D94 | `events` — плоский `Int32Array` записями по шесть значений: `[tick, type, subjectId, objectId, a, b]`; перечисление `EventType` живёт в `packages/core/src/sim/events.ts` и продублировано таблицей в §17.5 | Закрывает пробел G22 отчёта готовности, 2026-09-07; раскладка использовалась в трёх местах и в аудио, но нигде не была задана | §8.17, §15.1, §17.5, §17.7 | Смена раскладки — версия реплея и звуковой слой |
+| D95 | Нормировка `speed` в признаках ниш: `speed_n = (v − 600) × 1000 / 1400`; корзина `quantizeForNiche` = `min(7, trunc(x_n × 8 / 1000))` | Закрывает пробел G23 отчёта готовности, 2026-09-07; границы корзин не были заданы, а от них зависит разбиение на ниши | §8.9, §8.10 | Смена — состав ниш и карты мутаций |
+| D96 | Схема `tuning.schema.json` и стартовое содержимое `tuning.json` собраны из уже принятых чисел и приведены в §24.3 | Закрывает пробел G24 отчёта готовности, 2026-09-07; без файла ядро писалось бы с константами, которые потом пришлось бы выносить | §18.5, §24.3 | Изменение полей — миграция `contentHash` |
+| D97 | При обнулении HP ядра волна доигрывается до конца: телеметрия и хэш сохраняются, `coreHp` клампится в 0, состояние `defeat` показывается после волны | Закрывает пробел G25 отчёта готовности, 2026-09-07; обрыв тика по условию сделал бы длину волны зависимой от урона и сломал сравнение прогонов | §4.4, §8.17 | Обрыв волны — новая версия реплея |
+| D98 | `delayTicks` группы — абсолютное смещение от тика 0 волны; `assignEntrances` и `assignDelays` перебирают группы в порядке массива `groups`, внутри входа задержка накапливается по `spawnIntervalTicks` | Закрывает пробел G26 отчёта готовности, 2026-09-07; интервал от предыдущей группы дал бы другой порядок спавна при том же сиде | §8.11, §8.17, §17.5 | Смена — тайминги всех волн |
+| D99 | Смешанная группа `decoy` спавнится чередованием по одному (приманка, эталон, …) с интервалом 5 тиков внутри группы (3 при `swarm`); вход для всей группы берётся по `path_preference` приманки | Закрывает пробел G27 отчёта готовности, 2026-09-07; формулировка «с интервалом `group_size`» допускала три прочтения | §7.5, §8.6 | Смена — поведение правила 11 |
+| D100 | Столкновений между существами нет: они проходят друг сквозь друга, ёмкость клетки не ограничена | Закрывает пробел G28 отчёта готовности, 2026-09-07; в документах не было ни строки об этом, и первый же разработчик добавил бы расталкивание «чтобы выглядело нормально», сломав хэш | §5.3, §7.4 | Введение коллизий — переписывание движения и всех хэшей |
+| D101 | `SimState` дополнен счётчиками волны `alive`, `spawned`, `leaked`, `killed`, `pendingGroups`; в `hashState` они не входят — хэшируются только колонки сущностей и поля поля боя | Закрывает пробел G29 отчёта готовности, 2026-09-07; псевдокод читал поля, которых в объявленном типе не было | §8.17, §17.5 | Включение счётчиков в хэш — все фикстуры |
+| D102 | Существо на клетке с `dir = −1` стоит на месте и попадает в детектор «застрял» (штраф 3000). Строительство во время волны невозможно, поэтому случай исчезновения проходимой клетки возникает только у `barrier`, разрушенного `toxin`: существо продолжает движение по полю без барьера | Закрывает пробел G30 отчёта готовности, 2026-09-07; поведение в недостижимой клетке не было задано | §5.3, §7.4, §8.5 | Смена — детектор вырожденных стратегий |
 
 ### 23.3 Процедура изменения
 
@@ -3343,6 +3386,388 @@ flowchart LR
       "mutationPool": ["gene:speed", "gene:resist_oxidative", "gene:tower_fear"],
       "cardsFrom": "pool" }
   ]
+}
+```
+
+
+#### tuning.schema.json
+
+Ручки балансировочного конвейера (§18.5); стартовые значения собраны из принятых решений и меняются только вместе с каноном (D96).
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "antigen://schema/tuning.schema.json",
+  "title": "Ручки настройки баланса (D96)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "economy",
+    "biomass",
+    "evolution",
+    "difficulty",
+    "run",
+    "timers"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "economy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "startAtp",
+        "incomeBase",
+        "incomeSlope",
+        "killDivisor",
+        "noLeakBase",
+        "noLeakSlope",
+        "sellRefundPermille",
+        "relocateFeePermille"
+      ],
+      "properties": {
+        "startAtp": {
+          "type": "integer"
+        },
+        "incomeBase": {
+          "type": "integer"
+        },
+        "incomeSlope": {
+          "type": "integer"
+        },
+        "killDivisor": {
+          "type": "integer"
+        },
+        "noLeakBase": {
+          "type": "integer"
+        },
+        "noLeakSlope": {
+          "type": "integer"
+        },
+        "sellRefundPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "relocateFeePermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    },
+    "biomass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "b0",
+        "a",
+        "b",
+        "bossMultPermille",
+        "bossWaves"
+      ],
+      "properties": {
+        "b0": {
+          "type": "integer"
+        },
+        "a": {
+          "type": "integer"
+        },
+        "b": {
+          "type": "integer"
+        },
+        "bossMultPermille": {
+          "type": "integer"
+        },
+        "bossWaves": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "evolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "population",
+        "mu",
+        "lambda",
+        "runsPerGeneration",
+        "seedsPerGenome",
+        "nicheCount",
+        "entropyThresholdRel",
+        "entropyHysteresisPermille",
+        "degenerateK",
+        "ceilingA",
+        "ceilingB"
+      ],
+      "properties": {
+        "population": {
+          "type": "integer"
+        },
+        "mu": {
+          "type": "integer"
+        },
+        "lambda": {
+          "type": "integer"
+        },
+        "runsPerGeneration": {
+          "type": "integer"
+        },
+        "seedsPerGenome": {
+          "type": "integer"
+        },
+        "nicheCount": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "entropyThresholdRel": {
+          "type": "integer"
+        },
+        "entropyHysteresisPermille": {
+          "type": "integer"
+        },
+        "degenerateK": {
+          "type": "integer"
+        },
+        "ceilingA": {
+          "type": "integer"
+        },
+        "ceilingB": {
+          "type": "integer"
+        }
+      }
+    },
+    "difficulty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "carrier",
+        "outbreak",
+        "pandemic"
+      ],
+      "properties": {
+        "carrier": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer"
+            },
+            "mutationGenes": {
+              "type": "integer"
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer"
+            },
+            "niches": {
+              "type": "integer"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        },
+        "outbreak": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer"
+            },
+            "mutationGenes": {
+              "type": "integer"
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer"
+            },
+            "niches": {
+              "type": "integer"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        },
+        "pandemic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer"
+            },
+            "mutationGenes": {
+              "type": "integer"
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer"
+            },
+            "niches": {
+              "type": "integer"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "waves",
+        "coreHp",
+        "leakDamageDivisor"
+      ],
+      "properties": {
+        "waves": {
+          "type": "integer"
+        },
+        "coreHp": {
+          "type": "integer"
+        },
+        "leakDamageDivisor": {
+          "type": "integer"
+        }
+      }
+    },
+    "timers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "buildTicks",
+        "buildBossTicks",
+        "waveCapTicks"
+      ],
+      "properties": {
+        "buildTicks": {
+          "type": "integer"
+        },
+        "buildBossTicks": {
+          "type": "integer"
+        },
+        "waveCapTicks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Стартовое содержимое `packages/content/data/tuning.json`:
+
+```json
+{
+  "version": 1,
+  "economy": {
+    "startAtp": 350,
+    "incomeBase": 40,
+    "incomeSlope": 8,
+    "killDivisor": 8,
+    "noLeakBase": 15,
+    "noLeakSlope": 2,
+    "sellRefundPermille": 700,
+    "relocateFeePermille": 150
+  },
+  "biomass": {
+    "b0": 100,
+    "a": 25,
+    "b": 2,
+    "bossMultPermille": 1500,
+    "bossWaves": [
+      5,
+      10,
+      15,
+      20
+    ]
+  },
+  "evolution": {
+    "population": 64,
+    "mu": 16,
+    "lambda": 48,
+    "runsPerGeneration": 256,
+    "seedsPerGenome": 4,
+    "nicheCount": [
+      3,
+      4,
+      5
+    ],
+    "entropyThresholdRel": 600,
+    "entropyHysteresisPermille": 1150,
+    "degenerateK": 4,
+    "ceilingA": 1000,
+    "ceilingB": 150
+  },
+  "difficulty": {
+    "carrier": {
+      "biomassMultPermille": 850,
+      "mutationGenes": 1,
+      "mutationAmplitudePermille": 150,
+      "niches": 3,
+      "leakTargetPermille": 100
+    },
+    "outbreak": {
+      "biomassMultPermille": 1000,
+      "mutationGenes": 2,
+      "mutationAmplitudePermille": 250,
+      "niches": 4,
+      "leakTargetPermille": 250
+    },
+    "pandemic": {
+      "biomassMultPermille": 1200,
+      "mutationGenes": 3,
+      "mutationAmplitudePermille": 350,
+      "niches": 5,
+      "leakTargetPermille": 450
+    }
+  },
+  "run": {
+    "waves": 20,
+    "coreHp": 1000,
+    "leakDamageDivisor": 1
+  },
+  "timers": {
+    "buildTicks": 1200,
+    "buildBossTicks": 1500,
+    "waveCapTicks": {
+      "bloodstream": 2400,
+      "lymph_node": 3600,
+      "mucosa": 2400
+    }
+  }
 }
 ```
 
