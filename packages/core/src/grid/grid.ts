@@ -12,6 +12,7 @@
  */
 
 import type { BiomeData } from '../content/biome';
+import type { ClassParams } from '../flowfield/flowfield';
 
 /**
  * Типы клеток — числовые коды в порядке таблицы C3 (`wall`, `tissue`, `buildable`, `spawn_vessel`,
@@ -160,14 +161,31 @@ export function neighbor(grid: Grid, i: number, o: number): number {
  * §5.2 даёт правило кодом внутри BFS, а §5.3 вызывает его отдельной функцией. `canPlace` перенесён
  * дословно, поэтому оба вида остаются.
  *
- * Проходимость здесь — `walkable`, то есть без класса генома. Четвёртый параметр `k: ClassParams`
- * из вызова §5.3 добавляет T-0.1.6: `ClassParams` и `passableFor` объявляет она же, а до неё
- * параметру нечего принимать.
+ * Проходимость здесь — `walkable`, то есть без класса генома, ровно как в §5.2. Необязательный
+ * четвёртый параметр `k` — форма вызова из §5.3 (`cutsCorner(grid, i, o, k)`), добавленная
+ * T-0.1.6: с ним угол считается проходимым и по `barrier`, если класс норный. Без него правило
+ * остаётся правилом §5.2, поэтому `canPlace` и все вызовы фазы строительства не меняются.
+ *
+ * Тип параметра — `ClassParams` из `flowfield`, импортированный только как тип: при
+ * `verbatimModuleSyntax` такой импорт стирается, и рантайм-зависимости сетки от flow-field не
+ * возникает (§17.1 — зависимости идут вниз).
  */
-export function cutsCorner(grid: Grid, i: number, o: number): boolean {
+export function cutsCorner(grid: Grid, i: number, o: number, k?: ClassParams): boolean {
   const d = DIRS8[o];
   const dx = d[0];
   const dy = d[1];
   if (dx === 0 || dy === 0) return false;
-  return !(walkable(grid, shift(grid, i, dx, 0)) && walkable(grid, shift(grid, i, 0, dy)));
+  return !(cornerPassable(grid, shift(grid, i, dx, 0), k) && cornerPassable(grid, shift(grid, i, 0, dy), k));
+}
+
+/**
+ * Ортогональная клетка угла проходима. Правило то же, что у `passableFor` (T-0.1.6), и повторено
+ * здесь одной строкой намеренно: `passableFor` живёт в `flowfield`, который импортирует сетку, и
+ * обратный импорт замкнул бы модули в цикл. Единственная норма, которая тут дублируется, —
+ * «`barrier` проходим только для класса с `burrow` > 0» (C3); меняется она в обоих местах сразу,
+ * и это закреплено тестом `flowfield.test.ts`.
+ */
+function cornerPassable(grid: Grid, j: number, k?: ClassParams): boolean {
+  if (walkable(grid, j)) return true;
+  return k !== undefined && k.burrowPermille > 0 && j >= 0 && grid.cells[j] === CellType.barrier;
 }

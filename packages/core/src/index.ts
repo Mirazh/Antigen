@@ -17,8 +17,7 @@ export { pickDistinct, signedPermille } from './rng/helpers';
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
 export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
 
-// grid — T-0.1.5. `passableFor` и flow-field дописывает T-0.1.6, наложение `Layout` на `cells`
-// (клетки `tower` и `barrier`) — T-0.2.3.
+// grid — T-0.1.5. Наложение `Layout` на `cells` (клетки `tower` и `barrier`) — T-0.2.3.
 export type { Grid } from './grid/grid';
 export {
   CellType,
@@ -38,3 +37,9 @@ export { canPlace } from './grid/can-place';
 // башни и гены — T-0.2.1.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { loadBiome } from './content/biome';
+
+// flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
+// полей волны в `SimState.flow` — T-0.2.3.
+export type { ClassParams, FlowField } from './flowfield/flowfield';
+export { INF, buildDistBase, buildFlowField, costK, passableFor } from './flowfield/flowfield';
+export { IntMinHeap } from './flowfield/heap';
