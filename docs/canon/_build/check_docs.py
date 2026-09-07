@@ -40,6 +40,13 @@ ATLAS = os.path.join(DOCS, "research", "atlas.md")
 DOC_FILES = [GDD, PLAN, ART, OQ]
 ALL_MD = DOC_FILES + [C_SYS, C_PROD]
 
+# Разбиение фазы 0 на задачи — производный документ, живущий целиком на ссылках
+# «§N» и «D<n>». В ALL_MD он не входит: остальные инварианты (паритет журналов,
+# зеркала, копии таблиц) писались не про него. Но ссылки в нём проверяются наравне
+# со всеми: без этого он разойдётся с GDD первым и молча.
+TASKS = os.path.join(DOCS, "ANTIGEN_PHASE0_TASKS.md")
+LINK_MD = ALL_MD + [TASKS]
+
 # ── ожидаемые значения ──────────────────────────────────────────────────────
 # Меняются только вместе с каноном: канон — источник правды, здесь его слепок
 # для перекрёстной сверки. Если правите число тут и нигде больше — вы обманываете
@@ -324,7 +331,7 @@ def _l1():
     secs = {m.group(1) for m in re.finditer(r"^## (\d+)\.", t, flags=re.M)}
     subs = {m.group(1) for m in re.finditer(r"^### (\d+\.\d+)", t, flags=re.M)}
     out = []
-    for p in ALL_MD:
+    for p in LINK_MD:
         txt = read(p)
         for m in re.finditer(r"§\s?(\d+(?:\.\d+)?)", txt):
             ref = m.group(1)
@@ -341,7 +348,7 @@ def _l2():
     for p in (OQ, GDD, C_PROD):
         known_q |= {m.group(1) for m in re.finditer(r"^\|\s*~?~?(Q\d+)~?~?\s*\|", read(p), flags=re.M)}
     out = []
-    for p in ALL_MD:
+    for p in LINK_MD:
         txt = read(p)
         for m in re.finditer(r"\b(D\d+|Q\d+)\b", txt):
             ref = m.group(1)
