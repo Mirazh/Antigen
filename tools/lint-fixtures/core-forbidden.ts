@@ -16,3 +16,13 @@ export const perf = performance; // no-restricted-globals: performance в ядр
 export const win = window; // no-restricted-globals: DOM в ядро не импортируется, §17.1
 export const doc = document; // no-restricted-globals: DOM в ядро не импортируется, §17.1
 export const nav = navigator; // no-restricted-globals: DOM в ядро не импортируется, §17.1
+import { join } from 'path'; // no-restricted-imports: голое имя встроенного модуля — та же дыра, что node:*, §17.1
+export const log2 = Math.log2(64); // no-restricted-properties: log2 энтропии — таблица 64 значений, §17.2
+export const log10 = Math.log10(100); // no-restricted-properties: трансцендентная функция расходит движки, §17.2
+export const hypot = Math.hypot(3, 4); // no-restricted-properties: расстояния сравниваются квадратами, §17.2
+export const cbrt = Math.cbrt(8); // no-restricted-properties: трансцендентная функция расходит движки, §17.2
+export const atan2 = Math.atan2(1, 1); // no-restricted-properties: тригонометрии в ядре нет, §17.2
+export const round = Math.round(0.5); // no-restricted-properties: вторая функция округления — D81
+export const power = 1024 ** -0.35; // no-restricted-syntax: ** при дробной степени — это Math.pow, §17.2 и §7.6
+export const dyn = import('pixi.js'); // no-restricted-syntax: динамический import обходит no-restricted-imports
+export const req = require('howler'); // no-restricted-syntax: require обходит no-restricted-imports
