@@ -3,6 +3,7 @@
  *
  * Каждая следующая задача фазы 0 дописывает сюда реэкспорт своего модуля:
  * grid, flowfield, sim, genome, evolve, compose, explain, rng, hash, replay, worker-protocol.
- * На T-0.1.1 модулей ещё нет, поэтому бочка пуста — но она уже модуль, и импорт её не падает.
  */
-export {};
+
+// hash — T-0.1.3. `hashState`, `hashWaveEnd` (день 2) и `hashLayout` (день 9) добавятся сюда же.
+export { FNV_OFFSET, FNV_PRIME, FNV_OFFSET_B, fnv1a32Str, fnv1a32Words, hash64lite } from './hash/fnv';
