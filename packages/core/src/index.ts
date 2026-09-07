@@ -12,3 +12,7 @@ export { FNV_OFFSET, FNV_PRIME, FNV_OFFSET_B, fnv1a32Str, fnv1a32Words, hash64li
 export type { Rng } from './rng/sfc32';
 export { Sfc32, splitmix32, stream } from './rng/sfc32';
 export { pickDistinct, signedPermille } from './rng/helpers';
+
+// math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
+// `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
+export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
