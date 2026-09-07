@@ -1,0 +1,87 @@
+# CI «Антигена» (T-0.1.8).
+#
+# Платформа, раннер и набор заданий взяты из строки «Платформа CI» таблицы «Умолчания по
+# инструментам»: GitHub Actions, ubuntu-latest, задания lint, typecheck, test, e2e-webkit, bench;
+# триггеры — push в main и pull_request; concurrency с cancel-in-progress.
+#
+# Задания lint, typecheck и test — это ровно скрипты корневого package.json (T-0.1.1, T-0.1.2):
+# логика прогона живёт в них, а не в YAML, поэтому смена раннера ничего здесь не ломает.
+#
+# Чего тут нет и почему:
+#   * bench с относительным порогом — T-0.2.7: команды `sim-cli bench` ещё не существует;
+#   * size-limit — фаза 2;
+#   * lint:rules — по контракту T-0.1.2 этот скрипт обязан падать (он линтует файл-фикстуру,
+#     каждая строка которого нарушает режим детерминизма ядра), поэтому в CI его быть не может.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Новый push в ту же ветку отменяет предыдущий прогон: очередь на четыре задания дороже, чем
+# перезапуск.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # corepack включается ДО setup-node: `cache: pnpm` ищет pnpm в PATH, чтобы спросить у него
+      # путь к хранилищу. Версию pnpm берёт поле packageManager корневого package.json (10.4.1).
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      # Prettier — часть задания lint (строка «Prettier» таблицы «Умолчания по инструментам»).
+      - run: pnpm exec prettier --check .
+
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Единственный проект конфига — webkit: в Chromium тот же V8, что и в Node, и сверка
+      # hash64lite там ничего бы не показала (§17.9, риск R11 канона C15).
+      - run: npx playwright install --with-deps webkit
+      - run: pnpm e2e
