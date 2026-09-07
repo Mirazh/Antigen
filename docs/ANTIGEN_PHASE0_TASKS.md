@@ -31,6 +31,7 @@
 | `packages/content/package.json` | Манифест пакета контента: JSON-схемы, данные, i18n | 1 | `name=@antigen/content`, `exports ./data/*`, `exports ./schema/*`, `exports ./i18n/*` |
 | `packages/content/schema/biome.schema.json` | Схема биома: карта ASCII, входы, ядро, routeTagRules, waveCapTicks, lockedGenes, landmarks | 1 | `$id=antigen://schema/biome.schema.json`, `id`, `width`, `height`, `map`, `spawns` … |
 | `packages/core/package.json` | Манифест ядра: ноль внешних зависимостей, ESM, единственный вход index.ts | 1 | `name=@antigen/core`, `exports`, `dependencies (пустой)` |
+| `packages/core/src/content/biome.ts` | Загрузка биома из JSON в BiomeData: карта в cells, routeTagRules, lockedGenes, ориентиры | 1 | `BiomeData`, `BiomeJson`, `Landmark`, `loadBiome` |
 | `packages/core/src/content/index.ts` | Сборка ContentIndex из JSON пакета content; на дне 1 только биомы, дальше дополняется башнями, генами, настройкой и палитрой | 1 | `ContentIndex`, `loadContent`, `BiomeData`, `TowerData`, `GeneData`, `TuningData` |
 | `packages/core/src/flowfield/flowfield.ts` | Дейкстра с целыми ценами: поле направлений на класс генома и базовое поле расстояния distBase | 1 | `FlowField`, `buildFlowField`, `costK`, `buildDistBase`, `passableFor` |
 | `packages/core/src/flowfield/heap.ts` | Целочисленная минимальная куча с тай-брейком по меньшему индексу | 1 | `IntMinHeap` |
@@ -42,7 +43,8 @@
 | `packages/core/src/rng/helpers.ts` | Помощники с зафиксированным числом и порядком розыгрышей | 1 | `signedPermille`, `pickDistinct`, `weightedPick` |
 | `packages/core/src/rng/sfc32.ts` | ГСЧ sfc32 и деривация именованных потоков через splitmix32 | 1 | `Rng`, `Sfc32`, `stream`, `splitmix32` |
 | `packages/core/test/determinism.test.ts` | Главный тест дня 1 и точка роста: два прогона одного сида дают один хэш, смена сида его меняет; на дне 2 переигрывается на 1000 и 2400 тиках с существами | 1 | `тест «Два прогона с одним сидом дают одинаковый хэш на 1 000 шагов»`, `тест «смена сида меняет хэш»` |
-| `packages/core/test/grid.test.ts` | canPlace и flow-field: перекрытие пути отклоняется, поле строится от ядра | 1 | `тест «постройка, разрывающая путь от входа, отклонена»`, `тест «диагональ дороже прямой»` |
+| `packages/core/test/flowfield.test.ts` | Flow-field и куча: диагональ дороже прямой, перекрытая перемычка делает клетки недостижимыми | 1 | `тест «диагональ дороже прямой»`, `тест «перекрытая перемычка делает клетки недостижимыми»` |
+| `packages/core/test/grid.test.ts` | Загрузка биома и canPlace: карта и ориентиры §24.3 на месте, перекрытие пути отклоняется | 1 | `тест «постройка, разрывающая путь от входа, отклонена»`, `тест «оба входа и блок ядра 2×2 стоят на клетках §24.3»` |
 | `packages/core/test/hash.test.ts` | Векторы FNV-1a и независимость пословного хэша от порядка байтов | 1 | `тесты fnv1a32Str`, `тесты fnv1a32Words`, `тесты hash64lite` |
 | `packages/core/test/rng.test.ts` | Проверяет sfc32, деривацию потоков и число розыгрышей у помощников | 1 | `тест «поток от одного сида повторяется»`, `тест «pickDistinct делает ровно k вызовов int»` |
 | `packages/core/tsconfig.json` | Наследник tsconfig.base.json для ядра | 1 | `extends`, `include`, `compilerOptions.outDir` |
@@ -392,7 +394,7 @@ flowchart LR
 
 Спецификация. C3 и GDD §5.1 — семь `CellType` и базовые цены; C6 — объявление `BiomeData` дословно (`cells`, `routeTag`, `spawns`, `core`, `waveCapTicks`, `lockedGenes`, `landmarks`); GDD §24.3 — `biome.schema.json` и пример `data/biomes/bloodstream.json` даны дословно; §5.2 — `canPlace` кодом, `walkable`, `DIRS8`, запрет срезания углов; §5.4 — карта и ориентиры `bloodstream`.
 
-В репозитории появится. `packages/content/schema/biome.schema.json`, `packages/content/data/biomes/bloodstream.json`, `packages/core/src/grid/grid.ts`, `packages/core/src/content/biome.ts`, `packages/core/src/grid/can-place.ts`, `packages/core/test/grid.test.ts`.
+В репозитории появится. `packages/content/schema/biome.schema.json`, `packages/content/data/biomes.json` (объект по ключу `biome:bloodstream`; запись — пример §24.3 дословно), `packages/core/src/grid/grid.ts`, `packages/core/src/content/biome.ts`, `packages/core/src/grid/can-place.ts`, `packages/core/test/grid.test.ts`.
 
 Контракт. `CellType` — числовые коды в порядке таблицы C3; `loadBiome(json): BiomeData` — строки карты в `cells: Uint8Array`, `routeTagRules` в `routeTag`, список `lockedGenes` в `Uint8Array(22)`; `Grid { width, height, cells (рабочая копия), routeTag, spawns: { x, y, index }[], coreIndices }` и `makeGrid(biome): Grid`; `walkable`, `coreCells`, `shift`, `neighbor`, `cutsCorner`, `DIRS8`, `DIR_VECTORS`, `OPPOSITE` — индексы 0–3 ортогональные, 4–7 диагональные (этого требует ветка `o < 4` в коде §5.3); `canPlace(grid, i): boolean` — дословно §5.2.
 

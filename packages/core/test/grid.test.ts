@@ -6,7 +6,7 @@
  * записаны рядом с координатами §24.3 — именно поэтому перепутанные `x` и `y` в загрузчике
  * («Грабли» карточки: самая дешёвая ошибка дня) видны здесь, а не в `canPlace`.
  *
- * Данные биома берутся по имени пакета — `@antigen/content/data/biomes/bloodstream.json`, как
+ * Данные биома берутся по имени пакета — `@antigen/content/data/biomes.json`, как
  * требует строка «Имена пакетов и модульная система» таблицы «Умолчания по инструментам»
  * («между пакетами импорт только по имени пакета»). Разрешает его workspace-зависимость
  * `@antigen/content` в `devDependencies` ядра: она заводит symlink в `packages/core/node_modules`,
@@ -17,7 +17,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import bloodstreamJson from '@antigen/content/data/biomes/bloodstream.json';
+import biomesJson from '@antigen/content/data/biomes.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { loadBiome } from '../src/content/biome';
@@ -34,6 +34,14 @@ import {
   shift,
   walkable,
 } from '../src/grid/grid';
+
+/**
+ * Данные биомов лежат агрегатом: `data/biomes.json` — объект, ключ которого совпадает с `id`
+ * записи. Раскладка задана таблицей «Скелет репозитория» и одинакова для башен и генов (день 2):
+ * `apps/game` грузит контент через `fetch` и каталог перечислить не может, поэтому файлов
+ * фиксированное число, а не по файлу на сущность.
+ */
+const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
 
 /**
  * Проверочный биом для правила «нельзя перекрыть путь». На `bloodstream` его одной постройкой

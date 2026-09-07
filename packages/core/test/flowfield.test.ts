@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import bloodstreamJson from '@antigen/content/data/biomes/bloodstream.json';
+import biomesJson from '@antigen/content/data/biomes.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { loadBiome } from '../src/content/biome';
@@ -20,6 +20,14 @@ import type { ClassParams, FlowField } from '../src/flowfield/flowfield';
 import { INF, buildDistBase, buildFlowField, costK, passableFor } from '../src/flowfield/flowfield';
 import { IntMinHeap } from '../src/flowfield/heap';
 import { CellType, cutsCorner, makeGrid } from '../src/grid/grid';
+
+/**
+ * Данные биомов лежат агрегатом: `data/biomes.json` — объект, ключ которого совпадает с `id`
+ * записи. Раскладка задана таблицей «Скелет репозитория» и одинакова для башен и генов (день 2):
+ * `apps/game` грузит контент через `fetch` и каталог перечислить не может, поэтому файлов
+ * фиксированное число, а не по файлу на сущность.
+ */
+const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
 
 /**
  * Открытая камера с ядром 2×2 в углу (2, 2)–(3, 3). Нужна ровно для одного: вокруг ядра есть и
