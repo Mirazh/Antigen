@@ -33,10 +33,13 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5. Сборка биомов в `ContentIndex` вместе с `loadContent` — T-0.1.10;
-// башни и гены — T-0.2.1.
+// content — T-0.1.5 (биом) и T-0.1.10 (индекс). Ветки `towers` и `genes` в `ContentIndex`
+// дописывает T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4;
+// `contentHash` отсюда же реэкспортирует реплей T-0.10.1, своей копии не заводя.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { loadBiome } from './content/biome';
+export type { ContentIndex, RawContentFiles } from './content/index';
+export { canonicalJson, contentHash, loadContent } from './content/index';
 
 // flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
 // полей волны в `SimState.flow` — T-0.2.3.
