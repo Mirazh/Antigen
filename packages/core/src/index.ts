@@ -41,6 +41,12 @@ export { loadBiome } from './content/biome';
 export type { ContentIndex, RawContentFiles } from './content/index';
 export { canonicalJson, contentHash, loadContent } from './content/index';
 
+// sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
+// `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
+// публичная поверхность ядра (§17.1, таблица «Скелет репозитория»), а первый внешний потребитель
+// пробы — e2e-сверка Node ↔ WebKit T-0.1.8, которая грузит собранное ядро целиком.
+export { runDeterminismProbe } from './sim/probe';
+
 // flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
 // полей волны в `SimState.flow` — T-0.2.3.
 export type { ClassParams, FlowField } from './flowfield/flowfield';
