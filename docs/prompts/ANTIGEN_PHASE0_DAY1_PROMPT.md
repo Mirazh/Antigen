@@ -169,7 +169,7 @@ T-0.1.9 и T-0.1.10 подняты со своих мест в таблице т
 
 **`packages/core/package.json`** — пустой `dependencies`, **`packages/core/tsconfig.json`** — без `"lib": ["DOM"]`. Это не гигиена, а §17.1: тот же код едет в браузер, в Worker и в Node. T-0.1.1 требует, чтобы это проверял тест, а не ревью.
 
-**`vitest.workspace.ts`** — `passWithNoTests: true`, иначе `pnpm test` дня 1 падает на пустых `content` и `sim-cli`.
+**`passWithNoTests: true`** ставится в корневом `vitest.config.ts`, а не в записи проекта `vitest.workspace.ts`: на vitest@3.0.5 это поле входит в `NonProjectOptions` и внутри `ProjectConfig` роняет `tsc`. Закрывает оно прогон, суженный до пустого проекта (`vitest run --project content`), а не общий `pnpm test`.
 
 **Chromium вместо WebKit в T-0.1.8 не годится**: там тот же V8, что и в Node, и проверка ничего не показывает. Эталон считается в том же прогоне и не коммитится — первый золотой файл появляется только на дне 10.
 
