@@ -1,0 +1,10 @@
+{
+  "name": "@antigen/sim-cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@antigen/content": "workspace:*",
+    "@antigen/core": "workspace:*"
+  }
+}

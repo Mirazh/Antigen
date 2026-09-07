@@ -43,3 +43,15 @@ docs/art/mockups/*.png
 
 # Generated mermaid validation page
 docs/canon/_build/mermaid/
+
+# Reports of sim-cli. Pattern is `reports/*`, not `reports/`: git does not descend into an
+# excluded directory, so a `!` negation inside `reports/` would never fire. With `reports/*` the
+# directory stays visible, and a fixed report is added back by its own `!` line (T-0.1.1).
+reports/*
+
+# Playwright artifacts
+.playwright/
+playwright/.cache/
+playwright-report/
+blob-report/
+test-results/
