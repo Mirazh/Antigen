@@ -1,0 +1,173 @@
+/**
+ * Сетка поля: типы клеток, соседство и восемь табличных направлений (C3, GDD §5.1, §5.2, §5.3).
+ *
+ * Сетка 24×16 по умолчанию, клетка — 1024 мировых единицы (C3). Клетка адресуется одним числом
+ * `i = y × width + x`: и `cells`, и `routeTag`, и поля flow-field дня 1 — плоские типизированные
+ * массивы, потому что их хэширует `hashState` без канонизации (§17.2).
+ *
+ * Направлений восемь и они табличные: §17.2 запрещает ядру тригонометрию и `Math.sqrt`, а
+ * замена названа там же дословно — «8 табличных направлений (1024; диагонали 724)». Значения
+ * лежат готовыми и в рантайме не вычисляются: посчитанная на старте таблица прошла бы все тесты
+ * дня и уронила бы паритет Node ↔ WebKit (T-0.1.8), потому что считалась бы уже на целевом движке.
+ */
+
+import type { BiomeData } from '../content/biome';
+
+/**
+ * Типы клеток — числовые коды в порядке таблицы C3 (`wall`, `tissue`, `buildable`, `spawn_vessel`,
+ * `core_organ`, `barrier`, `tower`). Порядок — часть контракта: коды лежат в `Uint8Array cells`,
+ * который входит в хэш состояния, и переставить их значит сменить все хэши и все реплеи.
+ *
+ * Объект-константа, а не `enum`: `isolatedModules` (таблица «Умолчания по инструментам») запрещает
+ * `const enum`, а обычный `enum` — единственная TS-конструкция, у которой есть рантайм-форма.
+ */
+export const CellType = {
+  /** Стенка: не проходима, не строима, цена flow-field ∞. */
+  wall: 0,
+  /** Ткань: гарантированный проход, не строима. */
+  tissue: 1,
+  /** Строимая ткань: проходима, пока пуста. */
+  buildable: 2,
+  /** Сосуд-вход. */
+  spawn_vessel: 3,
+  /** Ядро-орган 2×2 — цель. */
+  core_organ: 4,
+  /** Барьер: проходим только для класса с `burrow > 0` (T-0.1.6, `passableFor`). */
+  barrier: 5,
+  /** Клетка занята башней. */
+  tower: 6,
+} as const;
+
+/** Код клетки — одно из значений таблицы C3. */
+export type CellType = (typeof CellType)[keyof typeof CellType];
+
+/**
+ * Восемь направлений шагом в клетку. Индексы 0–3 — ортогональные, 4–7 — диагональные: этого
+ * требует ветка `o < 4` в коде `buildFlowField` (§5.3), которая по индексу отличает прямой шаг от
+ * диагонального (цена ×1448/1024).
+ *
+ * Порядок внутри каждой четвёрки документами не задан и выбран здесь: восток, юг, запад, север,
+ * затем юго-восток, юго-запад, северо-запад, северо-восток. Он же зафиксирован `OPPOSITE`.
+ */
+export const DIRS8: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+  [1, 1],
+  [-1, 1],
+  [-1, -1],
+  [1, -1],
+];
+
+/**
+ * Те же восемь направлений в мировых единицах: 1024 на ортогональный шаг, 724 на ось диагонали
+ * (§17.2, §5.3). 724 — не «724.077…», округлённое на старте, а записанное число: движение
+ * `x += trunc(speed × dirX / 1024)` (D74) обязано совпасть до последнего бита во всех движках.
+ */
+export const DIR_VECTORS: readonly (readonly [number, number])[] = [
+  [1024, 0],
+  [0, 1024],
+  [-1024, 0],
+  [0, -1024],
+  [724, 724],
+  [-724, 724],
+  [-724, -724],
+  [724, -724],
+];
+
+/**
+ * Обратное направление: `DIRS8[OPPOSITE[o]] = −DIRS8[o]`. Нужно `buildFlowField` (§5.3), который
+ * идёт от ядра наружу и записывает в клетку направление обратно к источнику.
+ */
+export const OPPOSITE: readonly number[] = [2, 3, 0, 1, 6, 7, 4, 5];
+
+/**
+ * Рабочая сетка одной расстановки. `cells` — копия `BiomeData.cells`: `canPlace` помечает клетку
+ * временно, а `Layout` дня 2 (T-0.2.3) кладёт на неё башни и барьеры, и данные биома при этом
+ * остаются нетронутыми. `routeTag` копией не нужен — маршрутная разметка от построек не зависит.
+ */
+export interface Grid {
+  width: number;
+  height: number;
+  /** Рабочая копия карты: коды `CellType`, длина `width × height`. */
+  cells: Uint8Array;
+  /** Маршрутная разметка 0..3 из данных биома (C3), общая с `BiomeData`. */
+  routeTag: Uint8Array;
+  /** Входы биома с посчитанным индексом клетки: §5.2 читает `s.index`, C6 хранит только `x` и `y`. */
+  spawns: { x: number; y: number; index: number }[];
+  /** Индексы четырёх клеток ядра 2×2 по возрастанию. */
+  coreIndices: Int32Array;
+}
+
+/** Рабочая сетка из данных биома. Индекс входа считается здесь: C6 хранит вход как `{ x, y }`. */
+export function makeGrid(biome: BiomeData): Grid {
+  const core = biome.core.y * biome.width + biome.core.x;
+  return {
+    width: biome.width,
+    height: biome.height,
+    cells: biome.cells.slice(),
+    routeTag: biome.routeTag,
+    spawns: biome.spawns.map((s) => ({ x: s.x, y: s.y, index: s.y * biome.width + s.x })),
+    coreIndices: Int32Array.of(core, core + 1, core + biome.width, core + biome.width + 1),
+  };
+}
+
+/**
+ * Клетка проходима: `tissue | buildable | spawn_vessel | core_organ` (§5.2). `barrier` сюда не
+ * входит — он проходим только для класса с `burrow > 0`, и это отдельная функция `passableFor`
+ * (T-0.1.6): у неё есть параметры класса, а у `walkable` их нет.
+ *
+ * Индекс `−1` («нет клетки», см. `shift`) — не проходим: §5.2 передаёт сюда результат `shift`
+ * без проверки.
+ */
+export function walkable(grid: Grid, i: number): boolean {
+  if (i < 0) return false;
+  const t = grid.cells[i];
+  return t === CellType.tissue || t === CellType.buildable || t === CellType.spawn_vessel || t === CellType.core_organ;
+}
+
+/** Клетки ядра 2×2 — источник обхода и в `canPlace` (§5.2), и в `buildFlowField` (§5.3). */
+export function coreCells(grid: Grid): Int32Array {
+  return grid.coreIndices;
+}
+
+/**
+ * Сдвиг клетки на `(dx, dy)`; `−1`, если вышли за край.
+ *
+ * Проверка по столбцу обязательна: без неё шаг влево из столбца 0 даёт хвост предыдущего ряда, и
+ * поле «заворачивается» — путь находится там, где его нет.
+ */
+export function shift(grid: Grid, i: number, dx: number, dy: number): number {
+  const x = (i % grid.width) + dx;
+  const y = Math.trunc(i / grid.width) + dy;
+  if (x < 0 || x >= grid.width || y < 0 || y >= grid.height) return -1;
+  return y * grid.width + x;
+}
+
+/** Сосед по направлению `o` из `DIRS8`; `−1`, если за краем. Форма вызова — из §5.3. */
+export function neighbor(grid: Grid, i: number, o: number): number {
+  const d = DIRS8[o];
+  return shift(grid, i, d[0], d[1]);
+}
+
+/**
+ * Диагональный шаг `o` из клетки `i` срезает угол — то есть запрещён (§5.2): диагональ разрешена,
+ * только если обе ортогональные соседние клетки проходимы. Для ортогональных шагов — всегда
+ * `false`.
+ *
+ * Тот же запрет записан внутри `canPlace` выражением из §5.2, и это не дублирование по недосмотру:
+ * §5.2 даёт правило кодом внутри BFS, а §5.3 вызывает его отдельной функцией. `canPlace` перенесён
+ * дословно, поэтому оба вида остаются.
+ *
+ * Проходимость здесь — `walkable`, то есть без класса генома. Четвёртый параметр `k: ClassParams`
+ * из вызова §5.3 добавляет T-0.1.6: `ClassParams` и `passableFor` объявляет она же, а до неё
+ * параметру нечего принимать.
+ */
+export function cutsCorner(grid: Grid, i: number, o: number): boolean {
+  const d = DIRS8[o];
+  const dx = d[0];
+  const dy = d[1];
+  if (dx === 0 || dy === 0) return false;
+  return !(walkable(grid, shift(grid, i, dx, 0)) && walkable(grid, shift(grid, i, 0, dy)));
+}

@@ -26,7 +26,11 @@ importers:
 
   packages/content: {}
 
-  packages/core: {}
+  packages/core:
+    devDependencies:
+      '@antigen/content':
+        specifier: workspace:*
+        version: link:../content
 
   packages/sim-cli:
     dependencies:

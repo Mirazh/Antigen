@@ -16,3 +16,25 @@ export { pickDistinct, signedPermille } from './rng/helpers';
 // math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
 export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
+
+// grid — T-0.1.5. `passableFor` и flow-field дописывает T-0.1.6, наложение `Layout` на `cells`
+// (клетки `tower` и `barrier`) — T-0.2.3.
+export type { Grid } from './grid/grid';
+export {
+  CellType,
+  DIRS8,
+  DIR_VECTORS,
+  OPPOSITE,
+  coreCells,
+  cutsCorner,
+  makeGrid,
+  neighbor,
+  shift,
+  walkable,
+} from './grid/grid';
+export { canPlace } from './grid/can-place';
+
+// content — T-0.1.5. Сборка биомов в `ContentIndex` вместе с `loadContent` — T-0.1.10;
+// башни и гены — T-0.2.1.
+export type { BiomeData, BiomeJson, Landmark } from './content/biome';
+export { loadBiome } from './content/biome';
