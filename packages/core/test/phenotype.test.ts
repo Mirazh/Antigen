@@ -242,6 +242,11 @@ describe('derivePhenotype', () => {
     expect(p.sporeChancePermille).toBe(350);
     expect(p.toxinDps).toBe(4); // trunc(8 × 500 / 1000)
     expect(p.burrowEnabled).toBe(true);
+    // Вторая сторона предиката: без неё мутант `burrow >= 0` делает флаг константой true и
+    // проходит весь прогон зелёным. На флаге висит второе поле flow-field и проходимость
+    // барьера (§7.6, C3), то есть ошибка стоила бы класса поля, а не одного булева.
+    expect(derivePhenotype(wildTypeGenome(content), content).burrowEnabled).toBe(false);
+    expect(derivePhenotype(wildWith(GENE.burrow, 1), content).burrowEnabled).toBe(true);
     expect(p.aoeHitRadiusPermille).toBe(250); // 0.25 × (2.0 − 1.0) клетки
   });
 
