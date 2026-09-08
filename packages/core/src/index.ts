@@ -1,0 +1,54 @@
+/**
+ * Единственная публичная поверхность `@antigen/core` (GDD §17.1).
+ *
+ * Каждая следующая задача фазы 0 дописывает сюда реэкспорт своего модуля:
+ * grid, flowfield, sim, genome, evolve, compose, explain, rng, hash, replay, worker-protocol.
+ */
+
+// hash — T-0.1.3. `hashState`, `hashWaveEnd` (день 2) и `hashLayout` (день 9) добавятся сюда же.
+export { FNV_OFFSET, FNV_PRIME, FNV_OFFSET_B, fnv1a32Str, fnv1a32Words, hash64lite } from './hash/fnv';
+
+// rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`.
+export type { Rng } from './rng/sfc32';
+export { Sfc32, splitmix32, stream } from './rng/sfc32';
+export { pickDistinct, signedPermille } from './rng/helpers';
+
+// math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
+// `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
+export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
+
+// grid — T-0.1.5. Наложение `Layout` на `cells` (клетки `tower` и `barrier`) — T-0.2.3.
+export type { Grid } from './grid/grid';
+export {
+  CellType,
+  DIRS8,
+  DIR_VECTORS,
+  OPPOSITE,
+  coreCells,
+  cutsCorner,
+  makeGrid,
+  neighbor,
+  shift,
+  walkable,
+} from './grid/grid';
+export { canPlace } from './grid/can-place';
+
+// content — T-0.1.5 (биом) и T-0.1.10 (индекс). Ветки `towers` и `genes` в `ContentIndex`
+// дописывает T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4;
+// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+export type { BiomeData, BiomeJson, Landmark } from './content/biome';
+export { loadBiome } from './content/biome';
+export type { ContentIndex, RawContentFiles } from './content/index';
+export { canonicalJson, loadContent } from './content/index';
+
+// sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
+// `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
+// публичная поверхность ядра (§17.1, таблица «Скелет репозитория»), а первый внешний потребитель
+// пробы — e2e-сверка Node ↔ WebKit T-0.1.8, которая грузит собранное ядро целиком.
+export { runDeterminismProbe } from './sim/probe';
+
+// flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
+// полей волны в `SimState.flow` — T-0.2.3.
+export type { ClassParams, FlowField } from './flowfield/flowfield';
+export { INF, buildDistBase, buildFlowField, costK, passableFor } from './flowfield/flowfield';
+export { IntMinHeap } from './flowfield/heap';

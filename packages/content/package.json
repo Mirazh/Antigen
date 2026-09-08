@@ -1,0 +1,11 @@
+{
+  "name": "@antigen/content",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./data/*": "./data/*",
+    "./schema/*": "./schema/*",
+    "./i18n/*": "./i18n/*"
+  }
+}
