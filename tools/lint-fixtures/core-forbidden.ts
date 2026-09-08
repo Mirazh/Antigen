@@ -28,3 +28,5 @@ export const dyn = import('pixi.js'); // no-restricted-syntax: динамиче�
 export const req = require('howler'); // no-restricted-syntax: require обходит no-restricted-imports
 import { pipeline } from 'stream/promises'; // no-restricted-imports: подпуть встроенного модуля ловится тем же якорем
 export const piped = pipeline;
+export const proc = process.argv; // no-restricted-globals: ядро не знает Node — §17.1, тот же код идёт в браузер
+export const buf = Buffer.alloc(1); // no-restricted-globals: типизированные массивы вместо Buffer, §17.1

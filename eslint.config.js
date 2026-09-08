@@ -99,6 +99,11 @@ const RESTRICTED_GLOBALS = [
   { name: 'window', message: 'Ядро не знает DOM: один и тот же код идёт в браузер, в Worker и в Node (§17.1).' },
   { name: 'document', message: 'Ядро не знает DOM: один и тот же код идёт в браузер, в Worker и в Node (§17.1).' },
   { name: 'navigator', message: 'Ядро не знает DOM: один и тот же код идёт в браузер, в Worker и в Node (§17.1).' },
+  // Забор §17.1 держался тем, что глобалов Node в проекте не было вовсе. С appearance @types/node
+  // (нужен sim-cli) они видны всему воркспейсу, и в packages/core/test/** голый `process` проходил
+  // и lint, и typecheck. Запрет возвращает гарантию, которую день 1 получал от компилятора даром.
+  { name: 'process', message: 'Ядро не знает Node: тот же код идёт в браузер и в Worker (§17.1). Время и ввод-вывод — у вызывающей стороны.' },
+  { name: 'Buffer', message: 'Ядро не знает Node: типизированные массивы вместо Buffer (§17.1).' },
 ];
 
 export default [
