@@ -51,6 +51,7 @@ import {
   startWave,
 } from '../src/sim/state';
 import type { GroupTelemetry } from '../src/sim/telemetry';
+import { bakeTowerField } from '../src/sim/towers';
 import { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from '../src/sim/telemetry';
 import type { WaveSpec } from '../src/sim/wave-spec';
 
@@ -154,7 +155,7 @@ it('освобождённый слот переиспользуется мин�
   freeSlot(state, 1);
   freeSlot(state, 0);
 
-  // Слот обнуляется целиком: все шестнадцать колонок, а не только те, что читает автор кода.
+  // Слот обнуляется целиком: все колонки, а не только те, что читает автор кода.
   for (const slot of [0, 1]) {
     for (let col = 0; col < CREATURE_COLUMN_COUNT; col++) {
       expect(state.creatures.columns[col][slot], `колонка ${col} слота ${slot} не обнулена`).toBe(0);
@@ -262,7 +263,7 @@ it('emptyTelemetry даёт ровно 25 полей, все нулевые', ()
 // ── Заморозка хэша: колонки, коды, раскладки ─────────────────────────────────────────────────
 
 describe('порядок колонок §17.5', () => {
-  it('колонки существа стоят в порядке §17.5', () => {
+  it('колонки существа стоят в порядке §17.5, горение дописано в конец', () => {
     expect(Object.keys(CreatureColumn)).toEqual([
       'id',
       'groupIndex',
@@ -280,9 +281,14 @@ describe('порядок колонок §17.5', () => {
       'regenAcc',
       'pathFrac',
       'flags',
+      // Шестнадцать колонок §17.5 кончились здесь; две колонки горения дописала T-0.2.4 (C4:
+      // «горение 4 DPS 3 с» у прототипного нейтрофила), и дописала В КОНЕЦ — индексы перечня
+      // §17.5 не сдвинулись.
+      'burnTicks',
+      'burnDps',
     ]);
-    expect(Object.values(CreatureColumn)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
-    expect(CREATURE_COLUMN_COUNT).toBe(16);
+    expect(Object.values(CreatureColumn)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(CREATURE_COLUMN_COUNT).toBe(18);
   });
 
   it('колонки башни стоят в порядке §17.5', () => {
@@ -514,9 +520,12 @@ describe('startWave', () => {
     expect(state.classCount).toBe(2);
     expect(state.flow).toHaveLength(2 * FLOW_VARIANTS * CELLS);
 
-    // Эталон считается здесь напрямую, той же функцией дня 1 и по той же рабочей сетке.
+    // Эталон считается здесь напрямую, той же функцией дня 1 и по той же рабочей сетке. Запекание
+    // расстановки обязательно: с T-0.2.4 цена клетки читает поле замедления башен (C3, §5.3), и
+    // сетка без `bakeTowerField` дала бы поле дня 1, то есть другое.
     const grid = makeGrid(bloodstream);
     applyLayout(grid, layout);
+    bakeTowerField(grid, layout, content);
     const scratch = { dist: new Int32Array(CELLS), dir: new Int8Array(CELLS) };
     buildFlowField(grid, flowFieldClass(wild), scratch);
     const wildDir = Array.from(scratch.dir);

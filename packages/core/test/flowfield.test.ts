@@ -13,13 +13,21 @@
 import { describe, expect, it } from 'vitest';
 
 import biomesJson from '@antigen/content/data/biomes.json';
+import genesJson from '@antigen/content/data/genes.json';
+import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { loadBiome } from '../src/content/biome';
+import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/content/index';
+import { loadContent } from '../src/content/index';
 import type { ClassParams, FlowField } from '../src/flowfield/flowfield';
-import { INF, buildDistBase, buildFlowField, costK, passableFor } from '../src/flowfield/flowfield';
+import { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from '../src/flowfield/flowfield';
 import { IntMinHeap } from '../src/flowfield/heap';
-import { CellType, cutsCorner, makeGrid } from '../src/grid/grid';
+import { GENE, wildTypeGenome } from '../src/genome/genome';
+import { CellType, applyLayout, cutsCorner, makeGrid } from '../src/grid/grid';
+import type { Layout, TargetPriority, TowerInstance } from '../src/sim/layout';
+import { bakeTowerField } from '../src/sim/towers';
 
 /**
  * Данные биомов лежат агрегатом: `data/biomes.json` — объект, ключ которого совпадает с `id`
@@ -100,14 +108,28 @@ const CORRIDOR_JSON: BiomeJson = {
 const W = 16;
 
 /**
- * Класс без единого включённого гена: на дне 1 `costK` возвращает только `base(cell)`, и такой
- * класс — единственный, чьё поле не изменится, когда T-0.2.4 доведёт цену до пяти слагаемых.
+ * Контент целиком: с T-0.2.4 цена клетки читает башни (`slow_penalty`, `fear_penalty`), а
+ * `expectedDamage` — их данные и геном класса.
+ */
+const content: ContentIndex = loadContent({
+  biomes: biomesJson as unknown as Record<string, BiomeJson>,
+  towers: towersJson as unknown as Record<string, TowerJson>,
+  genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
+});
+
+/**
+ * Класс без единого включённого гена: у него нулевые `tower_fear` и `path_preference`, поэтому три
+ * слагаемых T-0.2.4 из пяти для него тождественно нулевые, и на расстановке без источников
+ * замедления его поле совпадает с полем дня 1.
  */
 const WILD: ClassParams = {
   burrowPermille: 0,
   resistSignalPermille: 0,
   towerFearPermille: 0,
   pathPreferencePermille: 0,
+  genome: wildTypeGenome(content),
+  speedUnitsPerTick: 61,
 };
 
 /** Тот же класс, но норный: `barrier` проходим и стоит 30 (C3). */
@@ -429,5 +451,158 @@ describe('T-0.1.6 · flow-field, distBase и целочисленная куча
     expect(bloodstream[7 * 24 + 21]).toBe(0);
     expect(bloodstream[2 * 24 + 0]).toBeLessThan(INF);
     expect(bloodstream[13 * 24 + 0]).toBeLessThan(INF);
+  });
+});
+
+/**
+ * T-0.2.4 · четыре слагаемых `cost_k` сверх базовой цены (C3, §5.3).
+ *
+ * Пятое, `edema_penalty`, появляется только после раннего доступа (D24) и здесь не проверяется —
+ * зон в фазе 0 нет вовсе.
+ *
+ * Все эталоны — числа из документов, а не пересчёт: `slow_penalty` тучной клетки при нулевой
+ * стойкости — `trunc(10 × 350 × 1000 / 1_000_000) = 3`; `expectedDamage` макрофага для дикого типа
+ * — 16, и при `tower_fear = 1000` клетка дорожает на 4 (проверка §5.3 дословно); непредпочитаемый
+ * маршрут при `|path_preference| = 1000` — на 6.
+ */
+describe('T-0.2.4 · полные слагаемые cost_k', () => {
+  const biome = loadBiome(bloodstreamJson);
+  /** Ширина прототипной карты — множитель `y × width + x`. */
+  const BW = 24;
+
+  function at(x: number, y: number): number {
+    return y * BW + x;
+  }
+
+  function towerAt(id: number, type: string, x: number, y: number, priority?: TargetPriority): TowerInstance {
+    const data = content.towers[type];
+    return {
+      id,
+      type,
+      x,
+      y,
+      a: 0,
+      b: 0,
+      priority: priority ?? data.priority,
+      hp: data.hp,
+      disabledTicks: 0,
+      invested: data.cost,
+    };
+  }
+
+  function layoutOf(towers: TowerInstance[]): Layout {
+    return { biome: 'biome:bloodstream', towers, barriers: [], zones: [] };
+  }
+
+  /** Сетка дня 1: расстановка наложена на клетки, но поля замедления и страха не запечены. */
+  function plainGrid(layout: Layout): ReturnType<typeof makeGrid> {
+    const grid = makeGrid(biome);
+    applyLayout(grid, layout);
+    return grid;
+  }
+
+  /** Сетка старта волны: та же расстановка плюс запечённое покрытие башнями (C3, §5.3). */
+  function bakedGrid(layout: Layout): ReturnType<typeof makeGrid> {
+    const grid = plainGrid(layout);
+    bakeTowerField(grid, layout, content);
+    return grid;
+  }
+
+  /** Класс дикого типа с одним включённым геном — вход `fear_penalty` и `route_penalty`. */
+  function classWith(gene: number, value: number): ClassParams {
+    const genome = wildTypeGenome(content);
+    genome[gene] = value;
+    return {
+      burrowPermille: 0,
+      resistSignalPermille: genome[GENE.resist_signal],
+      towerFearPermille: genome[GENE.tower_fear],
+      pathPreferencePermille: genome[GENE.path_preference],
+      genome,
+      speedUnitsPerTick: 61,
+    };
+  }
+
+  it('клетка под башней дороже пустой', () => {
+    // Поле замедления: тучная клетка (10, 1) накрывает (10, 2), и при нулевой `resist_signal`
+    // клетка дорожает на 3 (D181 — по сильнейшему источнику, а не по сумме).
+    const slowed = bakedGrid(layoutOf([towerAt(0, 'tower:mast_cell', 10, 1)]));
+    expect(costK(slowed, at(10, 2), WILD)).toBe(13);
+    expect(costK(slowed, at(16, 2), WILD)).toBe(10);
+
+    // Страх: макрофаг (2, 1) накрывает (2, 2), `expectedDamage` для дикого типа — 16, и при
+    // `tower_fear = 1000` клетка дорожает ровно на 4 (§5.3, C3).
+    const feared = classWith(GENE.tower_fear, 1000);
+    const guarded = bakedGrid(layoutOf([towerAt(0, 'tower:macrophage', 2, 1)]));
+    expect(expectedDamage(guarded, at(2, 2), feared)).toBe(16);
+    expect(costK(guarded, at(2, 2), feared)).toBe(14);
+    expect(costK(guarded, at(16, 2), feared)).toBe(10);
+
+    // Включённые слагаемые действительно меняют поле: на расстановке с тучной клеткой поле,
+    // запечённое по C3, отличается от поля дня 1 на той же сетке.
+    const slowLayout = layoutOf([towerAt(0, 'tower:mast_cell', 10, 1)]);
+    const dayOne = emptyField(384);
+    const baked = emptyField(384);
+    buildFlowField(plainGrid(slowLayout), WILD, dayOne);
+    buildFlowField(bakedGrid(slowLayout), WILD, baked);
+    expect(Array.from(baked.dist)).not.toEqual(Array.from(dayOne.dist));
+
+    // И обратное: класс с нулевым `path_preference` и нулевым `tower_fear` на расстановке без
+    // источников замедления даёт поле дня 1 без изменений — ни `dist`, ни `dir`.
+    const dryLayout = layoutOf([towerAt(0, 'tower:macrophage', 2, 1)]);
+    const before = emptyField(384);
+    const after = emptyField(384);
+    buildFlowField(plainGrid(dryLayout), WILD, before);
+    buildFlowField(bakedGrid(dryLayout), WILD, after);
+    expect(Array.from(after.dist)).toEqual(Array.from(before.dist));
+    expect(Array.from(after.dir)).toEqual(Array.from(before.dir));
+  });
+
+  it('стойкость к замедлению режет slow_penalty', () => {
+    // C5, ген 11: «`slow_penalty` ×(1−v)». При максимальной стойкости 0.8 штраф
+    // `trunc(10 × 350 × 200 / 1_000_000)` обнуляется, и клетка снова стоит 10.
+    const grid = bakedGrid(layoutOf([towerAt(0, 'tower:mast_cell', 10, 1)]));
+    const tough = classWith(GENE.resist_signal, 800);
+    const half = classWith(GENE.resist_signal, 400);
+
+    expect(costK(grid, at(10, 2), tough)).toBe(10);
+    expect(costK(grid, at(10, 2), half)).toBe(12); // trunc(10 × 350 × 600 / 1e6) = 2
+  });
+
+  it('непредпочитаемый маршрут дорожает на 6 за клетку', () => {
+    // C5, ген 6: штраф `6·|v|` на клетках с тегом противоположного маршрута — `v > 0` наказывает
+    // тег 1 («север/A»), `v < 0` — тег 2 («юг/B»); теги 0 и 3 без штрафа.
+    const grid = bakedGrid(layoutOf([]));
+    const north = classWith(GENE.path_preference, 1000);
+    const south = classWith(GENE.path_preference, -1000);
+
+    expect(costK(grid, at(5, 2), north)).toBe(16); // ряд 2 — тег 1
+    expect(costK(grid, at(5, 13), north)).toBe(10); // ряд 13 — тег 2, не наказывается
+    expect(costK(grid, at(5, 7), north)).toBe(10); // ряд 7 — тег 3, без штрафа
+
+    expect(costK(grid, at(5, 13), south)).toBe(16);
+    expect(costK(grid, at(5, 2), south)).toBe(10);
+
+    // Половина силы гена — половина штрафа: `trunc(6 × 500 / 1000) = 3`.
+    expect(costK(grid, at(5, 2), classWith(GENE.path_preference, 500))).toBe(13);
+  });
+
+  it('expectedDamage суммирует башни, накрывающие клетку, и нулевой у поля без урона', () => {
+    // §5.3: Σ по башням, покрывающим клетку, `dpsEffective × crossTicks / 20`; для дикого типа
+    // `crossTicks = trunc(1024 / 61) = 16`, поэтому макрофаг даёт 16, а два макрофага — 32.
+    const feared = classWith(GENE.tower_fear, 1000);
+    const one = bakedGrid(layoutOf([towerAt(0, 'tower:macrophage', 2, 1)]));
+    const two = bakedGrid(layoutOf([towerAt(0, 'tower:macrophage', 2, 1), towerAt(1, 'tower:macrophage', 3, 1)]));
+
+    expect(expectedDamage(one, at(2, 2), feared)).toBe(16);
+    expect(expectedDamage(two, at(2, 2), feared)).toBe(32);
+
+    // Тучная клетка урона не наносит вовсе (D182), поэтому страха не добавляет: цена клетки под её
+    // полем растёт только замедлением.
+    const mast = bakedGrid(layoutOf([towerAt(0, 'tower:mast_cell', 10, 1)]));
+    expect(expectedDamage(mast, at(10, 2), feared)).toBe(0);
+    expect(costK(mast, at(10, 2), feared)).toBe(13);
+
+    // Сетка без запекания башен не видит: `distBase` строится именно по такой (D77).
+    expect(expectedDamage(plainGrid(layoutOf([towerAt(0, 'tower:macrophage', 2, 1)])), at(2, 2), feared)).toBe(0);
   });
 });

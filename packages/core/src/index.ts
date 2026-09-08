@@ -87,6 +87,25 @@ export type { EventsBuffer } from './sim/events';
 export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
 export type { GroupTelemetry } from './sim/telemetry';
 export { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from './sim/telemetry';
+// sim/towers — T-0.2.4. Выбор цели, конвейер урона, периодика и запекание расстановки в сетку;
+// `expectedDamage` живёт рядом с `costK` в `flowfield` и экспортирован ниже.
+export type { TowerField } from './sim/towers';
+export {
+  PERIODIC_INTERVAL_TICKS,
+  RETARGET_INTERVAL_TICKS,
+  aoeTargets,
+  applyDamage,
+  applyPeriodic,
+  bakeTowerField,
+  dpsEffective,
+  hitTicksEff,
+  periodicDamage,
+  priorityKey,
+  selectTarget,
+  slowPermilleAt,
+  strikeDamage,
+  towerRadiusUnits,
+} from './sim/towers';
 export type { SimState, WaveState } from './sim/state';
 export {
   CREATURE_COLUMN_COUNT,
@@ -110,8 +129,9 @@ export {
 // пробы — e2e-сверка Node ↔ WebKit T-0.1.8, которая грузит собранное ядро целиком.
 export { runDeterminismProbe } from './sim/probe';
 
-// flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
-// полей волны в `SimState.flow` — T-0.2.3.
+// flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
+// полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит
+// вместе с зонами после раннего доступа (D24).
 export type { ClassParams, FlowField } from './flowfield/flowfield';
-export { INF, buildDistBase, buildFlowField, costK, passableFor } from './flowfield/flowfield';
+export { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from './flowfield/flowfield';
 export { IntMinHeap } from './flowfield/heap';

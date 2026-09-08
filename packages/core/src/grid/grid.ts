@@ -14,6 +14,7 @@
 import type { BiomeData } from '../content/biome';
 import type { ClassParams } from '../flowfield/flowfield';
 import type { Layout } from '../sim/layout';
+import type { TowerField } from '../sim/towers';
 
 /**
  * Типы клеток — числовые коды в порядке таблицы C3 (`wall`, `tissue`, `buildable`, `spawn_vessel`,
@@ -106,11 +107,23 @@ export interface Grid {
   spawns: { x: number; y: number; index: number }[];
   /** Индексы четырёх клеток ядра 2×2 по возрастанию. */
   coreIndices: Int32Array;
+  /**
+   * Запечённая расстановка: покрытие клеток башнями и поле замедления (C3, §5.3 — «поля замедления
+   * и страха запекаются на старт волны»). Заполняет её `bakeTowerField` (T-0.2.4), которую зовёт
+   * `startWave` сразу после `applyLayout`.
+   *
+   * У свежей сетки покрытие пустое, и это не заглушка, а норма: по такой сетке считается
+   * `distBase`, который башен не видит по определению (D77). Тип объявлен в `sim/towers.ts` и
+   * импортирован **только как тип** — значение отсюда не импортируется, чтобы сетка осталась ниже
+   * симуляции по зависимостям (та же причина, что у `ClassParams`).
+   */
+  towerField: TowerField;
 }
 
 /** Рабочая сетка из данных биома. Индекс входа считается здесь: C6 хранит вход как `{ x, y }`. */
 export function makeGrid(biome: BiomeData): Grid {
   const core = biome.core.y * biome.width + biome.core.x;
+  const cells = biome.width * biome.height;
   return {
     width: biome.width,
     height: biome.height,
@@ -118,6 +131,16 @@ export function makeGrid(biome: BiomeData): Grid {
     routeTag: biome.routeTag,
     spawns: biome.spawns.map((s) => ({ x: s.x, y: s.y, index: s.y * biome.width + s.x })),
     coreIndices: Int32Array.of(core, core + 1, core + biome.width, core + biome.width + 1),
+    // Пустое покрытие строится здесь, а не вызовом конструктора из `sim/towers.ts`: импорт
+    // значения из симуляции в сетку замкнул бы модули по значениям. Поля пять, и любое расхождение
+    // с объявлением `TowerField` ловится типом возврата.
+    towerField: {
+      slowPermille: new Int32Array(cells),
+      coverStart: new Int32Array(cells + 1),
+      coverTower: new Int32Array(0),
+      instances: [],
+      content: null,
+    },
   };
 }
 

@@ -9,16 +9,24 @@
  * сида дают разные `dir` и разный хэш.
  *
  * Что здесь НЕ считается. Поле не пересчитывается во время волны: замедление и страх «запекаются»
- * на старт волны (C3, §5.3) — это требование детерминизма, а не оптимизация. И `costK` на дне 1
- * возвращает только `base(cell)`: остальные четыре слагаемых формулы `cost_k` (`slow_penalty`,
- * `fear_penalty`, `route_penalty`, `edema_penalty`) требуют башен, `dpsEffective` и зон, которых
- * ещё нет; их подключает T-0.2.4 одной правкой этого файла, а `edema_penalty` — только после EA
- * (D24).
+ * на старт волны (C3, §5.3) — это требование детерминизма, а не оптимизация. `costK` читает их из
+ * `grid.towerField`, который `startWave` заполняет один раз (T-0.2.4), поэтому цена клетки внутри
+ * волны постоянна по построению, а не по договорённости. Пятое слагаемое формулы `cost_k` —
+ * `edema_penalty` — появляется только после раннего доступа вместе с зонами (D24).
+ *
+ * Зависимость на `sim/towers.ts` (`dpsEffective`, `slowPermilleAt`) — та, которую называет
+ * контракт T-0.2.4: «`dpsEffective` живёт там, а не в `flowfield`, потому что это оценка башни;
+ * `buildFlowField` зовёт её через `expectedDamage`». Модули замкнуты в кольцо
+ * (`flowfield → sim/towers → sim/state → flowfield`), и это безопасно ровно потому, что ни один из
+ * трёх не читает импортированное значение на уровне модуля: все обращения — внутри функций, то
+ * есть после того, как кольцо инициализировано.
  */
 
 import type { BiomeData } from '../content/biome';
+import type { Genome } from '../genome/genome';
 import type { Grid } from '../grid/grid';
 import { CellType, OPPOSITE, coreCells, cutsCorner, makeGrid, neighbor, walkable } from '../grid/grid';
+import { dpsEffective, slowPermilleAt } from '../sim/towers';
 import { IntMinHeap } from './heap';
 
 /**
@@ -53,12 +61,25 @@ export interface FlowField {
 export interface ClassParams {
   /** `burrow` в промилле: > 0 — класс проходит `barrier` (C3). */
   readonly burrowPermille: number;
-  /** `resist_signal` в промилле: множитель `slow_penalty` (T-0.2.4). */
+  /** `resist_signal` в промилле: множитель `slow_penalty` (C5, ген 11: «`slow_penalty` ×(1−v)»). */
   readonly resistSignalPermille: number;
-  /** `tower_fear` в промилле: множитель `fear_penalty` (T-0.2.4). */
+  /** `tower_fear` в промилле: множитель `fear_penalty` (C3). */
   readonly towerFearPermille: number;
-  /** `path_preference` в промилле со знаком: `route_penalty` на непредпочитаемом маршруте (T-0.2.4). */
+  /** `path_preference` в промилле со знаком: `route_penalty` на непредпочитаемом маршруте (C3). */
   readonly pathPreferencePermille: number;
+  /**
+   * Геном класса: §5.3 пишет `dpsEffective(tower, genome_k)` — оценка башни считается против
+   * стойкостей и оболочки того самого генома, которым класс и определён («класс `k` = уникальный
+   * геном волны», C3). Добавлено T-0.2.4 вместе с `expectedDamage`: без генома пятое слагаемое
+   * цены клетки невычислимо.
+   */
+  readonly genome: Genome;
+  /**
+   * Скорость класса, единиц за тик: `crossTicks = 1024 / speedUnitsPerTick` в `expectedDamage`
+   * (§5.3). Добавлено T-0.2.4 по той же причине; собирает поле `flowFieldClass` тем же выражением
+   * §7.6, которым его считает `derivePhenotype`.
+   */
+  readonly speedUnitsPerTick: number;
 }
 
 /**
@@ -80,13 +101,54 @@ const BASE_COST: readonly number[] = [
 /** Цена `barrier` для класса с `burrow` > 0 (C3): три обычных шага. */
 const BARRIER_COST_BURROW = 30;
 
-/** Класс без единого включённого гена — им считается `distBase` (D77: цены только `base(cell)`). */
+/** Число генов в `Genome` (C5): длина нулевого генома `BASE_CLASS`. */
+const GENOME_LENGTH = 22;
+
+/**
+ * Класс без единого включённого гена — им считается `distBase` (D77: цены только `base(cell)`).
+ *
+ * Нулевые `resistSignalPermille`, `towerFearPermille` и `pathPreferencePermille` обнуляют три
+ * слагаемых T-0.2.4 тождественно, а `genome` и `speedUnitsPerTick` до них не доходят: их читает
+ * только `expectedDamage`, а он вызывается лишь при `tower_fear > 0`. Плюс сетка, по которой
+ * считается `distBase`, башен не несёт вовсе (D77).
+ */
 const BASE_CLASS: ClassParams = {
   burrowPermille: 0,
   resistSignalPermille: 0,
   towerFearPermille: 0,
   pathPreferencePermille: 0,
+  genome: new Int32Array(GENOME_LENGTH),
+  speedUnitsPerTick: 1,
 };
+
+/**
+ * Множитель `fear_penalty` (C3): `trunc(tower_fear_permille × expectedDamage / 4000)`. Проверка
+ * §5.3: при `tower_fear = 1000` и `expectedDamage = 16` клетка дорожает на 4.
+ */
+const FEAR_DIVISOR = 4000;
+
+/** Множитель `route_penalty` (C3): `trunc(6 × |path_preference| / 1000)` — 6 за клетку при v = ±1. */
+const ROUTE_PENALTY_PER_UNIT = 6;
+
+/** Множитель `slow_penalty` (C3): базовая цена клетки 10, отсюда `trunc(10 × slow × (1000 − r) / 10⁶)`. */
+const SLOW_PENALTY_PER_UNIT = 10;
+
+/** Тиков в секунде: делитель `crossTicks / 20` в `expectedDamage` (§5.3, §17.2). */
+const TICKS_PER_SECOND = 20;
+
+/** Клетка — 1024 мировых единицы: числитель `crossTicks = 1024 / speedUnitsPerTick` (C3). */
+const CELL_UNITS = 1024;
+
+/**
+ * Теги маршрутов, которые наказывает `path_preference` (C5, ген 6): `v > 0` — тег 1 («север/A»),
+ * `v < 0` — тег 2 («юг/B»). Теги 0 и 3 не наказываются никогда.
+ *
+ * Скобка канона называет **наказываемый** тег, а не предпочитаемый: вероятности входа в той же
+ * строке дают `P(B) = (1 + v)/2`, то есть `v > 0` тянет к маршруту B (тег 2), а дорожает
+ * противоположный ему тег 1. Перепутать знак — увести всю популяцию по чужому каналу.
+ */
+const PENALIZED_TAG_POSITIVE = 1;
+const PENALIZED_TAG_NEGATIVE = 2;
 
 /**
  * Клетка проходима для класса `k`: то же, что `walkable` (§5.2), плюс `barrier` для класса с
@@ -98,17 +160,91 @@ export function passableFor(grid: Grid, cell: number, k: ClassParams): boolean {
 }
 
 /**
- * Цена входа в клетку для класса `k`. На дне 1 — только `base(cell)` из таблицы C3; четыре
- * оставшихся слагаемых формулы `cost_k` подключает T-0.2.4 (см. шапку файла).
+ * Ожидаемый урон на клетке для класса `k` (C3, §5.3): Σ по башням, накрывающим клетку,
+ * `dpsEffective(tower, genome_k) × crossTicks / 20`, где `crossTicks = 1024 / speedUnitsPerTick` —
+ * сколько тиков класс проводит в клетке.
+ *
+ * Проверка §5.3 целиком: макрофаг (20 DPS) против дикого типа (61 ед./тик, `crossTicks = 16`) даёт
+ * `trunc(20 × 16 / 20) = 16`, и при `tower_fear = 1000` клетка дорожает на 4 при базовой цене 10.
+ *
+ * Башни берутся из запечённого покрытия сетки (`grid.towerField`), поэтому сетка без расстановки
+ * честно даёт ноль: `distBase` башен не видит (D77), и это свойство сигнатуры, а не забывчивость
+ * вызывающей стороны.
+ *
+ * Маскировку башен полем `interferon` (§5.3, помечено самим GDD как ⚠ допущение) здесь не
+ * считаем: `interferon` — башня фазы 2, в прототипе её нет.
+ */
+export function expectedDamage(grid: Grid, cell: number, k: ClassParams): number {
+  const field = grid.towerField;
+  const content = field.content;
+  // `null` — сетка без расстановки: покрытие пусто, и цикл ниже не сделал бы ни одного шага.
+  // Проверка стоит ради типа, а не ради поведения.
+  if (content === null || cell < 0) return 0;
+
+  const crossTicks = Math.trunc(CELL_UNITS / Math.max(1, k.speedUnitsPerTick));
+  let sum = 0;
+  for (let at = field.coverStart[cell]; at < field.coverStart[cell + 1]; at++) {
+    const tower = field.instances[field.coverTower[at]];
+    sum += Math.trunc((dpsEffective(content, tower, k.genome) * crossTicks) / TICKS_PER_SECOND);
+  }
+  return sum;
+}
+
+/**
+ * Цена входа в клетку для класса `k` — формула `cost_k` C3 и §5.3 целиком:
+ *
+ * ```
+ * cost_k(cell) = base(cell)
+ *              + slow_penalty   // trunc(10 × max(slow_permille) × (1000 − resist_signal_k) / 10⁶)
+ *              + fear_penalty   // trunc(tower_fear_k × expectedDamage(cell, k) / 4000)
+ *              + route_penalty  // trunc(6 × |path_preference_k| / 1000) на чужом маршруте
+ *              + edema_penalty  // +10 в зоне «Отёк» — после EA (D24)
+ * ```
+ *
+ * Замедление берётся по **сильнейшему** источнику, а не по сумме (D181): та же функция
+ * `slowPermilleAt`, которой считается фактическая скорость существа (D82). Сумма дала бы клетке под
+ * двумя тучными клетками штраф, которого в скорости нет, — и поле повело бы существ в обход
+ * замедления, которого симуляция не применяет.
  *
  * Непроходимая клетка стоит `INF`. Складывать эту цену нельзя и не с чем: `buildFlowField` зовёт
  * `costK` только после `passableFor`, а наружу `INF` едет как ответ «сюда нет хода».
+ *
+ * Штрафы клампятся снизу нулём. На нормализованном геноме (C5: `resist_signal` ≤ 0.8) они и так
+ * неотрицательны; кламп нужен фаззингу дня 9, где ненормализованный геном дал бы отрицательное
+ * ребро, а Дейкстра на отрицательных рёбрах перестаёт быть корректной вовсе.
  */
 export function costK(grid: Grid, cell: number, k: ClassParams): number {
   if (cell < 0) return INF;
   const t = grid.cells[cell];
-  if (t === CellType.barrier) return k.burrowPermille > 0 ? BARRIER_COST_BURROW : INF;
-  return BASE_COST[t];
+  let cost: number;
+  if (t === CellType.barrier) {
+    if (k.burrowPermille <= 0) return INF;
+    cost = BARRIER_COST_BURROW;
+  } else {
+    cost = BASE_COST[t];
+    if (cost === INF) return INF;
+  }
+
+  const slow = slowPermilleAt(grid, cell);
+  if (slow > 0) {
+    cost += Math.max(0, Math.trunc((SLOW_PENALTY_PER_UNIT * slow * (1000 - k.resistSignalPermille)) / 1_000_000));
+  }
+
+  // `expectedDamage` считается только при включённом гене: при `tower_fear = 0` слагаемое
+  // тождественно нулевое, а обход покрытия клетки — работа на каждом ребре Дейкстры.
+  if (k.towerFearPermille > 0) {
+    cost += Math.max(0, Math.trunc((k.towerFearPermille * expectedDamage(grid, cell, k)) / FEAR_DIVISOR));
+  }
+
+  const preference = k.pathPreferencePermille;
+  if (preference !== 0) {
+    const penalizedTag = preference > 0 ? PENALIZED_TAG_POSITIVE : PENALIZED_TAG_NEGATIVE;
+    if (grid.routeTag[cell] === penalizedTag) {
+      cost += Math.trunc((ROUTE_PENALTY_PER_UNIT * Math.abs(preference)) / 1000);
+    }
+  }
+
+  return cost;
 }
 
 /**

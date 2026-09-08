@@ -6,7 +6,8 @@
  * становятся золотыми фикстурами реплеев. Поэтому следующее — контракт, а не деталь реализации, и
  * каждое место закреплено ссылкой на источник и тестом `packages/core/test/state.test.ts`:
  *
- * 1. Порядок и состав колонок `CreatureColumn` (16 колонок §17.5) и `TowerColumn` (7 колонок).
+ * 1. Порядок и состав колонок `CreatureColumn` (16 колонок §17.5 плюс две колонки горения,
+ *    дописанные T-0.2.4) и `TowerColumn` (7 колонок).
  * 2. Раскладка очереди спавна: пять слов на группу, порядок полей `SpawnColumn`. Документами она
  *    не задана и выбрана здесь (D107 при этом кладёт её в `hashWaveEnd`).
  * 3. Коды `CreatureState` (D176) и приоритетов (`targetPriorityCode`, D176).
@@ -28,13 +29,13 @@ import type { Grid } from '../grid/grid';
 import { applyLayout, makeGrid } from '../grid/grid';
 import type { FlowField } from '../flowfield/flowfield';
 import { buildFlowField } from '../flowfield/flowfield';
-import { roundHalfUp } from '../math/int';
 import { Sfc32, splitmix32 } from '../rng/sfc32';
 import { EVENT_STRIDE } from './events';
 import type { Layout } from './layout';
 import { targetPriorityCode } from './layout';
 import type { GroupTelemetry } from './telemetry';
 import { emptyTelemetry } from './telemetry';
+import { bakeTowerField, towerRadiusUnits } from './towers';
 import type { WaveSpec } from './wave-spec';
 
 /**
@@ -76,10 +77,29 @@ export const CreatureColumn = {
   pathFrac: 14,
   /** Зарезервировано, всегда 0 в фазе 0 (D176). */
   flags: 15,
+  /**
+   * Тиков горения осталось; 0 — не горит. Начисление — раз в 10 тиков (D78), длительность
+   * эффекта — из `effects[].kind = burn` башни (D162: у нейтрофила 60 тиков).
+   */
+  burnTicks: 16,
+  /** DPS горения; 0 — не горит. Ведётся вместе с `burnTicks` и обнуляется вместе с ним. */
+  burnDps: 17,
 } as const;
 
-/** Колонок существа — шестнадцать (§17.5). */
-export const CREATURE_COLUMN_COUNT = 16;
+/**
+ * Колонок существа — восемнадцать: шестнадцать перечня §17.5 плюс две колонки горения.
+ *
+ * **Почему их две и почему в конце.** §17.5 перечисляет шестнадцать колонок и ни одной под
+ * периодический урон, а C4 требует горения у прототипного нейтрофила («12 DPS площадью R 0.75 +
+ * горение 4 DPS 3 с»), то есть состояния, которое живёт на существе между тиками. Дописаны в
+ * конец, поэтому индексы первых шестнадцати не сдвинулись, а прецедент дописывания колонки уже
+ * заложен планом фазы 0 (T-0.9.1 добавляет `stallTicks`). Упаковка счётчика в зарезервированную
+ * `flags` рассматривалась и отвергнута: биты, спрятанные в чужой колонке, читаются хуже и мешают
+ * той задаче, которой `flags` понадобится под флаги.
+ *
+ * Решение замораживается вместе с остальной раскладкой (`packages/core/test/sim.test.ts`).
+ */
+export const CREATURE_COLUMN_COUNT = 18;
 
 /**
  * Колонки башни — перечень §17.5 в порядке §17.5: `radius²`, `dps`, `hitTicks`, `target`,
@@ -410,6 +430,11 @@ export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec,
   // иначе башни и барьеры не участвовали бы в цене клетки (§5.3).
   const grid = makeGrid(biome);
   applyLayout(grid, layout);
+  // Поля замедления и страха «запекаются» на старт волны и внутри неё не меняются (C3, §5.3):
+  // покрытие клеток башнями считается один раз здесь, до первого поля класса, и дальше `costK`
+  // только читает его. Без этого вызова полная формула `cost_k` до реальной волны не доезжает —
+  // тесты слагаемых при этом остаются зелёными, потому что зовут `costK` напрямую.
+  bakeTowerField(grid, layout, content);
   const cells = grid.cells.length;
 
   // Классы: уникальный геном волны — один класс (C3). Дедупликация именно по значениям генома, а
@@ -481,8 +506,9 @@ export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec,
     const data = content.towers[instance.type];
     if (data === undefined) throw new Error(`startWave: башня «${instance.type}» не найдена в контенте`);
     // Радиус клеток → мировые единицы через единственную функцию округления ядра (D81), затем
-    // квадрат: расстояния сравниваются квадратами, корня в тике нет (§17.2, D106).
-    const radiusUnits = roundHalfUp(data.radius * 1024 * 1000);
+    // квадрат: расстояния сравниваются квадратами, корня в тике нет (§17.2, D106). Выражение живёт
+    // в `towerRadiusUnits` (T-0.2.4) — той же функцией считает покрытие клеток запекание поля.
+    const radiusUnits = towerRadiusUnits(data);
     towerColumns[TowerColumn.radiusSq][t] = radiusUnits * radiusUnits;
     towerColumns[TowerColumn.dps][t] = data.dps;
     towerColumns[TowerColumn.hitTicks][t] = data.hitTicks;

@@ -206,7 +206,24 @@ export function flowFieldClass(g: Genome): ClassParams {
     resistSignalPermille: g[GENE.resist_signal],
     towerFearPermille: g[GENE.tower_fear],
     pathPreferencePermille: g[GENE.path_preference],
+    // Два поля ниже дописала T-0.2.4 вместе с `expectedDamage`: §5.3 считает ожидаемый урон как
+    // `dpsEffective(tower, genome_k) × crossTicks / 20`, то есть цене клетки нужны и сам геном
+    // (стойкости, оболочка), и скорость класса. Скорость берётся тем же выражением §7.6, что и в
+    // `derivePhenotype`, — общей функцией, а не второй копией формулы.
+    genome: g,
+    speedUnitsPerTick: speedUnitsPerTick(g),
   };
+}
+
+/**
+ * `speedUnitsPerTick = trunc(61 × speed × sizeMul[…] / 10⁶)` — строка §7.6.
+ *
+ * Вынесено из `derivePhenotype`, потому что читателей стало два: фенотип существа и `ClassParams`
+ * поля flow-field. Две копии выражения разъехались бы на первом же изменении таблицы `sizeMul`, и
+ * поле повело бы существ по маршруту, посчитанному для другой скорости.
+ */
+function speedUnitsPerTick(g: Genome): number {
+  return Math.trunc((BASE_SPEED_UNITS_PER_TICK * g[GENE.speed] * sizeMulPermille(g[GENE.size])) / 1_000_000);
 }
 
 /**
@@ -217,23 +234,24 @@ export function flowFieldClass(g: Genome): ClassParams {
  * даст в фазе 1, когда его разморозят.
  */
 export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
-  const speed = g[GENE.speed];
   const size = g[GENE.size];
   const burrow = g[GENE.burrow];
 
-  const speedUnitsPerTick = Math.trunc((BASE_SPEED_UNITS_PER_TICK * speed * sizeMulPermille(size)) / 1_000_000);
+  // Имя локали отличается от имени поля намеренно: одноимённая функция `speedUnitsPerTick` — общий
+  // источник этого выражения для фенотипа и для `ClassParams` (T-0.2.4).
+  const speedPerTick = speedUnitsPerTick(g);
 
   // `ticksPerCell` строки `burrowTicks` §7.6 — это `crossTicks = 1024 / speedUnitsPerTick` C3 и
   // §5.3 под другим именем (единственное вхождение имени во всём пакете). Деление на 0.6 —
   // «время прохода 1 клетки на ×0.6», то есть умножение на 1000 и деление на 600 ‰. Нулевая
   // скорость возможна только у ненормализованного генома, и `max(1, …)` не даёт ей превратить
   // хэшируемое поле в `Infinity`.
-  const crossTicks = Math.trunc(CELL_UNITS / Math.max(1, speedUnitsPerTick));
+  const crossTicks = Math.trunc(CELL_UNITS / Math.max(1, speedPerTick));
   const undergroundCrossTicks = Math.trunc((crossTicks * 1000) / UNDERGROUND_SPEED_PERMILLE);
 
   return {
     maxHp: Math.trunc((BASE_HP * g[GENE.hp] * size) / 1_000_000),
-    speedUnitsPerTick,
+    speedUnitsPerTick: speedPerTick,
     biomassCost: genomeCost(g, content),
     resist: Int32Array.of(
       clamp(g[GENE.resist_kinetic], 0, RESIST_MAX_PERMILLE),

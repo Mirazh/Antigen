@@ -398,18 +398,25 @@ describe('genome', () => {
     expect(genomes[2 * GENE_COUNT + GENE.hp]).toBe(777);
   });
 
-  it('flowFieldClass проецирует четыре поля ClassParams из генома', () => {
+  it('flowFieldClass проецирует поля ClassParams из генома', () => {
     const g = wildTypeGenome(content);
     g[GENE.burrow] = 400;
     g[GENE.resist_signal] = 300;
     g[GENE.tower_fear] = 200;
     g[GENE.path_preference] = -600;
+    // Четыре промилле формулы `cost_k` плюс два поля, которые T-0.2.4 добавила вместе с
+    // `expectedDamage`: сам геном (стойкости и оболочка для `dpsEffective`, §5.3) и скорость
+    // класса (`crossTicks = 1024 / speedUnitsPerTick`). Скорость обязана совпадать с полем
+    // фенотипа: выражение §7.6 у них общее.
     expect(flowFieldClass(g)).toEqual({
       burrowPermille: 400,
       resistSignalPermille: 300,
       towerFearPermille: 200,
       pathPreferencePermille: -600,
+      genome: g,
+      speedUnitsPerTick: 61,
     });
+    expect(flowFieldClass(g).speedUnitsPerTick).toBe(derivePhenotype(g, content).speedUnitsPerTick);
   });
 });
 
