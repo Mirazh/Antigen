@@ -300,7 +300,7 @@ function spawnOne(state: SimState, g: number, at: number): void {
   columns[CreatureColumn.cell][slot] = entrance.index;
   columns[CreatureColumn.lastSurfaceCell][slot] = entrance.index;
   columns[CreatureColumn.pathFrac][slot] = 0;
-  state.chokeCellsLeft[slot] = 0;
+  columns[CreatureColumn.chokeCellsLeft][slot] = 0;
   state.killerTower[slot] = KILLER_NONE;
 
   state.alive++;
@@ -336,6 +336,7 @@ function transitionStep(state: SimState): void {
   const columns = state.creatures.columns;
   const stateColumn = columns[CreatureColumn.state];
   const ticksColumn = columns[CreatureColumn.stateTicks];
+  const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -349,12 +350,12 @@ function transitionStep(state: SimState): void {
     } else if (creatureState === CreatureState.waiting) {
       if (ticksColumn[slot] >= phenotype.chokePauseTicks || allyCount(state, slot) >= ALLY_BREAKTHROUGH) {
         changeState(state, slot, CreatureState.moving);
-        state.chokeCellsLeft[slot] = CHOKE_COOLDOWN_CELLS;
+        chokeColumn[slot] = CHOKE_COOLDOWN_CELLS;
       }
     } else if (creatureState === CreatureState.moving) {
       if (
         phenotype.chokePauseTicks > 0 &&
-        state.chokeCellsLeft[slot] === 0 &&
+        chokeColumn[slot] === 0 &&
         chokeAhead(state, slot) &&
         allyCount(state, slot) < ALLY_BREAKTHROUGH
       ) {
@@ -462,6 +463,7 @@ function moveStep(state: SimState): void {
   const cellColumn = columns[CreatureColumn.cell];
   const xColumn = columns[CreatureColumn.x];
   const yColumn = columns[CreatureColumn.y];
+  const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
   const grid = state.grid;
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
@@ -481,7 +483,7 @@ function moveStep(state: SimState): void {
         if (next !== cell) {
           cellColumn[slot] = next;
           if (creatureState === CreatureState.moving) columns[CreatureColumn.lastSurfaceCell][slot] = next;
-          if (state.chokeCellsLeft[slot] > 0) state.chokeCellsLeft[slot]--;
+          if (chokeColumn[slot] > 0) chokeColumn[slot]--;
           updatePathFrac(state, slot, next, telemetry);
         }
       }

@@ -526,12 +526,14 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
     expect(out[0]).toBe(only);
   });
 
-  it('колонки горения стоят следом за перечнем §17.5', () => {
-    // Заморозка хэша: §17.5 перечисляет шестнадцать колонок существа, горение C4 требует ещё двух,
-    // и они дописаны В КОНЕЦ — так индексы первых шестнадцати остались прежними.
+  it('колонки горения и счётчик шести клеток стоят следом за перечнем §17.5', () => {
+    // Заморозка хэша: §17.5 перечисляет шестнадцать колонок существа, горение C4 требует ещё двух
+    // (D186), а счётчик правила «`waiting` не чаще 1 раза на 6 клеток» — девятнадцатой (D191).
+    // Все три дописаны В КОНЕЦ — так индексы первых шестнадцати остались прежними.
     expect(CreatureColumn.burnTicks).toBe(16);
     expect(CreatureColumn.burnDps).toBe(17);
-    expect(CREATURE_COLUMN_COUNT).toBe(18);
+    expect(CreatureColumn.chokeCellsLeft).toBe(18);
+    expect(CREATURE_COLUMN_COUNT).toBe(19);
     // Колонок башни по-прежнему семь: позиция и тип читаются из `Layout.towers[i]` (D177).
     expect(Object.values(TowerColumn)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
@@ -1168,6 +1170,39 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(cell[slot]).toBe(cellOf(16, 2));
   });
 
+  it('счётчик шести клеток входит в hashState девятнадцатой колонкой', () => {
+    // D191: счётчик правила «`waiting` не чаще 1 раза на 6 клеток» — колонка существа 18, и он
+    // хэшируется наравне с остальными. Величина персистентная и решает будущий переход `moving →
+    // waiting` (C5 строка 7), поэтому вне колонок ей места нет: восстановление из чекпоинта (§17.6)
+    // потеряло бы её, продолжение волны разошлось бы с оригиналом, а хэш момента восстановления
+    // этого не показал бы. Ровно эту потерю тест и ловит.
+    const { state, slot } = chokeScene();
+    state.creatures.columns[CreatureColumn.speed][slot] = 1024;
+
+    // Тик 0 — вход в `waiting`, тики 1–20 — ожидание и выход из него: на выходе счётчик заводится
+    // на шесть клеток, и первая же смена клетки того же тика тратит одну. Состояние, в котором
+    // счётчик ненулевой, — это и есть чекпоинт посреди правила.
+    for (let i = 0; i < 21; i++) stepWave(state, [], 1);
+    expect(stateOf(state, slot)).toBe(CreatureState.moving);
+    const counter = state.creatures.columns[CreatureColumn.chokeCellsLeft];
+    expect(counter[slot]).toBe(5);
+
+    const withCounter = hashState(state);
+    const withCounterWide = hashWaveEnd(state);
+
+    // Потеря счётчика — это ровно обнуление колонки: так выглядит чекпоинт, снятый без неё.
+    counter[slot] = 0;
+    expect(hashState(state)).not.toBe(withCounter);
+    // Видна она и хэшу конца волны: `hashWaveEnd` продолжает `hashState` (D188), то есть именно
+    // тому хэшу, которым сверяются прогоны и реплеи.
+    expect(hashWaveEnd(state)).not.toBe(withCounterWide);
+
+    // Возврат прежнего значения возвращает оба хэша: они зависят от счётчика, а не от истории.
+    counter[slot] = 5;
+    expect(hashState(state)).toBe(withCounter);
+    expect(hashWaveEnd(state)).toBe(withCounterWide);
+  });
+
   it('hashState — состав §17.4: три скаляра, все колонки, барьеры и состояние ГСЧ', () => {
     // Заморозка хэша: проверяется не «правильность», а состав и ПОРЯДОК слов. Эталон собирается
     // здесь тем же перечнем, что в листинге §17.4, поэтому перестановка в реализации видна.
@@ -1207,7 +1242,7 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(hashState(state)).not.toBe(fnv1a32Words(state.rng.s, head));
     expect(hashState(state)).not.toBe(fnv1a32Words(state.barrierHp, fnv1a32Words(state.rng.s, head)));
 
-    // Все восемнадцать колонок существа и все семь колонок башни входят в хэш (D186, §17.5):
+    // Все девятнадцать колонок существа и все семь колонок башни входят в хэш (D186, D191, §17.5):
     // колонка, которой в нём нет, — это молча пропущенное расхождение реплеев.
     const base = hashState(state);
     for (let column = 0; column < CREATURE_COLUMN_COUNT; column++) {

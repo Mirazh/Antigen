@@ -428,10 +428,10 @@
 export interface PathogenView { root: Container; key: number; lod: 0|1|2; tick(dtMs: number, s: CreatureState): void; }
 
 const ctxCache = new Map<number, GraphicsContext>();      // LRU, cap 512
-export function quantizeForVisual(g: Genome): Uint8Array  // 22 корзин по таблице C21.1 (D36; ниши квантует quantizeForNiche)
+export function quantizeForVisual(g: Genome): Int32Array /* D193 */  // 22 корзин по таблице C21.1 (D36; ниши квантует quantizeForNiche)
 export function buildPathogenView(g: Genome, pal: Palette, lod: 0|1|2): PathogenView {
   const q = quantizeForVisual(g);
-  const key = fnv1a32(q);                                  // хэш квантованного генома
+  const key = fnv1a32Words(q) /* D193 */;                                  // хэш квантованного генома
   let ctx = ctxCache.get(key);
   if (!ctx) { ctx = drawStatic(q, pal); ctxCache.set(key, ctx); }   // тело, кольцо, паттерны, доли, сердцевина
   const root = new Container();
@@ -927,7 +927,7 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D181 | `slow_penalty` в цене клетки считается по сильнейшему источнику, а не по сумме: `slow_penalty = trunc(10 × max(slow_permille) × (1000 − resist_signal_k) / 1_000_000)`. Одна функция `slowPermilleAt` питает и цену клетки, и фактическую скорость |
 | D182 | У башни с `hitTicks = 0` ударная часть `dpsEffective` равна нулю, а не единице: в сумму идут только периодические источники. Инвариант D112 при `hitTicks = 0` требует `dps = 0` и `hitDamage = 0` |
 | D183 | Периодические источники входят в `dpsEffective` приведёнными к тем же двадцати тикам, что и ударная часть: слагаемое `periodic` умножается на 2. Берётся номинальная длительность эффекта, простой между попаданиями не учитывается |
-| D184 | `most_grouped` ранжирует по числу соседей — живых существ, кроме самого кандидата, в радиусе одной клетки (1024 единицы, граница включительно); при равенстве — меньший слот |
+| D184 | `most_grouped` ранжирует по числу соседей — живых существ, кроме самого кандидата, в радиусе одной клетки (1024 единицы, граница включительно); при равенстве — меньший `id` (уточнено D192) |
 | D185 | Повторное попадание по уже горящему существу второго источника не заводит: поля горения обновляются как `burnTicks = max(текущий, 60)` и `burnDps = max(текущий, новый)` |
 | D186 | Колонки существа дополнены двумя — `burnTicks` (16) и `burnDps` (17), `CREATURE_COLUMN_COUNT` = 18; обе входят в `hashState` наравне с остальными, как требует §17.4. Колонка-диагностика, которой в хэше быть не должно (`stallTicks`, T-0.9.1), заводится вне `SimState.creatures.columns` |
 | D187 | Союзник в правиле `choke_pause` — любое живое существо волны, кроме самого кандидата, в любом состоянии, центр которого не дальше 1536 единиц (1,5 клетки); сравнение — квадратами расстояний. `chokePauseTicks = trunc(20 × v / 1000)`, где `v` — значение гена в промилле |
@@ -935,6 +935,8 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D189 | Первый исполненный тик волны имеет номер 0; `state.tick` инкрементируется в самом конце тика, после шага хэша. После N тиков `state.tick === N` |
 | D190 | `stepWave` фильтрует поданные действия сам, по полю тика действия, и применяет их шагом −1 — до спавна и, значит, до шага башен того же тика |
 | D191 | Счётчик правила «`waiting` не чаще 1 раза на 6 клеток» — девятнадцатая колонка существа `chokeCellsLeft` (18), `CREATURE_COLUMN_COUNT` = 19. Он входит в `hashState` наравне с остальными колонками. Общее правило: персистентная величина, определяющая будущие переходы, живёт колонкой и хэшируется; вне колонок остаётся только диагностика, которой в хэше быть не должно (D186) |
+| D192 | Ничья в `selectTarget` разрешается одним правилом для всех девяти приоритетов — меньшим `id` существа. Запись D184 «при равенстве — меньший слот» ошибочна и заменяется (уточнено D192) |
+| D193 | `quantizeForVisual(g: Genome): Int32Array`, ключ внешности — `visualKey(g) = fnv1a32Words(quantizeForVisual(g))`. Запись C21.3 (`Uint8Array` и `fnv1a32`) заменяется |
 
 ### C26.3 Ответы Дениса (D58–D72, 2026-09-06)
 
