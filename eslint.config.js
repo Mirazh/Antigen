@@ -153,7 +153,7 @@ export default [
               // `../path/…`. Якорь `^…$` оставляет запрет ровно на голом имени, то есть ровно на
               // той форме записи, о которой говорит §17.1; относительные пути ядра он не трогает.
               regex:
-                '^(assert|buffer|child_process|crypto|events|fs|fs/promises|http|https|os|path|perf_hooks|process|stream|timers|url|util|worker_threads|zlib)$',
+                '^(assert|buffer|child_process|crypto|events|fs|http|https|os|path|perf_hooks|process|stream|timers|url|util|worker_threads|zlib)(/.*)?$',
               message: 'Ядро не импортирует Node API ни с префиксом node:, ни без него (§17.1).',
             },
           ],

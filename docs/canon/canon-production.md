@@ -859,7 +859,7 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D113 | `GroupTelemetry` — один тип из 25 полей: 22 поля атрибуции канона C13 плюс `damageTaken`, `sumActiveTicks`, `sumMaxPathFracPermille` (D76); поля, зависящие от генов фазы 2, помечены и до их появления равны нулю |
 | D114 | Сигнатура `explain(population, fitness, elite, content, layout, arsenal)`; `arsenal` — открытые и уже поставленные id. Атрибуция и подсказки контрмер считаются в ядре |
 | D115 | Имя ниши: признак с максимальным нормированным отклонением центроида от дикого типа даёт ключ `niche.<feature>.name`; при равенстве — меньший индекс признака; при отклонении < 100 ‰ — `niche.generic.name`. Всего 17 имён по числу признаков |
-| D116 | Перечень `EventType` и семантика полей `a`/`b` заданы таблицей в §17.5: `WAVE_START`, `SPAWN`, `MOVE`, `HIT`, `TOWER_SHOT`, `STATE_CHANGE`, `DEATH`, `LEAK`, `WAVE_END` |
+| D116 | Перечень `EventType` и семантика полей `a`/`b` заданы таблицей в §17.5: `WAVE_START`, `SPAWN`, `MOVE`, `TOWER_SHOT`, `HIT`, `STATE_CHANGE`, `DEATH`, `LEAK`, `WAVE_END` |
 | D117 | Позиции существ передаются событием `MOVE` (`a` = x, `b` = y в fixed-point); `SPAWN` несёт `groupIndex` в `a`, чтобы представление сопоставило существо с геномом из `WaveSpec`. Тип `CreatureState` объявлен рядом с `PathogenView` |
 | D118 | Двойная буферизация журнала событий: два предвыделенных буфера, уходящий передаётся через `transfer`, запись идёт в свободный, main возвращает буфер сообщением `eventsReturn` |
 | D119 | Действия фазы строительства — размеченное объединение `BuildAction`; применяет их `applyBuildAction(content, layout, a): { ok, reason? }` в `packages/core`. Тип `Action` остаётся только для внутриволновых действий |
@@ -923,6 +923,7 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D177 | `SimState` дополнен ссылочными полями `layout`, `content`, `grid`, `distBase`, `spec`: без них тик не исполним |
 | D178 | `emptyTelemetry(layout, biome)` принимает два аргумента: длины массивов телеметрии заданы числом башен, маршрутов, типов урона и ориентиров |
 | D179 | Начальное HP ядра берётся из ветки `tuning.run` индекса контента: раздел `run` файла `tuning.json` вместе с его схемой заводится днём 2, остальные разделы — по-прежнему T-0.3.1 |
+| D180 | Порядок кодов `EventType` задан таблицей §17.5: `WAVE_START` 0, `SPAWN` 1, `MOVE` 2, `TOWER_SHOT` 3, `HIT` 4, `STATE_CHANGE` 5, `DEATH` 6, `LEAK` 7, `WAVE_END` 8. Проза D116 перечисляла `HIT` перед `TOWER_SHOT` — приведена к таблице |
 
 ### C26.3 Ответы Дениса (D58–D72, 2026-09-06)
 
