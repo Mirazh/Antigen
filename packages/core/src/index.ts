@@ -5,8 +5,17 @@
  * grid, flowfield, sim, genome, evolve, compose, explain, rng, hash, replay, worker-protocol.
  */
 
-// hash — T-0.1.3. `hashState`, `hashWaveEnd` (день 2) и `hashLayout` (день 9) добавятся сюда же.
-export { FNV_OFFSET, FNV_PRIME, FNV_OFFSET_B, fnv1a32Str, fnv1a32Words, hash64lite } from './hash/fnv';
+// hash — T-0.1.3; `hashState` и `hashWaveEnd` дописала T-0.2.5, `hashLayout` придёт на дне 9.
+export {
+  FNV_OFFSET,
+  FNV_PRIME,
+  FNV_OFFSET_B,
+  fnv1a32Str,
+  fnv1a32Words,
+  hash64lite,
+  hashState,
+  hashWaveEnd,
+} from './hash/fnv';
 
 // rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`.
 export type { Rng } from './rng/sfc32';
@@ -104,7 +113,9 @@ export {
   selectTarget,
   slowPermilleAt,
   strikeDamage,
+  targetValid,
   towerRadiusUnits,
+  towerSlowPermille,
 } from './sim/towers';
 export type { SimState, WaveState } from './sim/state';
 export {
@@ -122,6 +133,8 @@ export {
   freeSlot,
   startWave,
 } from './sim/state';
+// sim/step — T-0.2.5. Один тик 50 мс в порядке §17.2; `DeathCause` — коды поля `a` записи `DEATH`.
+export { DeathCause, stepWave } from './sim/step';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная

@@ -40,18 +40,23 @@ import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/conte
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, wildTypeGenome } from '../src/genome/genome';
-import { makeGrid } from '../src/grid/grid';
-import type { Layout, TargetPriority, TowerInstance } from '../src/sim/layout';
+import { CellType, makeGrid } from '../src/grid/grid';
+import type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance } from '../src/sim/layout';
 import type { SimState } from '../src/sim/state';
 import {
   CREATURE_COLUMN_COUNT,
   CreatureColumn,
   CreatureState,
+  FLOW_VARIANT,
+  FLOW_VARIANTS,
   TowerColumn,
   allocSlot,
   freeSlot,
   startWave,
 } from '../src/sim/state';
+import { DeathCause, stepWave } from '../src/sim/step';
+import { EVENT_STRIDE, EventType } from '../src/sim/events';
+import { FNV_OFFSET, FNV_OFFSET_B, fnv1a32Words, hashState, hashWaveEnd } from '../src/hash/fnv';
 import {
   aoeTargets,
   applyDamage,
@@ -100,8 +105,18 @@ function tower(id: number, type: string, x: number, y: number, priority?: Target
   };
 }
 
-function layoutOf(towers: TowerInstance[]): Layout {
-  return { biome: 'biome:bloodstream', towers, barriers: [], zones: [] };
+function layoutOf(towers: TowerInstance[], barriers: BarrierInstance[] = []): Layout {
+  return { biome: 'biome:bloodstream', towers, barriers, zones: [] };
+}
+
+/**
+ * Барьер `fibroblast` на строимой клетке: HP 400 / 800 / 1600 по ветке A (§6.2).
+ *
+ * Нужен ровно одному тесту — составу `hashState` (§17.4): на пустом `barriers[]` слагаемое
+ * `s.barrierHp` в хэше не наблюдаемо вовсе.
+ */
+function barrier(id: number, x: number, y: number, hp: number, a: Lvl): BarrierInstance {
+  return { id, x, y, hp, a, b: 0 };
 }
 
 function specOf(genomes: Genome[]): WaveSpec {
@@ -519,5 +534,962 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
     expect(CREATURE_COLUMN_COUNT).toBe(18);
     // Колонок башни по-прежнему семь: позиция и тип читаются из `Layout.towers[i]` (D177).
     expect(Object.values(TowerColumn)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+});
+
+/**
+ * T-0.2.5 · тик волны: спавн, состояния, движение, смерти, утечка, хэш.
+ *
+ * Что здесь проверяется и почему именно так.
+ *
+ * 1. **Порядок шагов тика** (§17.2 в редакции D73 и D190). Спавн — шаг 0: существо на своём тике
+ *    спавна проходит все остальные шаги, то есть двигается и может быть обстреляно. Смерти идут
+ *    ПЕРЕД утечкой: существо, вошедшее в клетку ядра и добитое в том же тике, засчитывается
+ *    убитым, а не утёкшим, — и это меняет и `coreHp`, и обе метрики дня 3.
+ * 2. **Нумерация тиков** (D189): первый исполненный тик — нулевой, `state.tick` растёт в конце.
+ *    Сдвиг на единицу переносит первый залп периодики и первый перевыбор цели.
+ * 3. **Действия фильтрует `stepWave`** (D190) и применяет их до выстрелов того же тика.
+ * 4. **Заморозка хэша.** Состав и порядок слов `hashState` (§17.4 дословно) и `hashWaveEnd`
+ *    (D188: `spawnQueue`, пять счётчиков D101, два зарезервированных нуля). После дня 10 это
+ *    золотые фикстуры, поэтому тесты пиннят не «правильность», а именно порядок и состав. Состав
+ *    `hashState` проверяется на расстановке с ДВУМЯ барьерами: на пустом `barriers[]` слагаемое
+ *    `s.barrierHp` не наблюдаемо вовсе, и реализация без него проходила прогон зелёной.
+ * 4а. **Числовые коды, которые изобрела эта карточка**, закреплены числами, а не символами:
+ *    `DeathCause` (`strike` 0, `periodic` 1, решение дня 2 № 49) и `objectId` записи `SPAWN` —
+ *    номер класса, а не группы (решение дня 2 № 50). Обе величины уходят в поток событий, который
+ *    день 5 сравнивает побайтово (D129), а день 10 замораживает золотой фикстурой.
+ * 5. **D74**: сдвиг целочисленный, клетка пересчитывается после сдвига. **D102**: на клетке с
+ *    `dir = −1` существо стоит на месте и тик не срывается. **D22/D97**: утечка снимает с ядра
+ *    `biomassCost`, при нуле HP волна доигрывается.
+ * 6. **`choke_pause`** (C5 строка 7, D187) — единственный переход КА, срабатывающий в фазе 0.
+ *    Каждое его число пришпилено отдельным тестом: радиус союзника 1536 единиц (граница
+ *    включительная), порог трёх союзников, исключение самого кандидата, ≤2 проходимых соседей у
+ *    следующей клетки, повтор `waiting` ровно после шести смен клетки. Все пять входят в хэш каждой
+ *    волны с этим геном, и подмена любого из них до этих тестов проходила ревью незамеченной.
+ * 7. **Часы D78 обоих видов.** Периодика (`tick % 10`) закреплена смертью от горения, плановый
+ *    перевыбор (`tick % 5`) — отдельным тестом, где прежняя цель остаётся валидной, а более
+ *    приоритетная появляется между плановыми тиками.
+ * 8. **Атрибуция смерти и потеря цели.** `DEATH.objectId` — «слот башни-добивателя» (§17.5): его
+ *    пишет только удар, переведший HP из положительного в ноль. Смерть и утечка снимают слот с
+ *    прицела башен, иначе переиспользование слота (D75) молча подменяет цель мимо приоритета (D86).
+ *
+ * Режим детерминизма §17.2 действует и на тест: эталоны выписаны числами.
+ */
+describe('T-0.2.5 · тик волны: порядок шагов, движение, смерти, утечка, хэш', () => {
+  /** Спавн через тысячу тиков: тесты, которые ставят существ руками, спавна не ждут. */
+  const LATE = 1000;
+
+  /** Состав волны с явными группами — `specOf` даёт только по одному существу без задержки. */
+  function specWith(groups: { genome: Genome; count: number; spawnIndex: number; delayTicks: number }[]): WaveSpec {
+    return { wave: 1, biomassBudget: 400, groups, fallback: false };
+  }
+
+  /** Разложить смещение записи очереди спавна: то же выражение, что в `startWave`. */
+  function flowAt(state: SimState, classIndex: number, cell: number): number {
+    return (classIndex * FLOW_VARIANTS + FLOW_VARIANT.withBarrier) * state.grid.cells.length + cell;
+  }
+
+  /** Записи журнала заданного типа: срез разбирается по шесть Int32 (D94). */
+  function records(slice: Int32Array, type: number): number[][] {
+    const out: number[][] = [];
+    for (let at = 0; at + EVENT_STRIDE <= slice.length; at += EVENT_STRIDE) {
+      if (slice[at + 1] === type) {
+        out.push([slice[at], slice[at + 1], slice[at + 2], slice[at + 3], slice[at + 4], slice[at + 5]]);
+      }
+    }
+    return out;
+  }
+
+  /** Существо со скоростью: `place` ставит боевые колонки, но скорость ему не нужна. */
+  function placeMoving(state: SimState, group: number, x: number, y: number, hp: number, speed: number): number {
+    const slot = place(state, group, x, y, hp);
+    state.creatures.columns[CreatureColumn.speed][slot] = speed;
+    return slot;
+  }
+
+  /**
+   * Сцена правила `choke_pause` (C5 строка 7, D187): существо с геном стоит на (10, 2), поле его
+   * класса смотрит на восток, а коридор ряда 2 от x = 10 до x = 20 сужён стенами рядов 1 и 3 — у
+   * каждой «следующей» клетки ровно два проходимых соседа из восьми, то есть узкое место.
+   *
+   * Вторая группа — дикий тип, у которого `choke_pause` = 0 (умолчание `genes.json`): из неё
+   * расставляются союзники, и сами они в `waiting` не уходят никогда, поэтому наблюдаемое
+   * поведение принадлежит кандидату, а не сцене.
+   *
+   * Класс поля кандидата — нулевой: `startWave` нумерует классы в порядке групп `WaveSpec`.
+   */
+  function chokeScene(): { state: SimState; slot: number } {
+    const choky = genomeWith({ [GENE.choke_pause]: 1000 }); // 1,0 с → `trunc(20 × 1000/1000)` = 20 тиков
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([
+        { genome: choky, count: 1, spawnIndex: 0, delayTicks: LATE },
+        { genome: wildTypeGenome(content), count: 1, spawnIndex: 1, delayTicks: LATE },
+      ]),
+      SEED,
+    );
+    for (let x = 10; x <= 20; x++) {
+      state.grid.cells[1 * W + x] = CellType.wall;
+      state.grid.cells[3 * W + x] = CellType.wall;
+      state.flow[flowAt(state, 0, cellOf(x, 2))] = 0; // восток: следующая клетка — (x + 1, 2)
+    }
+    return { state, slot: placeMoving(state, 0, 10, 2, 100, 61) };
+  }
+
+  /** Состояние существа в слоте — короткая запись для тестов автомата §7.4. */
+  function stateOf(state: SimState, slot: number): number {
+    return state.creatures.columns[CreatureColumn.state][slot];
+  }
+
+  it('спавн — шаг 0 тика', () => {
+    // D73: существо на своём тике спавна проходит все остальные шаги. Макрофаг стоит так, что
+    // клетка входа (0, 2) лежит в его радиусе 2.5 клетки, поэтому один тик обязан дать сразу три
+    // вещи: запись `SPAWN`, сдвиг с позиции спавна и попадание по только что выпущенному существу.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 2, 3)]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    const slice = stepWave(state, [], 1);
+
+    expect(state.alive).toBe(1);
+    expect(records(slice, EventType.SPAWN)).toHaveLength(1);
+    // Все записи тика помечены нулём: первый исполненный тик — нулевой (D189).
+    expect(records(slice, EventType.SPAWN)[0][0]).toBe(0);
+
+    const columns = state.creatures.columns;
+    // Сдвинулось: позиция спавна — центр клетки входа (0, 2), то есть (512, 2560).
+    const moved = columns[CreatureColumn.x][0] !== 512 || columns[CreatureColumn.y][0] !== 2560;
+    expect(moved).toBe(true);
+    // И получило урон: дикий тип — 40 HP, удар макрофага 20 без стойкостей и оболочки.
+    expect(columns[CreatureColumn.maxHp][0]).toBe(40);
+    expect(columns[CreatureColumn.hp][0]).toBe(20);
+    expect(records(slice, EventType.HIT)).toHaveLength(1);
+  });
+
+  it('objectId записи SPAWN — номер класса, а не индекс группы', () => {
+    // §17.5 задаёт поля записи `SPAWN` дословно: «id существа | слот генома | `groupIndex` |
+    // вход». «Слот генома» — это номер класса поля, то есть индекс генома в `SimState.genomes`
+    // (решение дня 2 № 50): другого слота у волны нет, а `groupIndex` стоит отдельным полем `a`.
+    // Поле уходит в поток событий, который день 5 сравнивает побайтово (D129), поэтому подмена
+    // класса на группу — молчаливое расхождение реплеев (проверено мутацией, аудит дня 2).
+    //
+    // Фикстура разводит все четыре поля: три группы, два уникальных генома (C3: класс — это
+    // уникальный геном волны), поэтому у группы 2 `groupIndex` равен 2, а класс — нулевой.
+    const wild = wildTypeGenome(content);
+    const swift = genomeWith({ [GENE.speed]: 1600 });
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([
+        { genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 },
+        { genome: swift, count: 1, spawnIndex: 1, delayTicks: 0 },
+        { genome: wild, count: 1, spawnIndex: 1, delayTicks: 0 },
+      ]),
+      SEED,
+    );
+    const slice = stepWave(state, [], 1);
+    const spawns = records(slice, EventType.SPAWN);
+    expect(spawns).toHaveLength(3);
+
+    // Четыре последних поля записи: `subjectId` (id существа), `objectId` (класс), `a`
+    // (`groupIndex`), `b` (вход). Числа выписаны, а не собраны из состояния.
+    expect(spawns.map((record) => [record[2], record[3], record[4], record[5]])).toEqual([
+      [0, 0, 0, 0],
+      [1, 1, 1, 1],
+      [2, 0, 2, 1],
+    ]);
+
+    // И это именно индекс в `SimState.genomes`: по нему читается геном группы целиком.
+    expect(state.genomes.length).toBe(2 * 22);
+    for (const record of spawns) {
+      const classIndex = record[3];
+      const genome = record[4] === 1 ? swift : wild;
+      const stored = state.genomes.subarray(classIndex * 22, (classIndex + 1) * 22);
+      expect(Array.from(stored)).toEqual(Array.from(genome));
+    }
+  });
+
+  it('существо на клетке с dir = −1 стоит на месте и не срывает тик', () => {
+    // D102: направления в клетке нет — существо стоит. Детектор «застрял» и колонка `stallTicks` —
+    // T-0.9.1, здесь проверяется только то, что тик доигрывается до конца и позиция не меняется.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    stepWave(state, [], 1);
+
+    const columns = state.creatures.columns;
+    const cell = columns[CreatureColumn.cell][0];
+    state.flow[flowAt(state, 0, cell)] = -1;
+    const x = columns[CreatureColumn.x][0];
+    const y = columns[CreatureColumn.y][0];
+
+    const slice = stepWave(state, [], 1);
+
+    expect(columns[CreatureColumn.x][0]).toBe(x);
+    expect(columns[CreatureColumn.y][0]).toBe(y);
+    expect(columns[CreatureColumn.cell][0]).toBe(cell);
+    expect(state.alive).toBe(1);
+    expect(state.tick).toBe(2);
+    // Тик не сорван: запись `MOVE` пишется на каждое живое существо каждый тик (H05, вариант «а»).
+    expect(records(slice, EventType.MOVE)).toHaveLength(1);
+  });
+
+  it('первый исполненный тик волны нулевой, а после N тиков state.tick равен N', () => {
+    // D189: инкремент — в самом конце тика, после шага хэша. Иначе часы D78 (периодика 10,
+    // перевыбор цели 5) сдвигаются на один тик, а с ними — весь ход волны.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    expect(state.tick).toBe(0);
+
+    const first = stepWave(state, [], 1);
+    expect(state.tick).toBe(1);
+    // `WAVE_START` пишет тик волны, а не `startWave` (решение дня 2 №28), и помечен нулём.
+    const start = records(first, EventType.WAVE_START);
+    expect(start).toHaveLength(1);
+    expect(start[0][0]).toBe(0);
+    expect(start[0][2]).toBe(1);
+    expect(start[0][4]).toBe(1);
+    expect(start[0][5]).toBe(400);
+
+    stepWave(state, [], 3);
+    expect(state.tick).toBe(4);
+  });
+
+  it('stepWave фильтрует действия по тику и применяет их до выстрелов того же тика', () => {
+    // D190: фильтрует сама функция, шагом −1. Проверяется наблюдаемым следствием: смена приоритета
+    // с `first` на `last` обязана переставить цель ДО выстрела этого же тика, а не провалиться до
+    // ближайшего тика, кратного пяти (D78).
+    const wild = wildTypeGenome(content);
+    const layout = layoutOf([tower(0, 'tower:macrophage', 10, 3)]);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]);
+
+    const plain = startWave(content, layout, spec, SEED);
+    place(plain, 0, 9, 2, 100); // дальше от ядра — цель приоритета `last`
+    place(plain, 0, 11, 2, 100); // ближе к ядру — цель приоритета `first`
+    const shotFirst = records(stepWave(plain, [], 1), EventType.TOWER_SHOT);
+    expect(shotFirst).toHaveLength(1);
+    expect(shotFirst[0][3]).toBe(1);
+
+    const switched = startWave(content, layout, spec, SEED);
+    place(switched, 0, 9, 2, 100);
+    place(switched, 0, 11, 2, 100);
+    const shotLast = records(
+      stepWave(switched, [{ t: 0, type: 'priority', slot: 0, mode: 'last' }], 1),
+      EventType.TOWER_SHOT,
+    );
+    expect(shotLast).toHaveLength(1);
+    expect(shotLast[0][3]).toBe(0);
+
+    // Действие чужого тика не применяется: фильтр идёт по полю `t`, а не по факту подачи.
+    const later = startWave(content, layout, spec, SEED);
+    place(later, 0, 9, 2, 100);
+    place(later, 0, 11, 2, 100);
+    const shotLater = records(
+      stepWave(later, [{ t: 7, type: 'priority', slot: 0, mode: 'last' }], 1),
+      EventType.TOWER_SHOT,
+    );
+    expect(shotLater[0][3]).toBe(1);
+  });
+
+  it('движение целочисленное, клетка пересчитывается после сдвига', () => {
+    // D74: `x += trunc(speed × dirX / 1024)` по табличному вектору, клетка = `(trunc(y/1024),
+    // trunc(x/1024))` — после сдвига; перелёт не корректируется.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const slot = placeMoving(state, 0, 10, 2, 100, 61);
+    const columns = state.creatures.columns;
+    const cell = columns[CreatureColumn.cell][slot];
+    state.flow[flowAt(state, 0, cell)] = 0; // восток: вектор (1024, 0)
+
+    stepWave(state, [], 1);
+    // Центр клетки 10 — это 10 × 1024 + 512 = 10 752; шаг ровно 61 единица, клетка та же.
+    expect(columns[CreatureColumn.x][slot]).toBe(10813);
+    expect(columns[CreatureColumn.y][slot]).toBe(2560);
+    expect(columns[CreatureColumn.cell][slot]).toBe(cell);
+
+    // Сдвиг через границу клетки: 11 260 + 61 = 11 321, то есть клетка 11.
+    columns[CreatureColumn.x][slot] = 11260;
+    state.flow[flowAt(state, 0, columns[CreatureColumn.cell][slot])] = 0;
+    stepWave(state, [], 1);
+    expect(columns[CreatureColumn.x][slot]).toBe(11321);
+    expect(columns[CreatureColumn.cell][slot]).toBe(cell + 1);
+  });
+
+  it('коды DeathCause заморожены: strike 0, periodic 1', () => {
+    // Перечня причин смерти не даёт ни один документ: §17.5 объявляет поле «причина» записи
+    // `DEATH` («id существа | слот башни-добивателя | причина | 0»), а сами коды заведены
+    // T-0.2.5 (решение дня 2 № 49) и с этого дня заморожены наравне с `EventType` (D180): поток
+    // событий сравнивается побайтово (D129) и после дня 10 замерзает золотой фикстурой.
+    //
+    // Тесты поведения ниже сверяются с символом, то есть константы с самой собой: перенумерация
+    // (`strike` 1, `periodic` 0) или новая причина, вставленная в НАЧАЛО перечня, прошла бы весь
+    // прогон ядра зелёной и молча поменяла байты потока (проверено мутацией, аудит дня 2).
+    // Поэтому числа выписаны здесь, а новые причины (токсин, вакцина) дописываются в КОНЕЦ — та
+    // же формулировка, что в комментарии `sim/step.ts`.
+    expect(Object.keys(DeathCause)).toEqual(['strike', 'periodic']);
+    expect(Object.values(DeathCause)).toEqual([0, 1]);
+    expect(DeathCause.strike).toBe(0);
+    expect(DeathCause.periodic).toBe(1);
+  });
+
+  it('смерти идут перед утечкой: добитое у ядра засчитывается убитым', () => {
+    // §7.4: шаг 4 — смерти, шаг 5 — утечка. Существо, вошедшее в клетку ядра и добитое в том же
+    // тике, убито, а не утекло: иначе и `coreHp`, и обе метрики дня 3 считались бы иначе.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:complement', 18, 7)]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    // Комплемент снимает 16 за удар: ставим ровно столько HP, чтобы удар этого тика добил.
+    place(state, 0, 21, 7, 16);
+    const slice = stepWave(state, [], 1);
+
+    expect(state.killed).toBe(1);
+    expect(state.leakedCount).toBe(0);
+    expect(state.coreHp).toBe(content.tuning.run.coreHp);
+    expect(state.alive).toBe(0);
+
+    const death = records(slice, EventType.DEATH);
+    expect(death).toHaveLength(1);
+    expect(death[0][3]).toBe(0); // слот башни-добивателя
+    expect(death[0][4]).toBe(DeathCause.strike);
+    expect(state.telemetry[0].deathsByTower[0]).toBe(1);
+    expect(records(slice, EventType.LEAK)).toHaveLength(0);
+  });
+
+  it('утечка снимает с ядра biomassCost, а при нуле HP волна доигрывается', () => {
+    // D22: урон утечки равен `biomassCost` существа, без округления и без делителя. D97: при
+    // обнулении HP ядра волна не обрывается, `coreHp` клампится в 0, а `coreDamage` продолжает
+    // считать нанесённый урон.
+    const wild = wildTypeGenome(content);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]);
+    const state = startWave(content, layoutOf([]), spec, SEED);
+    place(state, 0, 21, 7, 100);
+    const slice = stepWave(state, [], 1);
+
+    expect(state.leakedCount).toBe(1);
+    expect(state.leakedBiomass).toBe(10); // дикий тип стоит 10 биомассы (§7.6)
+    expect(state.coreDamage).toBe(10);
+    expect(state.coreHp).toBe(990);
+    expect(state.alive).toBe(0);
+    const leak = records(slice, EventType.LEAK);
+    expect(leak).toHaveLength(1);
+    expect(leak[0][4]).toBe(10);
+    expect(leak[0][5]).toBe(990);
+    // Маршрут — тег клетки входа: у клеток ядра он один на оба входа и «север/юг» на нём теряется.
+    expect(state.telemetry[0].leakByRoute[1]).toBe(1);
+
+    const doomed = startWave(content, layoutOf([]), spec, SEED);
+    doomed.coreHp = 4;
+    place(doomed, 0, 21, 7, 100);
+    stepWave(doomed, [], 1);
+    expect(doomed.coreHp).toBe(0);
+    expect(doomed.coreDamage).toBe(10);
+    expect(doomed.tick).toBe(1);
+  });
+
+  it('башня стреляет на первом тике с целью, а дальше раз в hitTicks', () => {
+    // D78: кулдаун удара — персональный счётчик башни, стартующий с нуля. У макрофага
+    // `hitTicksEff` = 20, поэтому за 41 тик выстрелов ровно три: на тиках 0, 20 и 40.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 10, 3)]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    place(state, 0, 10, 2, 100000);
+
+    const shots: number[] = [];
+    for (let i = 0; i < 41; i++) {
+      for (const record of records(stepWave(state, [], 1), EventType.TOWER_SHOT)) shots.push(record[0]);
+    }
+    expect(shots).toEqual([0, 20, 40]);
+  });
+
+  it('плановый перевыбор цели идёт ровно на тиках, кратных пяти', () => {
+    // D78: «перевыбор цели при `tick % 5 == 0`», часы глобальные, от тика 0 волны. Немедленный
+    // перевыбор D86 здесь исключён нарочно: прежняя цель остаётся живой, занятой и в радиусе — то
+    // есть валидной, — а рядом появляется более приоритетная. Переставить цель башня обязана не
+    // раньше ближайшего тика, кратного пяти, и не позже него.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 10, 3, 'lowest_hp')]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const tough = place(state, 0, 10, 2, 100000);
+    const target = state.towers.columns[TowerColumn.target];
+
+    stepWave(state, [], 1); // тик 0 — плановый: цель выбрана впервые
+    expect(target[0]).toBe(tough);
+
+    // Более приоритетная цель появляется ПОСЛЕ планового тика: у неё меньше HP, и `lowest_hp`
+    // обязан её выбрать — но только на тике 5.
+    const frail = place(state, 0, 10, 2, 1000);
+    for (let tick = 1; tick <= 4; tick++) {
+      stepWave(state, [], 1);
+      expect(state.tick).toBe(tick + 1);
+      expect(target[0]).toBe(tough);
+    }
+
+    stepWave(state, [], 1); // тик 5
+    expect(state.tick).toBe(6);
+    expect(target[0]).toBe(frail);
+  });
+
+  it('смерть записывается на башню, чей удар довёл HP до нуля', () => {
+    // §17.5, таблица `EventType`: `DEATH` — «слот башни-добивателя». Обе башни стреляют на тике 0
+    // и обе попадают, но HP до нуля довёл удар первой; выстрел второй приходит по уже нулевому HP
+    // и пропадает (§17.2, разбор H1 отчёта готовности). Добивающий — не «последний», а именно тот,
+    // после которого HP перестало быть положительным.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 10, 3), tower(1, 'tower:macrophage', 11, 3)]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    place(state, 0, 10, 2, 15);
+    const slice = stepWave(state, [], 1);
+
+    const hits = records(slice, EventType.HIT);
+    expect(hits.map((record) => record[3])).toEqual([0, 1]);
+    // Поле `a` записи `HIT` — «урон после стойкостей» (§17.5), а не снятые HP: у обоих ударов 20.
+    expect(hits.map((record) => record[4])).toEqual([20, 20]);
+
+    const death = records(slice, EventType.DEATH);
+    expect(death).toHaveLength(1);
+    expect(death[0][3]).toBe(0);
+    expect(Array.from(state.telemetry[0].deathsByTower)).toEqual([1, 0]);
+
+    // Пропавший выстрел не раздувает и телеметрию урона: `damageTaken` — «поглощённый урон»
+    // (§17.5), а существо с 15 HP не может поглотить 40.
+    expect(state.telemetry[0].damageTaken).toBe(15);
+    expect(Array.from(state.telemetry[0].damageByTower)).toEqual([15, 0]);
+    expect(state.telemetry[0].damageByType[0]).toBe(15);
+    // Попадания при этом фактические, обоих башен: `hitsByTower` считает попадания, а не урон (C13).
+    expect(Array.from(state.telemetry[0].hitsByTower)).toEqual([1, 1]);
+  });
+
+  it('потеря цели сбрасывает цель башни, а переиспользованный слот её не наследует', () => {
+    // D86: перевыбор немедленный при ЛЮБОЙ потере валидности цели — смерть в том числе. D75: слот
+    // переиспользуется минимальным индексом, поэтому «слот занят» и «цель жива» — разные факты, и
+    // без сброса башня молча унаследовала бы существо, которое приоритет не выбирал.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 2, 3, 'lowest_hp')]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 1 }]),
+      SEED,
+    );
+    const doomed = place(state, 0, 2, 2, 15); // слот 0 — цель тика 0, удар макрофага её добивает
+    const spare = place(state, 0, 2, 2, 30); // слот 1
+    const target = state.towers.columns[TowerColumn.target];
+
+    stepWave(state, [], 1);
+    expect(state.killed).toBe(1);
+    expect(target[0]).toBe(-1);
+
+    // Тик 1: спавн занимает освободившийся слот 0 (D75) существом дикого типа с 40 HP. Перевыбор
+    // тика 1 плановым не является (`1 % 5 ≠ 0`), поэтому цель обязан дать именно сброс.
+    stepWave(state, [], 1);
+    expect(state.occupied[doomed]).toBe(1);
+    expect(state.creatures.columns[CreatureColumn.hp][doomed]).toBe(40);
+    expect(target[0]).toBe(spare);
+
+    // Утечка — вторая половина того же правила: слот исчезает так же, как при смерти, и цель
+    // обязана сброситься на шаге 5 (D86 перечисляет утечку рядом со смертью).
+    const leaking = startWave(
+      content,
+      layoutOf([tower(0, 'tower:complement', 18, 7)]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    place(leaking, 0, 21, 7, 40); // удар комплемента снимает 16 — существо доживает до утечки
+    stepWave(leaking, [], 1);
+    expect(leaking.leakedCount).toBe(1);
+    expect(leaking.towers.columns[TowerColumn.target][0]).toBe(-1);
+  });
+
+  it('choke_pause переводит в waiting и не срабатывает второй раз в той же клетке', () => {
+    // C5 строка 7 и D187: `moving → waiting`, когда следующая по полю клетка имеет ≤2 проходимых
+    // соседей (8-связность) и союзников меньше трёх; обратно — через `chokePauseTicks`; повторно —
+    // не чаще одного раза на шесть клеток.
+    const choky = genomeWith({ [GENE.choke_pause]: 1000 }); // 1.0 с = 20 тиков
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: choky, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const slot = placeMoving(state, 0, 10, 2, 100, 61);
+    const columns = state.creatures.columns;
+    const cell = columns[CreatureColumn.cell][slot];
+    state.flow[flowAt(state, 0, cell)] = 0; // восток: следующая клетка — (11, 2)
+    // Сузить (11, 2) до узкого места: у него остаются проходимыми только (10, 2) и (12, 2).
+    for (const x of [10, 11, 12]) {
+      state.grid.cells[1 * W + x] = CellType.wall;
+      state.grid.cells[3 * W + x] = CellType.wall;
+    }
+
+    const slice = stepWave(state, [], 1);
+    expect(columns[CreatureColumn.state][slot]).toBe(CreatureState.waiting);
+    const changes = records(slice, EventType.STATE_CHANGE);
+    expect(changes).toHaveLength(1);
+    expect(changes[0][4]).toBe(CreatureState.moving);
+    expect(changes[0][5]).toBe(CreatureState.waiting);
+    // Ожидание — не активное время: оно идёт в `idleTicks`, а не в `sumActiveTicks` (D76, C6).
+    expect(state.telemetry[0].idleTicks).toBe(1);
+    expect(state.telemetry[0].sumActiveTicks).toBe(0);
+
+    // Девятнадцать тиков ожидания: `chokePauseTicks` = 20, и на девятнадцатом существо ещё ждёт.
+    stepWave(state, [], 3);
+    stepWave(state, [], 3);
+    for (let i = 0; i < 13; i++) stepWave(state, [], 1);
+    expect(columns[CreatureColumn.state][slot]).toBe(CreatureState.waiting);
+    expect(columns[CreatureColumn.x][slot]).toBe(10752);
+
+    stepWave(state, [], 1);
+    expect(columns[CreatureColumn.state][slot]).toBe(CreatureState.moving);
+    // И сразу же не уходит в ожидание снова: счётчик шести клеток заведён на выходе из `waiting`.
+    stepWave(state, [], 1);
+    expect(columns[CreatureColumn.state][slot]).toBe(CreatureState.moving);
+  });
+
+  it('choke_pause не начинается при трёх союзниках, а себя кандидат не считает', () => {
+    // C5 строка 7: `moving → waiting` при узком месте впереди «и <3 союзниками в 1.5 кл.». D187:
+    // союзник — любое живое существо волны, КРОМЕ самого кандидата, в любом состоянии.
+    //
+    // Обе половины правила закреплены одной парой сцен. Двое союзников — правило работает; трое —
+    // выключается. Считай кандидат сам себя, двое читались бы как трое, и первая сцена упала бы.
+    const two = chokeScene();
+    place(two.state, 1, 11, 2, 100);
+    place(two.state, 1, 9, 2, 100);
+    stepWave(two.state, [], 1);
+    expect(stateOf(two.state, two.slot)).toBe(CreatureState.waiting);
+
+    const three = chokeScene();
+    place(three.state, 1, 11, 2, 100);
+    place(three.state, 1, 9, 2, 100);
+    place(three.state, 1, 10, 1, 100);
+    stepWave(three.state, [], 1);
+    expect(stateOf(three.state, three.slot)).toBe(CreatureState.moving);
+  });
+
+  it('союзником считается существо не дальше 1536 единиц, граница включительная', () => {
+    // D187: радиус союзника — 1,5 клетки = 1536 единиц, сравнение квадратами расстояний. Проверка
+    // идёт через порог трёх союзников: третий кандидат в союзники ставится ровно на границу.
+    // Центр клетки (10, 2) — это (10 752, 2560), поэтому третий стоит на 10 752 + 1536 и + 1537.
+    const border = chokeScene();
+    place(border.state, 1, 11, 2, 100);
+    place(border.state, 1, 9, 2, 100);
+    const inclusive = place(border.state, 1, 10, 2, 100);
+    border.state.creatures.columns[CreatureColumn.x][inclusive] = 10752 + 1536;
+    stepWave(border.state, [], 1);
+    // Ровно 1536 — союзник; их трое, и правило не начинается. Радиус 1024 дал бы `waiting`.
+    expect(stateOf(border.state, border.slot)).toBe(CreatureState.moving);
+
+    const outside = chokeScene();
+    place(outside.state, 1, 11, 2, 100);
+    place(outside.state, 1, 9, 2, 100);
+    const beyond = place(outside.state, 1, 10, 2, 100);
+    outside.state.creatures.columns[CreatureColumn.x][beyond] = 10752 + 1537;
+    stepWave(outside.state, [], 1);
+    // На единицу дальше — уже не союзник; их двое, и правило работает. Радиус 2048 дал бы `moving`.
+    expect(stateOf(outside.state, outside.slot)).toBe(CreatureState.waiting);
+  });
+
+  it('choke_pause не срабатывает у клетки с тремя проходимыми соседями', () => {
+    // C5 строка 7: узкое место — «≤2 проходимых соседей (8-связность)» у СЛЕДУЮЩЕЙ по полю клетки.
+    // Один открытый угол переводит её через порог, и правило молчит.
+    const narrow = chokeScene();
+    stepWave(narrow.state, [], 1);
+    expect(stateOf(narrow.state, narrow.slot)).toBe(CreatureState.waiting);
+
+    const wide = chokeScene();
+    // Следующая клетка — (11, 2); её проходимые соседи были (10, 2) и (12, 2). Открытый (12, 1) —
+    // третий, и порог ≤2 перестаёт выполняться.
+    wide.state.grid.cells[1 * W + 12] = CellType.tissue;
+    stepWave(wide.state, [], 1);
+    expect(stateOf(wide.state, wide.slot)).toBe(CreatureState.moving);
+  });
+
+  it('waiting повторяется ровно после шести смен клетки', () => {
+    // C5 строка 7: «`waiting` не чаще 1 раза на 6 клеток». Скорость выставлена ровно в клетку за
+    // тик (1024 единицы), поэтому одна смена клетки — это ровно один тик и счётчик виден по одному.
+    const { state, slot } = chokeScene();
+    state.creatures.columns[CreatureColumn.speed][slot] = 1024;
+    const cell = state.creatures.columns[CreatureColumn.cell];
+
+    stepWave(state, [], 1); // тик 0: вход в `waiting`, существо стоит
+    expect(stateOf(state, slot)).toBe(CreatureState.waiting);
+    expect(cell[slot]).toBe(cellOf(10, 2));
+
+    // Тики 1–19 — ожидание; на тике 20 `stateTicks` достигает `chokePauseTicks` = 20, существо
+    // снова `moving` и в том же тике делает первую смену клетки (10 → 11), то есть счётчик 6 → 5.
+    for (let i = 0; i < 20; i++) stepWave(state, [], 1);
+    expect(state.tick).toBe(21);
+    expect(stateOf(state, slot)).toBe(CreatureState.moving);
+    expect(cell[slot]).toBe(cellOf(11, 2));
+
+    // Тики 21–25 — смены клетки со второй по шестую. Ни на одной из них правило не повторяется:
+    // счётчик six ещё не истёк, и проверка перехода идёт ДО движения этого тика.
+    for (let x = 12; x <= 16; x++) {
+      stepWave(state, [], 1);
+      expect(stateOf(state, slot)).toBe(CreatureState.moving);
+      expect(cell[slot]).toBe(cellOf(x, 2));
+    }
+
+    // Тик 26: шесть клеток пройдены, счётчик на нуле — `waiting` разрешён снова.
+    stepWave(state, [], 1);
+    expect(stateOf(state, slot)).toBe(CreatureState.waiting);
+    expect(cell[slot]).toBe(cellOf(16, 2));
+  });
+
+  it('hashState — состав §17.4: три скаляра, все колонки, барьеры и состояние ГСЧ', () => {
+    // Заморозка хэша: проверяется не «правильность», а состав и ПОРЯДОК слов. Эталон собирается
+    // здесь тем же перечнем, что в листинге §17.4, поэтому перестановка в реализации видна.
+    //
+    // Расстановка с барьерами — намеренно и обязательно. На пустом `barriers[]` массив
+    // `state.barrierHp` имеет длину 0, пословный проход по нему тождественен, и слагаемое
+    // `s.barrierHp` последней строки листинга §17.4 не наблюдаемо ничем: реализация, из которой
+    // его убрали, и реализация, где `barrierHp` и `rng.s` поменяли местами, проходили весь
+    // прогон ядра зелёными (проверено мутациями, аудит дня 2), а на любой расстановке с барьером
+    // давали другой хэш каждой волны и несовместимые золотые фикстуры дня 10.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      // Клетки (5, 1) и (6, 1) — строимая ткань ряда 1 карты `bloodstream`, коридор ряда 2 они не
+      // перекрывают. HP разные, чтобы была видна и перестановка двух записей внутри `barrierHp`.
+      layoutOf([tower(0, 'tower:macrophage', 10, 3)], [barrier(0, 5, 1, 400, 0), barrier(1, 6, 1, 800, 1)]),
+      specWith([{ genome: wild, count: 2, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    stepWave(state, [], 3);
+    expect(Array.from(state.barrierHp)).toEqual([400, 800]);
+
+    // Голова листинга: три скаляра, колонки существ по префиксу `count`, колонки башен целиком.
+    let head = fnv1a32Words(Int32Array.of(state.tick, state.coreHp, state.creatures.count), FNV_OFFSET);
+    for (const column of state.creatures.columns) {
+      head = fnv1a32Words(column.subarray(0, state.creatures.count), head);
+    }
+    for (const column of state.towers.columns) head = fnv1a32Words(column, head);
+    // Хвост листинга §17.4 дословно: `fnv1a32Words(s.rng.s, fnv1a32Words(s.barrierHp, h))` —
+    // сначала HP барьеров, затем состояние ГСЧ.
+    const expected = fnv1a32Words(state.rng.s, fnv1a32Words(state.barrierHp, head));
+    expect(hashState(state)).toBe(expected);
+    expect(hashState(state, FNV_OFFSET_B)).not.toBe(expected);
+
+    // Два способа потерять барьеры молча — и оба теперь роняют тест: выкинуть слагаемое целиком
+    // и поменять его местами с состоянием ГСЧ.
+    expect(hashState(state)).not.toBe(fnv1a32Words(state.rng.s, head));
+    expect(hashState(state)).not.toBe(fnv1a32Words(state.barrierHp, fnv1a32Words(state.rng.s, head)));
+
+    // Все восемнадцать колонок существа и все семь колонок башни входят в хэш (D186, §17.5):
+    // колонка, которой в нём нет, — это молча пропущенное расхождение реплеев.
+    const base = hashState(state);
+    for (let column = 0; column < CREATURE_COLUMN_COUNT; column++) {
+      const cells = state.creatures.columns[column];
+      const kept = cells[0];
+      cells[0] = kept + 1;
+      expect(hashState(state)).not.toBe(base);
+      cells[0] = kept;
+    }
+    for (let column = 0; column < state.towers.columns.length; column++) {
+      const cells = state.towers.columns[column];
+      const kept = cells[0];
+      cells[0] = kept + 1;
+      expect(hashState(state)).not.toBe(base);
+      cells[0] = kept;
+    }
+    // То же для двух хвостовых слагаемых: каждое HP барьера и каждое слово состояния ГСЧ.
+    for (let b = 0; b < state.barrierHp.length; b++) {
+      const kept = state.barrierHp[b];
+      state.barrierHp[b] = kept + 1;
+      expect(hashState(state)).not.toBe(base);
+      state.barrierHp[b] = kept;
+    }
+    for (let i = 0; i < state.rng.s.length; i++) {
+      const kept = state.rng.s[i];
+      state.rng.s[i] = kept + 1;
+      expect(hashState(state)).not.toBe(base);
+      state.rng.s[i] = kept;
+    }
+    expect(hashState(state)).toBe(base);
+
+    // `hashWaveEnd` продолжает `hashState` (D188), поэтому барьеры входят и в него — и это
+    // единственный прогон хэша конца волны на расстановке с непустым `barriers[]`.
+    const wide = hashWaveEnd(state);
+    state.barrierHp[0]++;
+    expect(hashWaveEnd(state)).not.toBe(wide);
+    state.barrierHp[0]--;
+    expect(hashWaveEnd(state)).toBe(wide);
+  });
+
+  it('hashWaveEnd продолжает hashState очередью спавна, пятью счётчиками и двумя нулями', () => {
+    // D188 дословно: `hex8(pass(s, FNV_OFFSET)) + hex8(pass(s, FNV_OFFSET_B))`, где `pass` — это
+    // `hashState`, продолженный `spawnQueue`, пятью счётчиками в порядке D101 (`alive`, `spawned`,
+    // `leaked`, `killed`, `pendingGroups`; имена `spawned` и `leaked` — биомасса, D175) и двумя
+    // зарезервированными нулями под волны зон и кулдауны вакцин.
+    //
+    // Фикстура подобрана так, чтобы все ПЯТЬ счётчиков были попарно различны: часть существ убита,
+    // часть утекла, часть жива, третья группа ещё не выпущена. На фикстуре с повторами (нулевые
+    // утечки, равные `alive` и `pendingGroups`) три из четырёх соседних перестановок внутри пятёрки
+    // прошли бы тест незамеченными, а порядок D101 замерзает золотыми фикстурами дня 10.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 2, 3)]),
+      specWith([
+        { genome: wild, count: 4, spawnIndex: 0, delayTicks: 0 },
+        { genome: wild, count: 2, spawnIndex: 1, delayTicks: 0 },
+        { genome: wild, count: 5, spawnIndex: 0, delayTicks: LATE },
+      ]),
+      SEED,
+    );
+    for (let i = 0; i < 410; i++) stepWave(state, [], 1);
+
+    const counters = [state.alive, state.spawnedBiomass, state.leakedBiomass, state.killed, state.pendingGroups];
+    expect(counters).toEqual([3, 60, 10, 2, 1]);
+    expect(new Set(counters).size).toBe(counters.length);
+
+    const pass = (words: number[], basis: number): number => {
+      let h = hashState(state, basis);
+      h = fnv1a32Words(state.spawnQueue, h);
+      h = fnv1a32Words(Int32Array.from(words), h);
+      return fnv1a32Words(Int32Array.of(0, 0), h);
+    };
+    const hex8 = (u32: number): string => u32.toString(16).padStart(8, '0');
+    const digest = (words: number[]): string => hex8(pass(words, FNV_OFFSET)) + hex8(pass(words, FNV_OFFSET_B));
+    expect(hashWaveEnd(state)).toBe(digest(counters));
+    expect(hashWaveEnd(state)).toMatch(/^[0-9a-f]{16}$/);
+
+    // Порядок пятёрки пришпилен: любая перестановка соседей внутри неё даёт другой хэш. Это и есть
+    // единственная защита от того, что D101 переставят задним числом, ничего не сломав в игре.
+    for (let i = 0; i + 1 < counters.length; i++) {
+      const swapped = counters.slice();
+      swapped[i] = counters[i + 1];
+      swapped[i + 1] = counters[i];
+      expect(digest(swapped)).not.toBe(hashWaveEnd(state));
+    }
+
+    // И то, чего потиковый хэш не видит (D101 против D107): очередь спавна и счётчики волны.
+    const narrow = hashState(state);
+    const wide = hashWaveEnd(state);
+    state.spawnQueue[0]++;
+    expect(hashState(state)).toBe(narrow);
+    expect(hashWaveEnd(state)).not.toBe(wide);
+    state.spawnQueue[0]--;
+
+    state.killed++;
+    expect(hashState(state)).toBe(narrow);
+    expect(hashWaveEnd(state)).not.toBe(wide);
+    state.killed--;
+    expect(hashWaveEnd(state)).toBe(wide);
+  });
+
+  it('хэш тика считается только под флагом hashEveryTick', () => {
+    // §17.4 дословно: «Хэш каждого тика (шаг 6) включается флагом `hashEveryTick` в тестах,
+    // `sim-cli` и верификации реплеев». Состояние от флага не зависит — зависит только время.
+    const wild = wildTypeGenome(content);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 }]);
+    const quiet = startWave(content, layoutOf([]), spec, SEED);
+    stepWave(quiet, [], 2);
+    expect(quiet.hashEveryTick).toBe(false);
+    expect(quiet.tickHash).toBe(0);
+
+    const loud = startWave(content, layoutOf([]), spec, SEED);
+    loud.hashEveryTick = true;
+    stepWave(loud, [], 2);
+    // Хэш считается шагом 6, то есть ДО инкремента тика (D189): в нём стоит номер только что
+    // исполненного тика, а не следующего. Эталон берётся с откатом счётчика — так видно, что
+    // порядок «хэш, потом инкремент» именно такой.
+    loud.tick--;
+    const expected = hashState(loud);
+    loud.tick++;
+    expect(loud.tickHash).toBe(expected);
+    // Флаг ничего не меняет в состоянии: хэши конца волны у обоих прогонов совпадают.
+    expect(hashWaveEnd(loud)).toBe(hashWaveEnd(quiet));
+  });
+
+  it('три тика одним вызовом дают то же состояние, что три вызова по одному', () => {
+    // §17.7: скорость ×2/×3 — два или три тика на одно сообщение `stepWave`, «сами тики не
+    // меняются». Если бы это было не так, бой на ускорении расходился бы с потиковым реплеем
+    // (D190) — и заметить это можно было бы только по золотым фикстурам дня 10.
+    const wild = wildTypeGenome(content);
+    const spec = specWith([
+      { genome: wild, count: 4, spawnIndex: 0, delayTicks: 0 },
+      { genome: genomeWith({ [GENE.speed]: 1600 }), count: 2, spawnIndex: 1, delayTicks: 3 },
+    ]);
+    const layout = layoutOf([tower(0, 'tower:macrophage', 2, 3), tower(1, 'tower:mast_cell', 3, 1)]);
+
+    const batched = startWave(content, layout, spec, SEED);
+    const single = startWave(content, layout, spec, SEED);
+    for (let i = 0; i < 10; i++) stepWave(batched, [], 3);
+    for (let i = 0; i < 30; i++) stepWave(single, [], 1);
+
+    expect(batched.tick).toBe(30);
+    expect(hashWaveEnd(batched)).toBe(hashWaveEnd(single));
+    expect(batched.eventCount).toBe(single.eventCount);
+    expect(Array.from(batched.events.subarray(0, batched.eventCount * EVENT_STRIDE))).toEqual(
+      Array.from(single.events.subarray(0, single.eventCount * EVENT_STRIDE)),
+    );
+  });
+
+  it('срез журнала покрывает ровно свои тики', () => {
+    // Контракт: `stepWave` возвращает срез журнала за исполненные тики — вид на буфер состояния,
+    // а не копию (§17.2 запрещает аллокации в тике; двойная буферизация — D118, T-0.6.1).
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 2, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    const first = stepWave(state, [], 1);
+    const firstCount = state.eventCount;
+    const second = stepWave(state, [], 1);
+
+    expect(first.length).toBe(firstCount * EVENT_STRIDE);
+    expect(second.length).toBe((state.eventCount - firstCount) * EVENT_STRIDE);
+    expect(second.buffer).toBe(state.events.buffer);
+    // Второй срез начинается там, где кончился первый: все его записи помечены тиком 1.
+    for (let at = 0; at + EVENT_STRIDE <= second.length; at += EVENT_STRIDE) expect(second[at]).toBe(1);
+  });
+
+  it('действие фаз 1–2 роняет тик, а не пропускается молча', () => {
+    // «Не входит» карточки: действия внутри волны, кроме смены приоритета, — дни 5–6. Тихо
+    // проглоченное действие означало бы расхождение боя и реплея — ровно то, от чего защищает D190.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    expect(() => stepWave(state, [{ t: 0, type: 'vaccine', id: 'vaccine:adjuvant' }], 1)).toThrow(/priority/);
+  });
+
+  it('поле замедления режет скорость существа и считается в zoneTicksByTower', () => {
+    // C5 ген 0 и ген 11 плюс D82/D181: действует сильнейший источник, `resist_signal` его режет.
+    // Поле применяется к скорости в тике — сама башня не бьёт (приоритет `none`, D168).
+    const layout = layoutOf([tower(0, 'tower:mast_cell', 10, 3)]);
+    const plain = startWave(
+      content,
+      layout,
+      specWith([{ genome: wildTypeGenome(content), count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const slot = placeMoving(plain, 0, 10, 2, 100, 61);
+    plain.flow[flowAt(plain, 0, plain.creatures.columns[CreatureColumn.cell][slot])] = 0;
+    stepWave(plain, [], 1);
+    // Поле тучной клетки — 350 ‰ (D105): `trunc(61 × 650 / 1000)` = 39 единиц вместо 61.
+    expect(plain.creatures.columns[CreatureColumn.x][slot]).toBe(10791);
+    expect(plain.telemetry[0].zoneTicksByTower[0]).toBe(1);
+    expect(records(stepWave(plain, [], 1), EventType.TOWER_SHOT)).toHaveLength(0);
+
+    const tough = startWave(
+      content,
+      layout,
+      specWith([{ genome: genomeWith({ [GENE.resist_signal]: 800 }), count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const resistant = placeMoving(tough, 0, 10, 2, 100, 61);
+    tough.flow[flowAt(tough, 0, tough.creatures.columns[CreatureColumn.cell][resistant])] = 0;
+    stepWave(tough, [], 1);
+    // `resist_signal` 0.8: замедление 350 → 70 ‰, шаг `trunc(61 × 930 / 1000)` = 56 единиц.
+    expect(tough.creatures.columns[CreatureColumn.x][resistant]).toBe(10808);
+  });
+
+  it('смерть от горения записывается периодикой и без слота башни', () => {
+    // Периодика начисляется при `tick % 10 == 0` (D78), а источник горения в колонках не хранится
+    // (решение T-0.2.4): у такой смерти `objectId` записи — −1, причина — `DeathCause.periodic`.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+      SEED,
+    );
+    const slot = place(state, 0, 10, 2, 1);
+    state.creatures.columns[CreatureColumn.burnTicks][slot] = 60;
+    state.creatures.columns[CreatureColumn.burnDps][slot] = 4;
+    // Второе горящее существо, которому начисления хватает с запасом: на нём видна сама величина
+    // начисления, на первом — то, что телеметрия считает поглощённое, а не назначенное.
+    const alive = place(state, 0, 10, 2, 100);
+    state.creatures.columns[CreatureColumn.burnTicks][alive] = 60;
+    state.creatures.columns[CreatureColumn.burnDps][alive] = 4;
+
+    // Часы периодики глобальные и отсчитываются от тика 0 волны (D78), а не от момента поджога:
+    // первое начисление приходится на нулевой тик, потому что `0 % 10 == 0`.
+    const slice = stepWave(state, [], 1);
+    const death = records(slice, EventType.DEATH);
+    expect(death).toHaveLength(1);
+    expect(death[0][0]).toBe(0);
+    expect(death[0][3]).toBe(-1);
+    expect(death[0][4]).toBe(DeathCause.periodic);
+    expect(state.killed).toBe(1);
+    // Горение — `oxidative` (C4, C5 ген 3): начисление `max(1, trunc(4 × 1000 × 1000 / 2 000 000))`
+    // = 2 HP, и живое существо теряет ровно два.
+    expect(100 - state.creatures.columns[CreatureColumn.hp][alive]).toBe(2);
+    // А у существа с одним HP поглощён один: `damageTaken` — «поглощённый урон» (§17.5), поэтому
+    // сумма по обоим равна 3, а не 4.
+    expect(state.telemetry[0].damageByType[1]).toBe(3);
+    expect(state.telemetry[0].damageTaken).toBe(3);
+  });
+
+  it('волна доигрывается: существа доходят до ядра, счётчики и телеметрия сходятся', () => {
+    // Сквозная проверка тика на настоящем биоме: условие цикла — §8.17 дословно
+    // (`state.tick < cap && (state.alive > 0 || state.pendingGroups > 0)`), сам цикл соберёт
+    // T-0.2.6. Здесь важно не число, а то, что шаги складываются в волну: все выпущенные существа
+    // кончаются либо убитыми, либо утёкшими, ядро получает урон, а потолок не достигается.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([tower(0, 'tower:macrophage', 10, 3), tower(1, 'tower:mast_cell', 12, 3)]),
+      specWith([
+        { genome: wild, count: 6, spawnIndex: 0, delayTicks: 0 },
+        { genome: wild, count: 6, spawnIndex: 1, delayTicks: 10 },
+      ]),
+      SEED,
+    );
+    const cap = bloodstream.waveCapTicks;
+    while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0)) stepWave(state, [], 1);
+
+    expect(state.tick).toBeLessThan(cap);
+    expect(state.alive).toBe(0);
+    expect(state.pendingGroups).toBe(0);
+    expect(state.killed + state.leakedCount).toBe(12);
+    expect(state.leakedCount).toBeGreaterThan(0);
+    expect(state.spawnedBiomass).toBe(120); // двенадцать диких по 10 биомассы (§7.6)
+    expect(state.leakedBiomass).toBe(state.coreDamage);
+    expect(state.coreHp).toBe(content.tuning.run.coreHp - state.coreDamage);
+    // Утечки разошлись по маршрутам двух входов: тег 1 — север, тег 2 — юг (C3, разметка биома).
+    expect(state.telemetry[0].leakByRoute[1]).toBeGreaterThan(0);
+    expect(state.telemetry[1].leakByRoute[2]).toBeGreaterThan(0);
+    // Прогресс по пути накоплен приращениями максимума и переживает освобождение слотов (D75, D76).
+    expect(state.telemetry[0].sumMaxPathFracPermille).toBeGreaterThan(0);
   });
 });

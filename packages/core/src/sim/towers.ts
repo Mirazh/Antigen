@@ -304,7 +304,7 @@ export function bakeTowerField(grid: Grid, layout: Layout, content: ContentIndex
     const radiusUnits = towerRadiusUnits(data);
     const radiusSq = radiusUnits * radiusUnits;
     const reach = Math.trunc(radiusUnits / CELL_UNITS);
-    const slow = slowOfTower(data);
+    const slow = towerSlowPermille(data);
     const x0 = Math.max(0, towers[t].x - reach);
     const x1 = Math.min(grid.width - 1, towers[t].x + reach);
     const y0 = Math.max(0, towers[t].y - reach);
@@ -351,8 +351,14 @@ export function bakeTowerField(grid: Grid, layout: Layout, content: ContentIndex
   grid.towerField = { slowPermille, coverStart, coverTower, instances: towers, content };
 }
 
-/** Замедление, которое кладёт башня, в промилле: эффект `slow_field_permille` (D162, D105). */
-function slowOfTower(data: TowerData): number {
+/**
+ * Замедление, которое кладёт башня, в промилле: эффект `slow_field_permille` (D162, D105).
+ *
+ * Экспортирована, потому что тик (T-0.2.5) считает по ней `zoneTicksByTower`: `slowPermilleAt`
+ * даёт максимум по клетке и башню назвать не может, а вторая копия перебора `effects[]` в
+ * `sim/step.ts` разъехалась бы с этой при первом же новом источнике замедления.
+ */
+export function towerSlowPermille(data: TowerData): number {
   const effect = effectOf(data.effects, 'slow_field_permille');
   return effect !== undefined && effect.value !== undefined ? effect.value : 0;
 }
@@ -443,8 +449,17 @@ function igniteBurn(state: SimState, towerSlot: number, creatureSlot: number): v
  * ни NET-пятна, ни лужи, ни поля `mast_cell.b2`, ни зон в фазе 0 нет. Когда появится источник
  * другого типа, к колонкам горения добавится тип — сейчас его хранение было бы третьей колонкой,
  * тождественно равной константе.
+ *
+ * Необязательный `out` — буфер вызывающего, в который по индексу слота кладётся снятое HP
+ * (T-0.2.5). Он нужен потому, что телеметрия ведётся **по группам**, а возвращаемая сумма группу
+ * назвать не может; сам модуль телеметрию по-прежнему не считает (см. шапку файла). Буфер
+ * заводится один раз в `startWave` и обнуляется вызывающим: аллокаций в тике нет (§17.2).
+ *
+ * И буфер, и сумма несут именно **снятое** HP, а не назначенное начисление: у существа с 1 HP
+ * начисление 2 снимает один. Телеметрия тика кладёт это число в `damageTaken` — «поглощённый урон,
+ * все источники» (§17.5), слагаемое `absorbed_n` приспособленности (§8.5).
  */
-export function applyPeriodic(state: SimState): number {
+export function applyPeriodic(state: SimState, out?: Int32Array): number {
   const ticksColumn = state.creatures.columns[CreatureColumn.burnTicks];
   const dpsColumn = state.creatures.columns[CreatureColumn.burnDps];
   const hp = state.creatures.columns[CreatureColumn.hp];
@@ -459,8 +474,11 @@ export function applyPeriodic(state: SimState): number {
 
     const resistEff = resistEffOf(phenotypeOf(state, slot).resist[1]);
     const damage = periodicDamage(dpsColumn[slot], MULT_BASE_PERMILLE, resistEff);
-    hp[slot] = Math.max(0, hp[slot] - damage);
-    total += damage;
+    const before = hp[slot];
+    hp[slot] = Math.max(0, before - damage);
+    const absorbed = before - hp[slot];
+    if (out !== undefined) out[slot] = absorbed;
+    total += absorbed;
 
     ticksColumn[slot] = Math.max(0, ticksColumn[slot] - PERIODIC_INTERVAL_TICKS);
     if (ticksColumn[slot] === 0) dpsColumn[slot] = 0;
@@ -578,6 +596,34 @@ function isTargetable(state: SimState, slot: number, reachesUnderground: boolean
 }
 
 /**
+ * Цель ещё годится: слот занят живым существом, доступным этому типу урона, и оно в радиусе башни
+ * (D106 — граница включительная).
+ *
+ * Это вторая половина D86: плановый перевыбор идёт раз в пять тиков, но при **любой** потере
+ * валидности — смерть, утечка, выход из радиуса, зарывание — перевыбор немедленный, и проверяет
+ * это тик (T-0.2.5) вот этим предикатом. Живёт здесь, а не в тике, по той же причине, что и
+ * `isTargetable`: правило одно, и вторая его копия разъехалась бы молча.
+ *
+ * Чего предикат **не** ловит и не может поймать: цель, исчезнувшую вместе со слотом. Колонка
+ * `target` хранит слот, а не существо (§17.5, семь колонок), а слот переиспользуется минимальным
+ * индексом (D75) — «в слоте кто-то есть» и «цель жива» после смерти и утечки перестают совпадать.
+ * Поэтому смерть и утечка сами снимают слот с прицела (`dropTarget` в `sim/step.ts`), а проверка
+ * занятости здесь остаётся страховкой от слота, освобождённого мимо тика.
+ */
+export function targetValid(state: SimState, towerSlot: number, creatureSlot: number): boolean {
+  if (creatureSlot < 0 || creatureSlot >= state.creatures.count) return false;
+  if (state.occupied[creatureSlot] === 0) return false;
+  const instance = state.layout.towers[towerSlot];
+  const data = towerDataOf(state.content, instance);
+  if (!isTargetable(state, creatureSlot, reachesUndergroundOf(data))) return false;
+
+  const columns = state.creatures.columns;
+  const dx = columns[CreatureColumn.x][creatureSlot] - (instance.x * CELL_UNITS + CELL_UNITS / 2);
+  const dy = columns[CreatureColumn.y][creatureSlot] - (instance.y * CELL_UNITS + CELL_UNITS / 2);
+  return dx * dx + dy * dy <= state.towers.columns[TowerColumn.radiusSq][towerSlot];
+}
+
+/**
  * Выбрать цель башни: слот существа или −1 (§6.3, D77, D86, D106).
  *
  * Кандидат обязан быть живым, находиться в радиусе (`dist² ≤ R²` включительно, D106) и не быть
@@ -589,8 +635,9 @@ function isTargetable(state: SimState, slot: number, reachesUnderground: boolean
  * первого же переиспользования (D75), поэтому «по слоту» — другой выбор цели и другой хэш.
  *
  * Возвращается слот, а не `id`: колонки адресуются слотом, и колонка `TowerColumn.target` хранит
- * именно его. Тик обязан проверять валидность цели заново — слот мог быть освобождён и
- * переиспользован между перевыборами (D75, D78, D86).
+ * именно его. Тик обязан проверять валидность цели заново (`targetValid`) и снимать слот с прицела
+ * при смерти и утечке (`dropTarget`): между перевыборами слот мог быть освобождён и переиспользован
+ * (D75, D78, D86).
  */
 export function selectTarget(state: SimState, towerSlot: number): number {
   const instance = state.layout.towers[towerSlot];
