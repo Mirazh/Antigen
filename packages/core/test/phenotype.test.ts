@@ -6,9 +6,18 @@
  * набор умолчаний (а не нулевой массив), нестрогий порог флагового гена (D163) и одно округление
  * в конце `genomeCost` (D80).
  *
+ * Оба примера критерия стоят на `size` = 1.0, где `sizeMul` равен 1000, и на дикому типу, где все
+ * запертые гены равны умолчанию, — то есть ряд §7.6 и десять строк корзин запертых генов в них
+ * невидимы. Их закрывают отдельные тесты: ряд `sizeMul` на трёх точках с `size` ≠ 1.0 (оба конца
+ * ряда и середина), семь полей поведения `Phenotype` и по точке с каждой стороны каждого порога
+ * таблицы ART §4.1 у запертых генов. Без них заглушка «`sizeMulPermille` всегда 1000» и
+ * «`q[GENE.camouflage] = 0`» проходят весь файл насквозь, а `speedUnitsPerTick` с T-0.2.5 входит
+ * в `hashState`.
+ *
  * Эталоны выписаны числами. Считать их в тесте той же формулой, что и в коде, значит проверять,
  * что код равен самому себе: числа взяты из таблицы §7.6 («Панцирные» — 24 / 60 / 54, дикий тип —
- * 10 / 40 / 61) и из таблицы C5 через `genes.json`.
+ * 10 / 40 / 61; ряд `sizeMul` — 1133 / 912 / 785), из таблицы корзин ART §4.1 и из таблицы C5
+ * через `genes.json`.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -57,6 +66,11 @@ function wildWith(gene: number, value: number): Genome {
   const g = wildTypeGenome(content);
   g[gene] = value;
   return g;
+}
+
+/** Корзина одного гена у дикого типа с этим геном, переставленным в `value`. */
+function bucketOf(gene: number, value: number): number {
+  return quantizeForVisual(wildWith(gene, value))[gene];
 }
 
 // ── Критерий карточки ────────────────────────────────────────────────────────────────────────
@@ -110,6 +124,73 @@ it('два генома внутри одной корзины таблицы AR
 // ── Фенотип: остальные поля объявления §7.6 ──────────────────────────────────────────────────
 
 describe('derivePhenotype', () => {
+  it('проводит скорость и HP через ряд sizeMul §7.6, а не через один множитель', () => {
+    // Оба примера критерия («Панцирные» и дикий тип) стоят на `size` = 1.0, где `sizeMul` равен
+    // 1000 и ряд невидим: заглушка «всегда 1000» и потерянный множитель `size` в `maxHp` проходят
+    // их насквозь. Здесь `size` ≠ 1.0 на трёх точках ряда, включая оба его конца.
+    //
+    // Эталоны выписаны руками из ряда §7.6 (0.7 → 1133, 1.3 → 912, 2.0 → 785) и формул той же
+    // таблицы: `trunc(61 × speed × sizeMul / 10⁶)` и `trunc(40 × hp × size / 10⁶)`.
+
+    // size 0.7 — начало ряда: trunc(61 × 1000 × 1133 / 10⁶) = trunc(69,113) = 69;
+    //                         trunc(40 × 1000 × 700 / 10⁶) = 28.
+    const small = derivePhenotype(wildWith(GENE.size, 700), content);
+    expect(small.speedUnitsPerTick).toBe(69);
+    expect(small.maxHp).toBe(28);
+
+    // size 1.3 — середина ряда: trunc(61 × 1000 × 912 / 10⁶) = trunc(55,632) = 55;
+    //                           trunc(40 × 1000 × 1300 / 10⁶) = 52.
+    const mid = derivePhenotype(wildWith(GENE.size, 1300), content);
+    expect(mid.speedUnitsPerTick).toBe(55);
+    expect(mid.maxHp).toBe(52);
+
+    // size 2.0 — конец ряда: trunc(61 × 1000 × 785 / 10⁶) = trunc(47,885) = 47;
+    //                        trunc(40 × 1000 × 2000 / 10⁶) = 80.
+    const large = derivePhenotype(wildWith(GENE.size, 2000), content);
+    expect(large.speedUnitsPerTick).toBe(47);
+    expect(large.maxHp).toBe(80);
+  });
+
+  it('перемножает speed, hp и sizeMul вместе, а не по отдельности', () => {
+    const g = wildTypeGenome(content);
+    g[GENE.speed] = 1400;
+    g[GENE.hp] = 2000;
+    g[GENE.size] = 1600;
+    const p = derivePhenotype(g, content);
+    // sizeMul[1.6] = 848: trunc(61 × 1400 × 848 / 10⁶) = trunc(72,4192) = 72.
+    expect(p.speedUnitsPerTick).toBe(72);
+    // trunc(40 × 2000 × 1600 / 10⁶) = 128.
+    expect(p.maxHp).toBe(128);
+  });
+
+  it('берёт burrowTicks максимумом из 60×burrow и времени прохода клетки под тканью', () => {
+    // §7.6: `burrowTicks = max(60 × burrow / 1000, ticksPerCell / 0.6)`. У дикого типа
+    // `speedUnitsPerTick` = 61, поэтому проход клетки — trunc(1024 / 61) = 16 тиков, а под тканью
+    // (×0.6) — trunc(16 × 1000 / 600) = 26. Ниже 26 поле не опускается.
+    expect(derivePhenotype(wildWith(GENE.burrow, 400), content).burrowTicks).toBe(26); // 60×0,4 = 24 < 26
+    // burrow 1.0 → 60 тиков: побеждает первое слагаемое.
+    expect(derivePhenotype(wildWith(GENE.burrow, 1000), content).burrowTicks).toBe(60);
+  });
+
+  it('переносит в фенотип поведенческие поля запертых генов, а не оставляет нули', () => {
+    // Семь полей объявления §7.6, которые тик читает как есть: промилле остаются промилле, целый
+    // ген — целым. Значения попарно различны, поэтому перепутанный ген виден так же, как нулевой.
+    const g = wildTypeGenome(content);
+    g[GENE.regen] = 2500;
+    g[GENE.decoy] = 600;
+    g[GENE.swarm] = 800;
+    g[GENE.tower_fear] = 450;
+    g[GENE.group_size] = 5;
+    g[GENE.path_preference] = -600;
+    const p = derivePhenotype(g, content);
+    expect(p.regenPermillePerTick).toBe(2500);
+    expect(p.decoyPermille).toBe(600);
+    expect(p.swarmPermille).toBe(800);
+    expect(p.towerFearPermille).toBe(450);
+    expect(p.groupSize).toBe(5);
+    expect(p.pathPreferencePermille).toBe(-600);
+  });
+
   it('кладёт в resist базовые стойкости в порядке kinetic, oxidative, enzymatic, signal', () => {
     const g = wildTypeGenome(content);
     g[GENE.resist_kinetic] = 400;
@@ -323,6 +404,54 @@ describe('quantizeForVisual', () => {
       0, // latency 0
       0, // mutability 1.0 → мерцания нет
     ]);
+  });
+
+  it('квантует запертые гены с несколькими корзинами: camouflage, resist_signal, mutability', () => {
+    // Дикий тип стоит на умолчании каждого из этих генов, то есть в корзине 0: тест «кладёт дикий
+    // тип в корзины «нет отклонения»» их строки не различает вовсе. Точки ниже — по одной на
+    // каждую корзину строки ART §4.1, с обеих сторон каждого порога.
+
+    // `camouflage` — alpha: «<0,1: 1,0 · 0,1–0,4: 0,8 · 0,4–0,7: 0,6 · ≥0,7: 0,5».
+    expect(bucketOf(GENE.camouflage, 99)).toBe(0);
+    expect(bucketOf(GENE.camouflage, 100)).toBe(1);
+    expect(bucketOf(GENE.camouflage, 400)).toBe(2);
+    expect(bucketOf(GENE.camouflage, 700)).toBe(3);
+
+    // `resist_signal` — тёмный сплошной контур: «<0,3: — · ≥0,3: 2 px · ≥0,7: 3 px».
+    expect(bucketOf(GENE.resist_signal, 299)).toBe(0);
+    expect(bucketOf(GENE.resist_signal, 300)).toBe(1);
+    expect(bucketOf(GENE.resist_signal, 700)).toBe(2);
+
+    // `mutability` — мерцание: «≤1,2 нет · 1,2–1,6: ±10 % · >1,6: ±20 %». Здесь границы
+    // полуоткрыты сверху (крайние записи строки читаются как `≤` и `>`), поэтому 1,2 и 1,6 —
+    // ещё нижняя корзина, а не верхняя.
+    expect(bucketOf(GENE.mutability, 1200)).toBe(0);
+    expect(bucketOf(GENE.mutability, 1201)).toBe(1);
+    expect(bucketOf(GENE.mutability, 1600)).toBe(1);
+    expect(bucketOf(GENE.mutability, 1601)).toBe(2);
+
+    // Корзина — не самоцель: переход через порог обязан сдвинуть и ключ кэша внешности.
+    expect(visualKey(wildWith(GENE.camouflage, 700))).not.toBe(visualKey(wildWith(GENE.camouflage, 699)));
+  });
+
+  it('квантует запертые гены «есть/нет»: regen, decoy, spores, toxin, tower_fear, swarm, burrow', () => {
+    // Строки ART §4.1, где таблица называет один порог — «нет» против «есть»; остальные ступени
+    // (амплитуды пульса, размеры гало, число пятен, частота капель) она перечисляет без чисел, и
+    // достраивать их — работа T-1.12. Проверяется тот порог, который назван.
+    expect(bucketOf(GENE.regen, 499)).toBe(0); //      пульс сердцевины: «<0,5 нет»
+    expect(bucketOf(GENE.regen, 500)).toBe(1);
+    expect(bucketOf(GENE.decoy, 99)).toBe(0); //       гало и шипы: «<0,1 нет»
+    expect(bucketOf(GENE.decoy, 100)).toBe(1);
+    expect(bucketOf(GENE.spores, 149)).toBe(0); //     пятна: «<0,15 нет»
+    expect(bucketOf(GENE.spores, 150)).toBe(1);
+    expect(bucketOf(GENE.toxin, 149)).toBe(0); //      капли: «<0,15 нет»
+    expect(bucketOf(GENE.toxin, 150)).toBe(1);
+    expect(bucketOf(GENE.tower_fear, 149)).toBe(0); // пунктир и «глазок»: «<0,15 нет»
+    expect(bucketOf(GENE.tower_fear, 150)).toBe(1);
+    expect(bucketOf(GENE.swarm, 299)).toBe(0); //      линии-связи: «<0,3 нет»
+    expect(bucketOf(GENE.swarm, 300)).toBe(1);
+    expect(bucketOf(GENE.burrow, 149)).toBe(0); //     иконка «↓»: «при v ≥ 0,15»
+    expect(bucketOf(GENE.burrow, 150)).toBe(1);
   });
 
   it('квантует целочисленные гены по их собственным корзинам', () => {
