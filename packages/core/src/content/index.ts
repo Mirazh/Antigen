@@ -11,6 +11,12 @@
  * `genes` — T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4.
  */
 
+// Таблицы генов объявлены и собираются в модуле генома (`GeneTables`, `buildGeneTables`), а живут
+// полями индекса: §8.17 и контракт T-0.2.2 записаны индексацией `GENE_RANGE[i]`, и собрать их надо
+// один раз — при загрузке контента. Обратной зависимости нет: `genome/genome.ts` берёт отсюда
+// только типы (`import type`), поэтому цикла в рантайме не возникает.
+import type { GeneTables } from '../genome/genome';
+import { buildGeneTables } from '../genome/genome';
 import { fnv1a32Str } from '../hash/fnv';
 // `TargetPriority` — enum `priority` схемы башни, но живёт он там, где его закрепляет таблица
 // «Скелет репозитория»: `sim/layout.ts`, вместе с `TowerInstance.priority` (§17.5). Второй
@@ -48,7 +54,7 @@ export interface RawContentFiles {
  * Индекс контента — объявление C13. На дне 2 заполнены три ветки: остальные приходят с их
  * контентом, и каждая описана в карточке своего дня.
  */
-export interface ContentIndex {
+export interface ContentIndex extends GeneTables {
   /** Ключ — `id` биома с префиксом пространства (D37), значение — разобранный `BiomeData`. */
   biomes: Record<string, BiomeData>;
   /**
@@ -69,6 +75,9 @@ export interface ContentIndex {
    * а не по индексу, в котором он лежит.
    */
   contentHash: string;
+  // Наследуются от `GeneTables` (`genome/genome.ts`): `GENE_RANGE` и `GENE_INT` — производные
+  // `genes.json`, собранные при загрузке ровно так же, как `contentHash` (D159). Имена оставлены
+  // в форме §8.17 и контракта T-0.2.2, объявление и сборка живут в модуле генома.
 }
 
 // ── Башни: типы и разбор (T-0.2.1; схема `tower.schema.json`, §24.3) ─────────────────────────
@@ -623,5 +632,8 @@ export function loadContent(files: RawContentFiles): ContentIndex {
     if (genes[i] === undefined) throw new Error(`content: в genes.json нет записи с index ${i}`);
   }
 
-  return { biomes, towers, genes, contentHash: hashContentFiles(files) };
+  // Таблицы генов — производные того же `genes.json`, поэтому собираются здесь, один раз на
+  // индекс: контракт T-0.2.2 требует индексируемых `GENE_RANGE[i]` и `GENE_INT[i]`, собранных
+  // «при загрузке контента».
+  return { biomes, towers, genes, ...buildGeneTables(genes), contentHash: hashContentFiles(files) };
 }

@@ -60,6 +60,16 @@ export type {
 } from './content/index';
 export { canonicalJson, loadContent, loadGene, loadTower } from './content/index';
 
+// genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
+// квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
+export type { GeneName, GeneTables, Genome } from './genome/genome';
+// `GENE_RANGE` и `GENE_INT` отдельными именами не экспортируются: это поля `ContentIndex`
+// (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
+export { GENE, buildGeneTables, genomeAt, wildTypeGenome } from './genome/genome';
+export type { Phenotype } from './genome/phenotype';
+export { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from './genome/phenotype';
+export { quantizeForVisual, visualKey } from './genome/quantize';
+
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем: `TargetPriority` нужен `TowerData` уже
 // сегодня, а по таблице «Скелет репозитория» имя принадлежит расстановке. Остальные пять имён
 // файла (`Layout`, `TowerInstance`, `BarrierInstance`, `ZoneInstance`, `Lvl`) допишет T-0.2.3.
