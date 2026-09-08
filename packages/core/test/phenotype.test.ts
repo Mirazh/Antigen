@@ -14,6 +14,13 @@
  * «`q[GENE.camouflage] = 0`» проходят весь файл насквозь, а `speedUnitsPerTick` с T-0.2.5 входит
  * в `hashState`.
  *
+ * Того же порядка требование к прототипным генам, и критерий карточки его не покрывает: он берёт
+ * по одному порогу на строку и только у `resist_kinetic`, оставляя шесть порогов из четырнадцати
+ * и обе корзины `resist_oxidative`/`resist_enzymatic` ненаблюдаемыми. Их закрывает отдельный тест
+ * по всем четырнадцати порогам таблицы. Мера достаточности всего файла — мутационная: сдвиг любого
+ * элемента любой таблицы порогов `quantize.ts` на единицу, обнуление любой из 22 корзин и сдвиг
+ * коэффициентов §7.6 (30 тиков захвата, 8 DPS токсина) обязаны ронять прогон.
+ *
  * Эталоны выписаны числами. Считать их в тесте той же формулой, что и в коде, значит проверять,
  * что код равен самому себе: числа взяты из таблицы §7.6 («Панцирные» — 24 / 60 / 54, дикий тип —
  * 10 / 40 / 61; ряд `sizeMul` — 1133 / 912 / 785), из таблицы корзин ART §4.1 и из таблицы C5
@@ -236,6 +243,41 @@ describe('derivePhenotype', () => {
     expect(p.aoeHitRadiusPermille).toBe(250); // 0.25 × (2.0 − 1.0) клетки
   });
 
+  it('закрепляет коэффициенты §7.6: 30 тиков захвата на единицу camouflage и 8 DPS на единицу toxin', () => {
+    // Тест выше стоит на camouflage 0,8 и toxin 0,5, где усечение съедает разницу коэффициентов:
+    // trunc(30 × 0,8) и trunc(31 × 0,8) оба дают 24, trunc(8 × 0,5) и trunc(9 × 0,5) оба дают 4.
+    // То есть обнуление поля он ловит, а подменённый коэффициент — нет. Точка `v = 1.0` делит
+    // ровно: множитель виден в результате как есть.
+    //
+    // Эталоны — числами из документов: §7.6 «`acquireDelayTicks` = 30 × camouflage / 1000», C5
+    // строка `toxin` «башне/стене в соседней клетке 8·v DPS».
+    const g = wildTypeGenome(content);
+    g[GENE.camouflage] = 1000;
+    g[GENE.toxin] = 1000;
+    const p = derivePhenotype(g, content);
+    expect(p.acquireDelayTicks).toBe(30);
+    expect(p.toxinDps).toBe(8);
+  });
+
+  it('не отдаёт минус ноль в aoeHitRadiusPermille при size чуть ниже 1,0', () => {
+    // `aoeHitRadiusPermille = trunc(250 × (size − 1000) / 1000)` — единственное место фенотипа, где
+    // числитель знакопеременный и по модулю меньше делителя: на size 0,997–0,999 частное лежит в
+    // (−1, 0), и голый `Math.trunc` вернул бы −0. §17.2 требует «результат — `| 0` после проверки
+    // диапазона» именно за этим (та же причина у хвостового `| 0` в `roundHalfUp`): арифметика −0
+    // от 0 не отличает, а `Object.is`, снапшот и сериализация фенотипа — отличают.
+    //
+    // Значения достижимы: `size` мутирует с дня 3 шагом в единицах хранения по диапазону 0,7–2,0.
+    for (const size of [997, 998, 999]) {
+      const p = derivePhenotype(wildWith(GENE.size, size), content);
+      expect(Object.is(p.aoeHitRadiusPermille, -0)).toBe(false);
+      expect(p.aoeHitRadiusPermille).toBe(0);
+    }
+    // Соседние точки той же строки §7.6 остаются на месте: знак не потерян вместе с −0.
+    expect(derivePhenotype(wildWith(GENE.size, 1000), content).aoeHitRadiusPermille).toBe(0);
+    expect(derivePhenotype(wildWith(GENE.size, 996), content).aoeHitRadiusPermille).toBe(-1);
+    expect(derivePhenotype(wildWith(GENE.size, 700), content).aoeHitRadiusPermille).toBe(-75);
+  });
+
   it('не назначает номер поля flow-field: его выдаёт startWave', () => {
     expect(derivePhenotype(wildTypeGenome(content), content).flowFieldClass).toBe(-1);
   });
@@ -406,6 +448,61 @@ describe('quantizeForVisual', () => {
     ]);
   });
 
+  it('квантует прототипные гены по всем порогам ART §4.1: speed, hp, три стойкости, armor_shell', () => {
+    // Критерий карточки берёт по одному порогу на строку (speed 1,2 · hp 1,5 · resist 0,3 —
+    // и только у `resist_kinetic`), поэтому шесть из четырнадцати порогов таблицы не переходит
+    // ни один тест: сдвиг такого порога на единицу оставляет прогон зелёным, а корзины
+    // `resist_oxidative` и `resist_enzymatic` не наблюдаемы вовсе — дикий тип держит их на нуле.
+    // Это гены прототипа (индексы 0–4 и 8): они мутируют уже в фазе 0, и выпавшая корзина
+    // разведёт «до/после» карты мутации с телом на поле и с кэшем `GraphicsContext` дня 5.
+    //
+    // Ниже — по точке с каждой стороны каждого порога; все значения внутри диапазонов C5
+    // (speed 0,6–2,0 · hp 0,5–4,0 · стойкости 0–0,8 · armor_shell 0–30), то есть достижимы.
+
+    // `speed` — жгутики: «<0,9: 1 · 0,9–1,2: 2 · 1,2–1,6: 3 · ≥1,6: 4». Границы полуоткрыты снизу.
+    expect(bucketOf(GENE.speed, 899)).toBe(0);
+    expect(bucketOf(GENE.speed, 900)).toBe(1);
+    expect(bucketOf(GENE.speed, 1199)).toBe(1);
+    expect(bucketOf(GENE.speed, 1200)).toBe(2);
+    expect(bucketOf(GENE.speed, 1599)).toBe(2);
+    expect(bucketOf(GENE.speed, 1600)).toBe(3);
+
+    // `hp` — внутренний диск: «0,30r (≤0,8) · 0,45r (0,8–1,5) · 0,60r (1,5–2,5) · 0,75r (>2,5)».
+    // Здесь границы полуоткрыты сверху: крайние записи строки читаются как `≤` и `>`.
+    expect(bucketOf(GENE.hp, 800)).toBe(0);
+    expect(bucketOf(GENE.hp, 801)).toBe(1);
+    expect(bucketOf(GENE.hp, 1500)).toBe(1);
+    expect(bucketOf(GENE.hp, 1501)).toBe(2);
+    expect(bucketOf(GENE.hp, 2500)).toBe(2);
+    expect(bucketOf(GENE.hp, 2501)).toBe(3);
+
+    // Три стойкости — три сектора одного кольца, и три строки таблицы дословно совпадают:
+    // «<0,1 пусто · 0,1–0,3: 1/3 сектора · 0,3–0,55: 2/3 · ≥0,55: весь сектор». Проверяются все
+    // три гена, а не один: у каждого своя строка `quantizeForVisual`, и выпавшая молчит.
+    for (const resist of [GENE.resist_kinetic, GENE.resist_oxidative, GENE.resist_enzymatic]) {
+      expect(bucketOf(resist, 99)).toBe(0);
+      expect(bucketOf(resist, 100)).toBe(1);
+      expect(bucketOf(resist, 299)).toBe(1);
+      expect(bucketOf(resist, 300)).toBe(2);
+      expect(bucketOf(resist, 549)).toBe(2);
+      expect(bucketOf(resist, 550)).toBe(3);
+    }
+
+    // `armor_shell` — толщина кольца: «0–2: 1 px · 3–9: 2 px · 10–19: 3,5 px · 20–30: 5 px».
+    // Ген целый, отрезки заданы концами, поэтому границы полуоткрыты сверху.
+    expect(bucketOf(GENE.armor_shell, 2)).toBe(0);
+    expect(bucketOf(GENE.armor_shell, 3)).toBe(1);
+    expect(bucketOf(GENE.armor_shell, 9)).toBe(1);
+    expect(bucketOf(GENE.armor_shell, 10)).toBe(2);
+    expect(bucketOf(GENE.armor_shell, 19)).toBe(2);
+    expect(bucketOf(GENE.armor_shell, 20)).toBe(3);
+
+    // Корзина — не самоцель: переход через порог обязан сдвинуть ключ кэша внешности. Обе
+    // стойкости, которых не было в критерии, проверяются и по ключу.
+    expect(visualKey(wildWith(GENE.resist_oxidative, 550))).not.toBe(visualKey(wildWith(GENE.resist_oxidative, 549)));
+    expect(visualKey(wildWith(GENE.resist_enzymatic, 100))).not.toBe(visualKey(wildWith(GENE.resist_enzymatic, 99)));
+  });
+
   it('квантует запертые гены с несколькими корзинами: camouflage, resist_signal, mutability', () => {
     // Дикий тип стоит на умолчании каждого из этих генов, то есть в корзине 0: тест «кладёт дикий
     // тип в корзины «нет отклонения»» их строки не различает вовсе. Точки ниже — по одной на
@@ -460,6 +557,13 @@ describe('quantizeForVisual', () => {
     expect(quantizeForVisual(wildWith(GENE.armor_shell, 20))[GENE.armor_shell]).toBe(3);
     expect(quantizeForVisual(wildWith(GENE.split_on_death, 3))[GENE.split_on_death]).toBe(3);
     expect(quantizeForVisual(wildWith(GENE.group_size, 1))[GENE.group_size]).toBe(0);
+
+    // Верхняя доля — 3 («0 круг · 1 две доли · 2 трилистник · 3 четырёхлистник», диапазон гена
+    // C5 — 0–3), и зажим не декоративен: без точки выше диапазона его граница не наблюдаема
+    // вовсе, а ненормализованный геном фаззинга (день 9) увёл бы `visualKey` в корзину, для
+    // которой ART §4.1 фигуры не называет. Та же причина, по какой зажимается индекс `sizeMul`.
+    expect(quantizeForVisual(wildWith(GENE.split_on_death, 4))[GENE.split_on_death]).toBe(3);
+    expect(quantizeForVisual(wildWith(GENE.split_on_death, -1))[GENE.split_on_death]).toBe(0);
   });
 
   it('держит пороги иконок «⏸» и «⏱» равными flagThreshold контента', () => {
@@ -480,10 +584,16 @@ describe('quantizeForVisual', () => {
     expect(CHOKE_PAUSE_EDGES[0]).toBe(roundHalfUp(chokeThreshold * choke.scale * 1000));
     expect(LATENCY_EDGES[0]).toBe(roundHalfUp(latencyThreshold * latency.scale * 1000));
 
-    // Порог нестрогий (D163): ровно на пороге ген жив и иконка уже есть.
-    const edge = CHOKE_PAUSE_EDGES[0];
-    expect(quantizeForVisual(wildWith(GENE.choke_pause, edge))[GENE.choke_pause]).toBe(1);
-    expect(quantizeForVisual(wildWith(GENE.choke_pause, edge - 1))[GENE.choke_pause]).toBe(0);
+    // Порог нестрогий (D163): ровно на пороге ген жив и иконка уже есть. Обе строки проверяются
+    // вызовом: сверка константы с контентом доказывает, что число правильное, но не что оно
+    // используется, — без пары точек по `latency` корзина «⏱» не наблюдаема ни одним тестом.
+    const chokeEdge = CHOKE_PAUSE_EDGES[0];
+    expect(quantizeForVisual(wildWith(GENE.choke_pause, chokeEdge))[GENE.choke_pause]).toBe(1);
+    expect(quantizeForVisual(wildWith(GENE.choke_pause, chokeEdge - 1))[GENE.choke_pause]).toBe(0);
+
+    const latencyEdge = LATENCY_EDGES[0];
+    expect(quantizeForVisual(wildWith(GENE.latency, latencyEdge))[GENE.latency]).toBe(1);
+    expect(quantizeForVisual(wildWith(GENE.latency, latencyEdge - 1))[GENE.latency]).toBe(0);
   });
 
   it('квантует непрерывные каналы в их собственных единицах — пикселях и градусах', () => {

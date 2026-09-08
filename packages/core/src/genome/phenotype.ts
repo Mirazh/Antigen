@@ -246,7 +246,13 @@ export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
     // В поле лежит слагаемое тик-аккумулятора в промилле HP, то есть сам ген: делить его на 20
     // здесь нельзя — начисление происходит раз в 20 тиков, а не каждый тик (имя поля дано §7.6).
     regenPermillePerTick: g[GENE.regen],
-    aoeHitRadiusPermille: Math.trunc((AOE_RADIUS_PER_SIZE_PERMILLE * (size - 1000)) / 1000),
+    // Хвостовой `| 0` — правило §17.2 «результат — `| 0` после проверки диапазона», и здесь он
+    // не украшение: `250 × (size − 1000)` — единственный знакопеременный числитель файла, а на
+    // `size` 997–999 ‰ частное лежит в (−1, 0), где `Math.trunc` возвращает −0. Поле уезжает в
+    // фенотип как есть, и −0 разошёлся бы с 0 в `Object.is`, в снапшоте и в сериализации — ровно
+    // то, чем `| 0` в `roundHalfUp` объяснён в шапке `math/int.ts`. Остальные `Math.trunc` файла
+    // обходятся без него по правилу выше: их числители на диапазонах генов C5 неотрицательны.
+    aoeHitRadiusPermille: Math.trunc((AOE_RADIUS_PER_SIZE_PERMILLE * (size - 1000)) / 1000) | 0,
     acquireDelayTicks: Math.trunc((ACQUIRE_DELAY_TICKS_PER_UNIT * g[GENE.camouflage]) / 1000),
     burrowTicks: Math.max(Math.trunc((BURROW_TICKS_PER_UNIT * burrow) / 1000), undergroundCrossTicks),
     burrowEnabled: burrow > 0,
