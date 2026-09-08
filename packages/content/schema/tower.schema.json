@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "antigen://schema/tower.schema.json",
+  "title": "TowerData",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "damageType", "radius", "dps", "hitTicks", "hitDamage", "cost", "hp",
+               "priority", "upgrades", "counters", "counteredBy", "prototype", "phase"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^tower:[a-z][a-z0-9_]*$" },
+    "damageType": { "type": "string", "enum": ["damage:kinetic", "damage:oxidative", "damage:enzymatic",
+                    "damage:signal", "damage:interferon", "damage:barrier", "damage:marker"] },
+    "radius": { "type": "number", "minimum": 0, "maximum": 8, "description": "клетки; 0 — стена" },
+    "dps": { "type": "integer", "minimum": 0 },
+    "hitTicks": { "type": "integer", "minimum": 0, "description": "тиков между ударами; 0 — удара нет (поле, аура, стена)" },
+    "hitDamage": { "type": "integer", "minimum": 0 },
+    "cost": { "type": "integer", "minimum": 1 },
+    "hp": { "type": "integer", "minimum": 1, "description": "300 для башен; для fibroblast — HP барьера" },
+    "priority": { "type": "string", "enum": ["first", "last", "highest_hp", "lowest_hp", "fastest",
+                  "most_grouped", "marked_first", "unmarked_first", "none"] },
+    "effects": { "$ref": "#/definitions/effects" },
+    "upgrades": {
+      "type": "object", "additionalProperties": false, "required": ["a1", "a2", "b1", "b2"],
+      "properties": { "a1": { "$ref": "#/definitions/upgrade" }, "a2": { "$ref": "#/definitions/upgrade" },
+                      "b1": { "$ref": "#/definitions/upgrade" }, "b2": { "$ref": "#/definitions/upgrade" } }
+    },
+    "counters": { "type": "array", "items": { "$ref": "#/definitions/geneId" }, "uniqueItems": true },
+    "counteredBy": { "type": "array", "items": { "$ref": "#/definitions/geneId" }, "uniqueItems": true },
+    "prototype": { "type": "boolean" },
+    "phase": { "type": "integer", "enum": [0, 1, 2, 3], "description": "3 = после EA (D38)" }
+  },
+  "definitions": {
+    "geneId": { "type": "string", "pattern": "^gene:[a-z][a-z0-9_]*$" },
+    "effects": { "type": "array", "items": { "type": "object", "required": ["kind"],
+                 "properties": { "kind": { "type": "string" } }, "additionalProperties": true } },
+    "upgrade": { "type": "object", "additionalProperties": false, "required": ["id", "cost", "effects"],
+                 "properties": { "id": { "type": "string", "pattern": "^upgrade:[a-z][a-z0-9_]*\\.(a|b)[12]$" },
+                                 "cost": { "type": "integer", "minimum": 1 },
+                                 "effects": { "$ref": "#/definitions/effects" } } }
+  }
+}

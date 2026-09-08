@@ -12,8 +12,14 @@
  */
 
 import { fnv1a32Str } from '../hash/fnv';
+// `TargetPriority` — enum `priority` схемы башни, но живёт он там, где его закрепляет таблица
+// «Скелет репозитория»: `sim/layout.ts`, вместе с `TowerInstance.priority` (§17.5). Второй
+// экземпляр здесь дал бы два типа с одним именем в одном пакете, как только T-0.2.3 заведёт
+// расстановку.
+import type { TargetPriority } from '../sim/layout';
+import { TARGET_PRIORITIES } from '../sim/layout';
 import type { BiomeData, BiomeJson } from './biome';
-import { loadBiome } from './biome';
+import { GENE_COUNT, loadBiome } from './biome';
 
 /**
  * Прочитанные файлы пакета `content` — вход `loadContent`.
@@ -24,19 +30,37 @@ import { loadBiome } from './biome';
  * значит число файлов фиксировано, и поле здесь ровно одно на файл.
  *
  * Поля добавляются вместе с ветками индекса: `towers` и `genes` — T-0.2.1, `tuning` — T-0.3.1.
+ *
+ * Все поля обязательны, и это не придирка типов: `contentHash` считается по `RawContentFiles`
+ * (D159), поэтому необязательное поле означало бы контент, молча выпавший из хэша, — реплей
+ * пережил бы правку `towers.json` и разошёлся бы на первой же волне.
  */
 export interface RawContentFiles {
   /** Содержимое `packages/content/data/biomes.json`. */
   biomes: Record<string, BiomeJson>;
+  /** Содержимое `packages/content/data/towers.json`. */
+  towers: Record<string, TowerJson>;
+  /** Содержимое `packages/content/data/genes.json`. */
+  genes: Record<string, GeneJson>;
 }
 
 /**
- * Индекс контента — объявление C13. На дне 1 заполнена одна ветка: остальные приходят с их
+ * Индекс контента — объявление C13. На дне 2 заполнены три ветки: остальные приходят с их
  * контентом, и каждая описана в карточке своего дня.
  */
 export interface ContentIndex {
   /** Ключ — `id` биома с префиксом пространства (D37), значение — разобранный `BiomeData`. */
   biomes: Record<string, BiomeData>;
+  /**
+   * Ключ — `id` башни целиком, вместе с префиксом (`"tower:macrophage"`, D37); он же лежит в
+   * `TowerInstance.type` (T-0.2.3).
+   */
+  towers: Record<string, TowerData>;
+  /**
+   * Ровно `GENE_COUNT` записей; индекс массива равен полю `index` записи, то есть порядку таблицы
+   * C5 (§7.3) и раскладке `Genome = Int32Array(22)`.
+   */
+  genes: GeneData[];
   /**
    * Хэш контента — поле индекса, как объявляет канон C13, а не отдельная функция: `init(content,
    * contentHash)` дня 6 и `contentMismatch` дня 10 берут его готовым и сами не считают.
@@ -45,6 +69,316 @@ export interface ContentIndex {
    * а не по индексу, в котором он лежит.
    */
   contentHash: string;
+}
+
+// ── Башни: типы и разбор (T-0.2.1; схема `tower.schema.json`, §24.3) ─────────────────────────
+
+/** Тип урона башни — enum `damageType` схемы §24.3; id с префиксом пространства (D37). */
+export type DamageType =
+  | 'damage:kinetic'
+  | 'damage:oxidative'
+  | 'damage:enzymatic'
+  | 'damage:signal'
+  | 'damage:interferon'
+  | 'damage:barrier'
+  | 'damage:marker';
+
+const DAMAGE_TYPES: readonly DamageType[] = [
+  'damage:kinetic',
+  'damage:oxidative',
+  'damage:enzymatic',
+  'damage:signal',
+  'damage:interferon',
+  'damage:barrier',
+  'damage:marker',
+];
+
+/**
+ * Виды эффектов, которые ядро принимает в фазе 0.
+ *
+ * §24.3 требует: «`effects[].kind` — открытый перечень строк, который ядро валидирует при загрузке
+ * … неизвестный `kind` роняет загрузку контента» (P2 «движок владеет состоянием»). Список закрыт
+ * D162 по базовым эффектам прототипа — `slow_field_permille` (поле `mast_cell`, 350 ‰ по D105),
+ * `aoe_radius` (площадь удара `neutrophil`, 0.75 клетки), `burn` (горение, dps 4, ticks 60).
+ *
+ * Пять видов ниже — эффекты улучшений `upgrade:macrophage.*`; они не изобретены здесь, а стоят в
+ * примере §24.3 дословно, и валидатор, который их не принимает, отверг бы собственный пример
+ * документа. Остальные улучшения прототипа приходят в фазе 1 вместе со своими видами (D162),
+ * поэтому их `effects` в `towers.json` пусты.
+ */
+export type TowerEffectKind =
+  | 'slow_field_permille'
+  | 'aoe_radius'
+  | 'burn'
+  | 'damage_mult_permille'
+  | 'chain_hit'
+  | 'fire_rate_permille'
+  | 'radius_add'
+  | 'damage_mult_vs_marked_permille';
+
+const TOWER_EFFECT_KINDS: readonly TowerEffectKind[] = [
+  'slow_field_permille',
+  'aoe_radius',
+  'burn',
+  'damage_mult_permille',
+  'chain_hit',
+  'fire_rate_permille',
+  'radius_add',
+  'damage_mult_vs_marked_permille',
+];
+
+/**
+ * Запись `effects[]`: обязателен только `kind`, остальное схема оставляет открытым
+ * (`additionalProperties: true`). Перечислены имена параметров, которые встречаются в контенте
+ * фазы 0: `value` (§24.3, D162), `dps` и `ticks` (горение, D162), `extraTargets` и `rangeCells`
+ * (`upgrade:macrophage.a2`, §24.3).
+ */
+export interface TowerEffect {
+  kind: TowerEffectKind;
+  value?: number;
+  dps?: number;
+  ticks?: number;
+  extraTargets?: number;
+  rangeCells?: number;
+}
+
+/** Улучшение ветки — `definitions.upgrade` схемы §24.3. */
+export interface TowerUpgrade {
+  id: string;
+  cost: number;
+  effects: TowerEffect[];
+}
+
+/** Две ветки по два уровня — поле `upgrades` схемы §24.3; ур. 2 требует ур. 1 своей ветки (§6.2). */
+export interface TowerUpgrades {
+  a1: TowerUpgrade;
+  a2: TowerUpgrade;
+  b1: TowerUpgrade;
+  b2: TowerUpgrade;
+}
+
+/**
+ * Данные башни — свойства `tower.schema.json` один в один, без переименований (контракт T-0.2.1).
+ *
+ * Ведущие поля — `hitDamage` и `hitTicks`; `dps` производное и служит UI и `dpsEffective` (D112,
+ * §6.2). Согласованность трёх чисел проверяется инвариантом `dps × hitTicks === hitDamage × 20` в
+ * `packages/content/test/schema.test.ts` — целыми, а не делением, иначе сравнение уедет в дробь.
+ */
+export interface TowerData {
+  id: string;
+  damageType: DamageType;
+  /** Клетки; попадание при `dist² ≤ R²` (D106). 0 — стена. */
+  radius: number;
+  dps: number;
+  /** Тиков между ударами; 0 — удара нет (поле, аура, стена). */
+  hitTicks: number;
+  hitDamage: number;
+  cost: number;
+  hp: number;
+  priority: TargetPriority;
+  effects: TowerEffect[];
+  upgrades: TowerUpgrades;
+  /** Колонка «Контрит гены» C4; id генов с префиксом (D37). */
+  counters: string[];
+  /** Колонка «Контрится генами» C4. */
+  counteredBy: string[];
+  prototype: boolean;
+  phase: number;
+}
+
+/**
+ * Форма JSON башни — `tower.schema.json` (§24.3). Строковые поля объявлены как `string`, а не
+ * сужениями: разобранный JSON приходит с широкими типами, и сужает их загрузчик — тем же приёмом,
+ * что `landmarkKindOf` в `biome.ts`, и с той же целью: неизвестное значение роняет контент.
+ */
+export interface TowerJson {
+  id: string;
+  damageType: string;
+  radius: number;
+  dps: number;
+  hitTicks: number;
+  hitDamage: number;
+  cost: number;
+  hp: number;
+  priority: string;
+  effects?: readonly TowerEffectJson[];
+  upgrades: {
+    a1: TowerUpgradeJson;
+    a2: TowerUpgradeJson;
+    b1: TowerUpgradeJson;
+    b2: TowerUpgradeJson;
+  };
+  counters: readonly string[];
+  counteredBy: readonly string[];
+  prototype: boolean;
+  phase: number;
+}
+
+/** Форма JSON записи `effects[]`; `kind` сужается загрузчиком до `TowerEffectKind`. */
+export interface TowerEffectJson {
+  kind: string;
+  value?: number;
+  dps?: number;
+  ticks?: number;
+  extraTargets?: number;
+  rangeCells?: number;
+}
+
+/** Форма JSON улучшения — `definitions.upgrade` схемы §24.3. */
+export interface TowerUpgradeJson {
+  id: string;
+  cost: number;
+  effects: readonly TowerEffectJson[];
+}
+
+// ── Гены: типы и разбор (T-0.2.1; схема `gene.schema.json`, §24.3) ───────────────────────────
+
+/** Колонка «Тип» таблицы C5 — enum `kind` схемы §24.3. */
+export type GeneKind = 'stat' | 'behavior' | 'meta';
+
+const GENE_KINDS: readonly GeneKind[] = ['stat', 'behavior', 'meta'];
+
+/**
+ * Шаблон карты мутации гена — enum `template` схемы §24.3, колонка «Когда» таблицы §8.14.
+ *
+ * Трёх шаблонов §8.14 здесь нет намеренно: `T_BEHAVIOR_MORE` выбирается по «ген уже открыт»,
+ * `T_CONSOLIDATE` и `T_CHAMPION` к гену не привязаны вовсе — это состояние забега, а не свойство
+ * контента, и enum схемы их не содержит.
+ */
+export type GeneTemplate =
+  | 'T_RESIST'
+  | 'T_RESIST_SIGNAL'
+  | 'T_SPEED'
+  | 'T_HP'
+  | 'T_STAT'
+  | 'T_ROUTE'
+  | 'T_FEAR'
+  | 'T_CHOKE'
+  | 'T_BEHAVIOR_NEW'
+  | 'T_ARMOR'
+  | 'T_GROUP'
+  | 'T_DECOY';
+
+const GENE_TEMPLATES: readonly GeneTemplate[] = [
+  'T_RESIST',
+  'T_RESIST_SIGNAL',
+  'T_SPEED',
+  'T_HP',
+  'T_STAT',
+  'T_ROUTE',
+  'T_FEAR',
+  'T_CHOKE',
+  'T_BEHAVIOR_NEW',
+  'T_ARMOR',
+  'T_GROUP',
+  'T_DECOY',
+];
+
+/**
+ * Параметры стоимости гена — поле `cost` схемы §24.3, обобщённая формула §24.2:
+ * `cost_i = flat·[v ≥ onlyAbove] + k·(v − offset)^pow`, целочисленный порядок — D80.
+ *
+ * Порог `onlyAbove` нестрогий (D163): ген включён и `flat` начисляется при `v ≥ onlyAbove`.
+ * `floor` — нижний предел возврата при `v < default` (колонка «Стоимость» C5: «при v<1 — возврат
+ * до −6»); поле необязательное, и у `mutability` оно равно 0, потому что таблица C5 начисляет
+ * `3·(v−1)` только при `v > 1`, а формула без предела вернула бы скидку.
+ */
+export interface GeneCost {
+  k: number;
+  pow: number;
+  offset: number;
+  flat: number;
+  onlyAbove: number;
+  floor?: number;
+}
+
+/** Групповое ограничение суммы — поле `sumConstraint` схемы §24.3 (правило 2 C5: три стойкости ≤ 1.6). */
+export interface GeneSumConstraint {
+  group: string;
+  max: number;
+}
+
+/**
+ * Визуальный канал гена — поле `visual` схемы §24.3, таблица §9.2. Обязательны `layer` и
+ * `priority`, остальное схема оставляет открытым; перечислены имена, которые встречаются в
+ * контенте фазы 0: `sectorDeg` и `pattern` (пример `resist_oxidative` §24.3), `outlinePriority`
+ * (§9.2 задаёт отдельный «приоритет контура» у `burrow`, `camouflage`, `resist_signal`) и `icon`
+ * (§9.2 даёт двойной приоритет «3 / 5» у `burrow` и «4 / 5» у `tower_fear`: `priority` держит
+ * основной слой, `icon` сохраняет вторую половину записи).
+ */
+export interface GeneVisual {
+  layer: string;
+  priority: number;
+  sectorDeg?: readonly number[];
+  pattern?: string;
+  outlinePriority?: number;
+  icon?: boolean;
+}
+
+/**
+ * Данные гена — свойства `gene.schema.json` один в один, без переименований (контракт T-0.2.1).
+ *
+ * `index` дублирует позицию записи в `ContentIndex.genes`: массив собирается по этому полю, а не
+ * по порядку файла. Поимённая сверка порядка с `GENE_IDS` ядра — `packages/content/test`.
+ */
+export interface GeneData {
+  id: string;
+  index: number;
+  kind: GeneKind;
+  /** 1000 = ген хранится в промилле в `Genome`; 1 — целочисленный ген (C5, §7.2). */
+  scale: number;
+  min: number;
+  max: number;
+  default: number;
+  /** Ниже порога ген считается нулём (C5, правило 9): `choke_pause`, `tower_fear`, `latency`. */
+  flagThreshold?: number;
+  cost: GeneCost;
+  sumConstraint?: GeneSumConstraint;
+  /** Признак «тела» (§8.9); какие ровно гены дают 17 признаков k-means — решает T-0.3.5 (D165). */
+  phenotypeFeature: boolean;
+  /** Колонка «Контрмера (id)» C5 — единственный норматив `requiresAny` и `counterHints` (§6.2). */
+  requiresAny: string[];
+  template: GeneTemplate;
+  visual: GeneVisual;
+  /** Запрет ломающего гена независимо от `phase` (D135, D167); в фазе 0 ни у одного гена нет. */
+  lockedByDefault?: boolean;
+  prototype: boolean;
+  phase: number;
+}
+
+/** Форма JSON гена — `gene.schema.json` (§24.3); строковые перечисления сужает загрузчик. */
+export interface GeneJson {
+  id: string;
+  index: number;
+  kind: string;
+  scale: number;
+  min: number;
+  max: number;
+  default: number;
+  flagThreshold?: number;
+  cost: {
+    k: number;
+    pow: number;
+    offset: number;
+    flat: number;
+    onlyAbove: number;
+    floor?: number;
+  };
+  sumConstraint?: { group: string; max: number };
+  phenotypeFeature: boolean;
+  requiresAny: readonly string[];
+  template: string;
+  visual: {
+    layer: string;
+    priority: number;
+    sectorDeg?: readonly number[];
+    pattern?: string;
+    outlinePriority?: number;
+    icon?: boolean;
+  };
+  lockedByDefault?: boolean;
+  prototype: boolean;
+  phase: number;
 }
 
 /**
@@ -125,11 +459,119 @@ function hashContentFiles(files: RawContentFiles): string {
 }
 
 /**
+ * Сужение строки перечисления при загрузке. Неизвестное значение роняет контент — тот же приём и
+ * та же причина, что у `cellTypeOf` и `landmarkKindOf` в `biome.ts` (P2 «движок владеет
+ * состоянием», §24.3): опечатка в данных не должна становиться игровым правилом.
+ *
+ * Поиск идёт `indexOf` по массиву, а не через `Set`: обход неупорядоченных коллекций режим
+ * детерминизма ядра запрещает (§17.2), а перечисления здесь длиной девять элементов.
+ */
+function oneOf<T extends string>(allowed: readonly T[], value: string, what: string): T {
+  const at = allowed.indexOf(value as T);
+  if (at < 0) throw new Error(`content: неизвестное значение «${value}» — ${what}`);
+  return allowed[at];
+}
+
+/** Запись `effects[]`: `kind` сужается, числовые параметры переносятся как есть (§24.3, D162). */
+function loadEffect(json: TowerEffectJson, where: string): TowerEffect {
+  const effect: TowerEffect = { kind: oneOf(TOWER_EFFECT_KINDS, json.kind, `kind эффекта ${where}`) };
+  if (json.value !== undefined) effect.value = json.value;
+  if (json.dps !== undefined) effect.dps = json.dps;
+  if (json.ticks !== undefined) effect.ticks = json.ticks;
+  if (json.extraTargets !== undefined) effect.extraTargets = json.extraTargets;
+  if (json.rangeCells !== undefined) effect.rangeCells = json.rangeCells;
+  return effect;
+}
+
+/** Список эффектов: поле необязательное по схеме, отсутствие читается как пустой список. */
+function loadEffects(json: readonly TowerEffectJson[] | undefined, where: string): TowerEffect[] {
+  if (json === undefined) return [];
+  return json.map((one) => loadEffect(one, where));
+}
+
+function loadUpgrade(json: TowerUpgradeJson): TowerUpgrade {
+  return { id: json.id, cost: json.cost, effects: loadEffects(json.effects, json.id) };
+}
+
+/**
+ * JSON башни → `TowerData`. Переносится всё поле в поле; сужаются три перечисления схемы —
+ * `damageType`, `priority` и `effects[].kind`.
+ *
+ * Инвариант D112 (`dps` производно от `hitDamage` и `hitTicks`) здесь не проверяется намеренно:
+ * решение отдаёт его «инварианту в CI», и живёт он тестом `packages/content/test/schema.test.ts`.
+ * Дублировать его в загрузчике значило бы завести второе место, где норма может измениться.
+ */
+export function loadTower(json: TowerJson): TowerData {
+  return {
+    id: json.id,
+    damageType: oneOf(DAMAGE_TYPES, json.damageType, `damageType башни ${json.id}`),
+    radius: json.radius,
+    dps: json.dps,
+    hitTicks: json.hitTicks,
+    hitDamage: json.hitDamage,
+    cost: json.cost,
+    hp: json.hp,
+    priority: oneOf(TARGET_PRIORITIES, json.priority, `priority башни ${json.id}`),
+    effects: loadEffects(json.effects, json.id),
+    upgrades: {
+      a1: loadUpgrade(json.upgrades.a1),
+      a2: loadUpgrade(json.upgrades.a2),
+      b1: loadUpgrade(json.upgrades.b1),
+      b2: loadUpgrade(json.upgrades.b2),
+    },
+    counters: json.counters.slice(),
+    counteredBy: json.counteredBy.slice(),
+    prototype: json.prototype,
+    phase: json.phase,
+  };
+}
+
+/** JSON гена → `GeneData`. Сужаются `kind` и `template`; необязательные поля переносятся, если есть. */
+export function loadGene(json: GeneJson): GeneData {
+  const gene: GeneData = {
+    id: json.id,
+    index: json.index,
+    kind: oneOf(GENE_KINDS, json.kind, `kind гена ${json.id}`),
+    scale: json.scale,
+    min: json.min,
+    max: json.max,
+    default: json.default,
+    cost: {
+      k: json.cost.k,
+      pow: json.cost.pow,
+      offset: json.cost.offset,
+      flat: json.cost.flat,
+      onlyAbove: json.cost.onlyAbove,
+    },
+    phenotypeFeature: json.phenotypeFeature,
+    requiresAny: json.requiresAny.slice(),
+    template: oneOf(GENE_TEMPLATES, json.template, `template гена ${json.id}`),
+    visual: { layer: json.visual.layer, priority: json.visual.priority },
+    prototype: json.prototype,
+    phase: json.phase,
+  };
+  if (json.flagThreshold !== undefined) gene.flagThreshold = json.flagThreshold;
+  if (json.cost.floor !== undefined) gene.cost.floor = json.cost.floor;
+  if (json.sumConstraint !== undefined) {
+    gene.sumConstraint = { group: json.sumConstraint.group, max: json.sumConstraint.max };
+  }
+  if (json.visual.sectorDeg !== undefined) gene.visual.sectorDeg = json.visual.sectorDeg.slice();
+  if (json.visual.pattern !== undefined) gene.visual.pattern = json.visual.pattern;
+  if (json.visual.outlinePriority !== undefined) gene.visual.outlinePriority = json.visual.outlinePriority;
+  if (json.visual.icon !== undefined) gene.visual.icon = json.visual.icon;
+  if (json.lockedByDefault !== undefined) gene.lockedByDefault = json.lockedByDefault;
+  return gene;
+}
+
+/**
  * Прочитанные JSON → `ContentIndex`. Чистая функция: ни файлов, ни времени, ни ГСЧ.
  *
- * Ключи биомов вставляются отсортированными — порядок ключей индекса не должен зависеть от порядка
- * записей в файле (§17.2 «стабильный порядок»). Для `contentHash` это ничего не меняет
+ * Ключи биомов и башен вставляются отсортированными — порядок ключей индекса не должен зависеть от
+ * порядка записей в файле (§17.2 «стабильный порядок»). Для `contentHash` это ничего не меняет
  * (`canonicalJson` сортирует сам), но делает одинаковыми и обходы индекса.
+ *
+ * Гены сортировки не требуют вовсе: они раскладываются в массив по полю `index`, то есть по
+ * порядку таблицы C5, а не по ключу и не по порядку файла (контракт T-0.2.1).
  *
  * Расхождение ключа и `id` записи — отказ, а не выбор одного из двух: раскладка агрегата держится
  * на их равенстве, а испорченный контент обязан ронять загрузку (P2 «движок владеет состоянием»,
@@ -137,14 +579,49 @@ function hashContentFiles(files: RawContentFiles): string {
  */
 export function loadContent(files: RawContentFiles): ContentIndex {
   const biomes: Record<string, BiomeData> = {};
-  const ids = Object.keys(files.biomes);
-  ids.sort(compareCodeUnits);
-  for (const id of ids) {
+  const biomeIds = Object.keys(files.biomes);
+  biomeIds.sort(compareCodeUnits);
+  for (const id of biomeIds) {
     const json = files.biomes[id];
     if (json.id !== id) {
       throw new Error(`content: ключ «${id}» в biomes.json не совпадает с id записи «${json.id}»`);
     }
     biomes[id] = loadBiome(json);
   }
-  return { biomes, contentHash: hashContentFiles(files) };
+
+  const towers: Record<string, TowerData> = {};
+  const towerIds = Object.keys(files.towers);
+  towerIds.sort(compareCodeUnits);
+  for (const id of towerIds) {
+    const json = files.towers[id];
+    if (json.id !== id) {
+      throw new Error(`content: ключ «${id}» в towers.json не совпадает с id записи «${json.id}»`);
+    }
+    towers[id] = loadTower(json);
+  }
+
+  // Массив собирается по `index`, а не `push`-ем в порядке ключей: индекс гена — это раскладка
+  // `Genome = Int32Array(22)`, то есть форма хэшируемого состояния, и она не должна зависеть от
+  // того, в каком порядке записи лежат в файле. Пропуск, дубль и выход за границы — отказ.
+  const genes: GeneData[] = new Array<GeneData>(GENE_COUNT);
+  const geneIds = Object.keys(files.genes);
+  for (const id of geneIds) {
+    const json = files.genes[id];
+    if (json.id !== id) {
+      throw new Error(`content: ключ «${id}» в genes.json не совпадает с id записи «${json.id}»`);
+    }
+    const index = json.index;
+    if (!Number.isInteger(index) || index < 0 || index >= GENE_COUNT) {
+      throw new Error(`content: index гена «${id}» равен ${index}, а должен быть 0…${GENE_COUNT - 1}`);
+    }
+    if (genes[index] !== undefined) {
+      throw new Error(`content: index ${index} занят дважды — «${genes[index].id}» и «${id}»`);
+    }
+    genes[index] = loadGene(json);
+  }
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (genes[i] === undefined) throw new Error(`content: в genes.json нет записи с index ${i}`);
+  }
+
+  return { biomes, towers, genes, contentHash: hashContentFiles(files) };
 }

@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "antigen://schema/gene.schema.json",
+  "title": "GeneData",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "index", "kind", "scale", "min", "max", "default", "cost",
+               "phenotypeFeature", "requiresAny", "template", "visual", "prototype", "phase"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^gene:[a-z][a-z0-9_]*$" },
+    "index": { "type": "integer", "minimum": 0, "maximum": 21, "description": "позиция в Int32Array(22)" },
+    "kind": { "type": "string", "enum": ["stat", "behavior", "meta"] },
+    "scale": { "type": "integer", "enum": [1, 1000], "description": "1000 = промилле в Genome" },
+    "min": { "type": "number" }, "max": { "type": "number" }, "default": { "type": "number" },
+    "flagThreshold": { "type": "number", "description": "ниже — ген считается 0 (choke_pause, tower_fear, latency)" },
+    "cost": {
+      "type": "object", "additionalProperties": false, "required": ["k", "pow", "offset", "flat", "onlyAbove"],
+      "properties": { "k": { "type": "number" }, "pow": { "type": "number" }, "offset": { "type": "number" },
+                      "flat": { "type": "number" },
+                      "onlyAbove": { "type": "number", "description": "порог включения флагового гена, НЕСТРОГИЙ: ген включён и flat начисляется при v ≥ onlyAbove (C5, D163)" },
+                      "floor": { "type": "number", "description": "нижний предел возврата при v < default" } }
+    },
+    "sumConstraint": { "type": "object", "required": ["group", "max"],
+                       "properties": { "group": { "type": "string" }, "max": { "type": "number" } } },
+    "phenotypeFeature": { "type": "boolean", "description": "входит в 17 признаков k-means (D6)" },
+    "requiresAny": { "type": "array", "minItems": 1, "uniqueItems": true,
+                     "items": { "type": "string", "pattern": "^(tower|upgrade|vaccine|zone|action|biopsy):?[a-z0-9_.]*$" } },
+    "template": { "type": "string", "enum": ["T_RESIST", "T_RESIST_SIGNAL", "T_SPEED", "T_HP", "T_STAT", "T_ROUTE",
+                  "T_FEAR", "T_CHOKE", "T_BEHAVIOR_NEW", "T_ARMOR", "T_GROUP", "T_DECOY"] },
+    "visual": { "type": "object", "required": ["layer", "priority"],
+                "properties": { "layer": { "type": "string" }, "priority": { "type": "integer", "minimum": 1, "maximum": 5 } },
+                "additionalProperties": true },
+    "lockedByDefault": { "type": "boolean", "description": "ген заперт независимо от phase; правится по отчёту фаззинга (D135, D167)" },
+    "prototype": { "type": "boolean" },
+    "phase": { "type": "integer", "enum": [0, 1, 2, 3] }
+  }
+}

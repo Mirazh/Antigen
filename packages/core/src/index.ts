@@ -33,13 +33,37 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5 (биом) и T-0.1.10 (индекс). Ветки `towers` и `genes` в `ContentIndex`
-// дописывает T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4;
-// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+// content — T-0.1.5 (биом), T-0.1.10 (индекс) и T-0.2.1 (башни и гены). `tuning` дописывает
+// T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле `ContentIndex`
+// (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
-export { loadBiome } from './content/biome';
-export type { ContentIndex, RawContentFiles } from './content/index';
-export { canonicalJson, loadContent } from './content/index';
+export { GENE_COUNT, GENE_IDS, loadBiome } from './content/biome';
+export type {
+  ContentIndex,
+  DamageType,
+  GeneCost,
+  GeneData,
+  GeneJson,
+  GeneKind,
+  GeneSumConstraint,
+  GeneTemplate,
+  GeneVisual,
+  RawContentFiles,
+  TowerData,
+  TowerEffect,
+  TowerEffectJson,
+  TowerEffectKind,
+  TowerJson,
+  TowerUpgrade,
+  TowerUpgradeJson,
+  TowerUpgrades,
+} from './content/index';
+export { canonicalJson, loadContent, loadGene, loadTower } from './content/index';
+
+// sim — T-0.2.1 открыла `sim/layout.ts` одним именем: `TargetPriority` нужен `TowerData` уже
+// сегодня, а по таблице «Скелет репозитория» имя принадлежит расстановке. Остальные пять имён
+// файла (`Layout`, `TowerInstance`, `BarrierInstance`, `ZoneInstance`, `Lvl`) допишет T-0.2.3.
+export type { TargetPriority } from './sim/layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
