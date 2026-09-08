@@ -17,6 +17,13 @@
  * проверяемого модуля. Сид потока `sim` для `(master = 305419896, 1, 0, 0)` в той реализации вышел
  * тем же числом 3276372471, которое уже принято тестом `rng.test.ts`, — значит цепочка
  * `fnv1a32Words(Int32Array.of(master, ...idx), fnv1a32Str(name))` в ней воспроизведена верно.
+ *
+ * **T-0.2.6 дописала второй блок** — тот же критерий, переигранный с существами на 1000 и 2400
+ * тиках (§17.9). Тесты пробы при этом остались: волна из `rng.sim` в фазе 0 не тянет ни одного
+ * розыгрыша (споры — фаза 2), поэтому сдвиг самой последовательности ГСЧ ловит только проба.
+ * Эталонных чисел во втором блоке нет и быть не может: хэш волны считается по состоянию, которое
+ * отдельной реализацией не воспроизводится, — там проверяется совпадение прогонов между собой,
+ * расхождение при смене сида и ширина строки (D164).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -24,8 +31,15 @@ import biomesJson from '@antigen/content/data/biomes.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { loadBiome } from '../src/content/biome';
+import { hashWaveEnd } from '../src/hash/fnv';
 import { stream } from '../src/rng/sfc32';
+import type { Action } from '../src/sim/actions';
 import { runDeterminismProbe } from '../src/sim/probe';
+import { simulateWave } from '../src/sim/simulate';
+import type { SimState } from '../src/sim/state';
+import { startWave } from '../src/sim/state';
+import { stepWave } from '../src/sim/step';
+import { TEST_BIOME, testContent, testLayout, testWaveSpec, testWaveSpecToCap } from './fixtures/wave';
 
 /** Данные биомов лежат агрегатом: ключ объекта совпадает с `id` записи (таблица «Скелет репозитория»). */
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
@@ -85,5 +99,89 @@ describe('T-0.1.7 · проба детерминизма', () => {
     for (let i = 0; i < 100; i++) evo.int(64);
 
     expect(runDeterminismProbe(bloodstream, MASTER, PROBE_TICKS)).toBe(first);
+  });
+});
+
+/** Длина первого прогона §17.9: ровно 1 000 тиков волны. */
+const WAVE_TICKS = 1000;
+
+/** Ширина 64-lite (§17.4): 16 hex нижнего регистра, ведущие нули значимы. */
+const HASH_64_LITE = /^[0-9a-f]{16}$/;
+
+/** Пустой список действий — один на все прогоны: аллокация в цикле тиков запрещена (§17.2). */
+const NO_ACTIONS: Action[] = [];
+
+/**
+ * Лок-степ ровно `ticks` тиков одной волны — та же пара `startWave` + `stepWave`, из которой
+ * состоит `simulateWave`, и тот же путь, которым пойдёт представление (T-0.5.5).
+ *
+ * Почему не `simulateWave`: она числа тиков не принимает — волна кончается сама, когда никого не
+ * осталось, либо на потолке биома (§8.17). Ровно 1 000 тиков §17.9 набираются только лок-степом, и
+ * это не обход критерия: `simulateWave` покрыта прогоном на 2 400 тиках ниже, а отдельный тест
+ * сверяет два пути между собой.
+ */
+function runWaveTicks(seed: number, ticks: number): SimState {
+  const state = startWave(testContent, testLayout(), testWaveSpec(), seed);
+  for (let tick = 0; tick < ticks; tick++) stepWave(state, NO_ACTIONS, 1);
+  return state;
+}
+
+describe('T-0.2.6 · детерминизм волны с существами', () => {
+  it('Два прогона с одним сидом дают одинаковый хэш на 1 000 тиков волны с существами', () => {
+    const first = runWaveTicks(MASTER, WAVE_TICKS);
+    const second = runWaveTicks(MASTER, WAVE_TICKS);
+
+    expect(hashWaveEnd(first)).toBe(hashWaveEnd(second));
+    expect(hashWaveEnd(first)).toMatch(HASH_64_LITE);
+
+    // Прогон обязан идти по живым существам, иначе «1 000 тиков с существами» означало бы 1 000
+    // тиков пустого поля: фикстура выпускает последнюю группу на 990-м тике (см. `fixtures/wave.ts`).
+    expect(first.tick).toBe(WAVE_TICKS);
+    expect(first.alive).toBeGreaterThan(0);
+    expect(first.killed + first.leakedCount).toBeGreaterThan(0);
+  });
+
+  it('Два прогона с одним сидом дают одинаковый хэш на 2 400 тиках волны с существами', () => {
+    const first = simulateWave(testContent, testLayout(), testWaveSpecToCap(), MASTER);
+    const second = simulateWave(testContent, testLayout(), testWaveSpecToCap(), MASTER);
+
+    // Потолок `bloodstream` — 2400 тиков (§4.2, C2). Волна доигрывается до него, потому что
+    // группа-держатель фикстуры не выпускает никого и держит `pendingGroups > 0`.
+    expect(first.ticks).toBe(2400);
+    expect(first.ticks).toBe(testContent.biomes[TEST_BIOME].waveCapTicks);
+    expect(first.hash).toBe(second.hash);
+    expect(first.hash).toMatch(HASH_64_LITE);
+    // «Живые на потолке» — не пустое множество: поздняя группа фикстуры доживает до конца.
+    expect(first.survived).toBeGreaterThan(0);
+  });
+
+  it('смена сида меняет хэш волны с существами', () => {
+    const base = simulateWave(testContent, testLayout(), testWaveSpec(), MASTER).hash;
+
+    // В фазе 0 тик не делает ни одного розыгрыша `rng.sim` (споры — фаза 2, все ничьи разрешены
+    // детерминированно), поэтому ход волны от сида не зависит вовсе, а хэш — зависит: состояние
+    // потока входит в `hashState` последним слагаемым (§17.4). Тест проверяет именно это и не
+    // притворяется проверкой «другой сид — другая волна»: она станет верной в фазе 2.
+    expect(simulateWave(testContent, testLayout(), testWaveSpec(), MASTER + 1).hash).not.toBe(base);
+    expect(simulateWave(testContent, testLayout(), testWaveSpec(), 1).hash).not.toBe(base);
+  });
+
+  it('WaveResult.hash — строка 16 hex, а не число (D164)', () => {
+    const result = simulateWave(testContent, testLayout(), testWaveSpec(), MASTER);
+
+    expect(typeof result.hash).toBe('string');
+    expect(result.hash).toMatch(HASH_64_LITE);
+    expect(result.hash).toHaveLength(16);
+  });
+
+  it('лок-степ и simulateWave дают один хэш конца волны', () => {
+    // Критерий «кадр в кадр» дня 5 (D129) сводится к этому равенству: раннер зовёт `simulateWave`,
+    // представление крутит `stepWave` лок-степом, и разойтись они не имеют права. Здесь оно
+    // проверяется на той же волне и том же сиде — до дня 5, где ловить расхождение дороже.
+    const result = simulateWave(testContent, testLayout(), testWaveSpec(), MASTER);
+    const state = runWaveTicks(MASTER, result.ticks);
+
+    expect(state.tick).toBe(result.ticks);
+    expect(hashWaveEnd(state)).toBe(result.hash);
   });
 });

@@ -40,7 +40,9 @@ import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/conte
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, wildTypeGenome } from '../src/genome/genome';
-import { CellType, makeGrid } from '../src/grid/grid';
+import { CellType, applyLayout, makeGrid } from '../src/grid/grid';
+import { canPlace } from '../src/grid/can-place';
+import type { Action } from '../src/sim/actions';
 import type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance } from '../src/sim/layout';
 import type { SimState } from '../src/sim/state';
 import {
@@ -68,6 +70,12 @@ import {
   slowPermilleAt,
 } from '../src/sim/towers';
 import type { WaveSpec } from '../src/sim/wave-spec';
+import { PROTO_TOWER_IDS, protoLayout } from '../src/sim/proto-layout';
+import { simulateWave } from '../src/sim/simulate';
+// Фикстура волны T-0.2.6: её же читает `determinism.test.ts`, поэтому она несёт свой индекс
+// контента. Второй экземпляр `ContentIndex` в этом файле ничего не стоит — `loadContent` чиста, а
+// общая фикстура важнее: две копии волны разошлись бы молча, и два файла сравнивали бы разное.
+import { testBiome, testContent, testLayout, testWaveSpec, testWaveSpecToCap } from './fixtures/wave';
 
 const content: ContentIndex = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -1526,5 +1534,163 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(state.telemetry[1].leakByRoute[2]).toBeGreaterThan(0);
     // Прогресс по пути накоплен приращениями максимума и переживает освобождение слотов (D75, D76).
     expect(state.telemetry[0].sumMaxPathFracPermille).toBeGreaterThan(0);
+  });
+});
+
+describe('T-0.2.6 · simulateWave, WaveResult и эталонная расстановка', () => {
+  it('protoLayout ставит четыре прототипные башни на первые клетки buildable по возрастанию индекса', () => {
+    const layout = protoLayout(testContent, testBiome);
+
+    expect(layout.biome).toBe(testBiome.id);
+    expect(layout.barriers).toHaveLength(0);
+    expect(layout.zones).toHaveLength(0);
+    // Порядок типов — таблица C4 («Прото» = да) и стартовый арсенал §6.2. Он задаёт порядок слотов
+    // `SimState.towers`, то есть входит в `hashState` и `hashWaveEnd`: перестановка обесценит
+    // золотые фикстуры дня 10, не изменив в игре ничего.
+    expect(layout.towers.map((t) => t.type)).toEqual([
+      'tower:macrophage',
+      'tower:neutrophil',
+      'tower:complement',
+      'tower:mast_cell',
+    ]);
+    expect(PROTO_TOWER_IDS).toEqual(layout.towers.map((t) => t.type));
+    // Первые четыре `buildable` карты `bloodstream` — ряд 1, клетки 26…29 (`i = y × width + x`,
+    // C3). Любое другое прочтение «первых клеток» (по столбцам, по расстоянию до ядра, по маршруту)
+    // даёт другую расстановку, другой `hashWaveEnd` и другое число `bench` (T-0.2.7).
+    expect(layout.towers.map((t) => t.y * testBiome.width + t.x)).toEqual([26, 27, 28, 29]);
+    expect(layout.towers.map((t) => t.id)).toEqual([0, 1, 2, 3]);
+
+    for (const instance of layout.towers) {
+      const data = testContent.towers[instance.type];
+      expect(instance.a).toBe(0);
+      expect(instance.b).toBe(0);
+      expect(instance.disabledTicks).toBe(0);
+      // Приоритет, HP и вложенные АТФ — из данных типа: игрок купил башню и ничего не улучшал.
+      expect(instance.priority).toBe(data.priority);
+      expect(instance.hp).toBe(data.hp);
+      expect(instance.invested).toBe(data.cost);
+    }
+  });
+
+  it('эталонная расстановка допустима: путь от ядра к обоим входам остаётся', () => {
+    const grid = makeGrid(testBiome);
+    applyLayout(grid, protoLayout(testContent, testBiome));
+
+    // `canPlace` истинна только тогда, когда после постройки **каждый** вход достижим от ядра
+    // (§5.2). Проверка на свободной клетке того же ряда сильнее нужной: она требует достижимости
+    // при пяти занятых клетках вместо четырёх.
+    expect(canPlace(grid, cellOf(10, 1))).toBe(true);
+  });
+
+  it('WaveResult собирает счётчики §8.17 в единицах D175', () => {
+    const spec = testWaveSpec();
+    const result = simulateWave(testContent, testLayout(), spec, SEED);
+
+    // Волна кончилась сама: все выпущенные существа убиты или утекли, до потолка дело не дошло.
+    expect(result.ticks).toBeLessThan(testBiome.waveCapTicks);
+    expect(result.survived).toBe(0);
+    // `killed` и `leaked` — ШТУКИ, `spawnedBiomass` и `leakedBiomass` — БИОМАССА (D175). Дикий тип
+    // стоит 10 биомассы (C3), поэтому 24 существа дают ровно 240.
+    expect(result.killed + result.leaked).toBe(24);
+    expect(result.spawnedBiomass).toBe(240);
+    expect(result.leaked).toBeGreaterThan(0);
+    expect(result.leakedBiomass).toBe(result.leaked * 10);
+    // Урон утечки равен `biomassCost` без делителя (D22, `leakDamageDivisor = 1`), поэтому
+    // `coreDamage` численно совпадает с утёкшей биомассой — это следствие, а не тождество полей.
+    expect(result.coreDamage).toBe(result.leakedBiomass);
+    expect(result.deathHeat).toHaveLength(testBiome.width * testBiome.height);
+    expect(result.leakHeat).toHaveLength(testBiome.width * testBiome.height);
+  });
+
+  it('WaveResult.telemetry идёт по группам WaveSpec, а total — их сумма', () => {
+    const spec = testWaveSpec();
+    const result = simulateWave(testContent, testLayout(), spec, SEED);
+
+    expect(result.telemetry).toHaveLength(spec.groups.length);
+    // `count` группы — размер из `WaveSpec` (D173), а не число дошедших.
+    for (let g = 0; g < spec.groups.length; g++) expect(result.telemetry[g].count).toBe(spec.groups[g].count);
+
+    let damageTaken = 0;
+    let hits = 0;
+    for (const one of result.telemetry) {
+      damageTaken += one.damageTaken;
+      hits += one.hitsByTower[0];
+    }
+    expect(result.total.count).toBe(24);
+    expect(result.total.damageTaken).toBe(damageTaken);
+    expect(result.total.hitsByTower[0]).toBe(hits);
+    // Сумма — отдельная запись, а не первая группа: иначе `total` менялся бы вместе с ней.
+    expect(result.total).not.toBe(result.telemetry[0]);
+  });
+
+  it('журнал волны начинается WAVE_START и кончается WAVE_END с первыми 8 hex хэша', () => {
+    const spec = testWaveSpec();
+    const result = simulateWave(testContent, testLayout(), spec, SEED);
+
+    expect(result.events.length % EVENT_STRIDE).toBe(0);
+    // `WAVE_START` пишет тик 0, а не `startWave` (решение дня 2 №28), поэтому запись стоит первой.
+    expect(result.events[0]).toBe(0);
+    expect(result.events[1]).toBe(EventType.WAVE_START);
+    expect(result.events[2]).toBe(spec.wave);
+    expect(result.events[4]).toBe(spec.groups.length);
+    expect(result.events[5]).toBe(spec.biomassBudget);
+
+    // `WAVE_END` пишет `simulateWave`: до конца волны хэша не существует. Поля — таблица §17.5.
+    const at = result.events.length - EVENT_STRIDE;
+    expect(result.events[at]).toBe(result.ticks);
+    expect(result.events[at + 1]).toBe(EventType.WAVE_END);
+    expect(result.events[at + 2]).toBe(spec.wave);
+    expect(result.events[at + 3]).toBe(0);
+    // Утечка в промилле — §12.5 дословно (`leakedBiomass × 1000 / spawnedBiomass`), целочисленно.
+    expect(result.events[at + 4]).toBe(Math.trunc((result.leakedBiomass * 1000) / result.spawnedBiomass));
+    // Поле `b` — первые 8 hex строки `hashWaveEnd` одним Int32 (решение T-0.2.3): 16 hex в Int32 не
+    // помещаются, а обе половины обязаны прийти из одного вызова (§17.4).
+    expect(result.events[at + 5]).toBe(parseInt(result.hash.slice(0, 8), 16) | 0);
+  });
+
+  it('волна доигрывается до потолка, пока не выпущены все группы (§4.2)', () => {
+    const result = simulateWave(testContent, testLayout(), testWaveSpecToCap(), SEED);
+
+    expect(result.ticks).toBe(testBiome.waveCapTicks);
+    // «Выжившие» §8.17 — живые на потолке: не убиты и не утекли. Читаются после цикла, поэтому
+    // сходятся с `survivedAtCap` телеметрии, посчитанной тем же проходом по слотам.
+    expect(result.survived).toBeGreaterThan(0);
+    let survivedAtCap = 0;
+    for (const one of result.telemetry) survivedAtCap += one.survivedAtCap;
+    expect(survivedAtCap).toBe(result.survived);
+    expect(result.total.survivedAtCap).toBe(result.survived);
+  });
+
+  it('действия применяются курсором §8.17, а до чего волна не дожила — не применяется', () => {
+    const layout = testLayout();
+    const base = simulateWave(testContent, layout, testWaveSpec(), SEED).hash;
+
+    // Смена приоритета макрофага на нулевом тике: код приоритета лежит в колонке башни (D176) и
+    // входит в `hashState`, поэтому расхождение хэша доказывает, что действие дошло до состояния;
+    // что оно меняет выбор цели, проверено тестами приоритетов выше.
+    const early: Action[] = [{ t: 0, type: 'priority', slot: 0, mode: 'last' }];
+    expect(simulateWave(testContent, layout, testWaveSpec(), SEED, early).hash).not.toBe(base);
+
+    // Действие на тике, до которого волна не дожила: курсор §8.17 двигается только на точном
+    // равенстве `t === state.tick`, поэтому хвост остаётся неприменённым — и это не потеря, а конец
+    // волны. Хэш обязан совпасть с прогоном без действий.
+    const late: Action[] = [{ t: 100000, type: 'priority', slot: 0, mode: 'last' }];
+    expect(simulateWave(testContent, layout, testWaveSpec(), SEED, late).hash).toBe(base);
+  });
+
+  it('несортированные действия и волна без групп роняют прогон, а не теряются молча', () => {
+    const layout = testLayout();
+    const unsorted: Action[] = [
+      { t: 10, type: 'priority', slot: 0, mode: 'last' },
+      { t: 5, type: 'priority', slot: 0, mode: 'first' },
+    ];
+    // Курсор §8.17 съел бы второе действие целиком и молча: бой разошёлся бы с реплеем без ошибки.
+    expect(() => simulateWave(testContent, layout, testWaveSpec(), SEED, unsorted)).toThrow(/не отсортированы/);
+    const negative: Action[] = [{ t: -1, type: 'priority', slot: 0, mode: 'last' }];
+    expect(() => simulateWave(testContent, layout, testWaveSpec(), SEED, negative)).toThrow(/тик/);
+
+    // Волна без групп: ноль тиков, журнал без `WAVE_START` и телеметрия без длин массивов.
+    const empty: WaveSpec = { wave: 1, biomassBudget: 40, groups: [], fallback: false };
+    expect(() => simulateWave(testContent, layout, empty, SEED)).toThrow(/без групп/);
   });
 });

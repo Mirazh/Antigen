@@ -135,6 +135,13 @@ export {
 } from './sim/state';
 // sim/step — T-0.2.5. Один тик 50 мс в порядке §17.2; `DeathCause` — коды поля `a` записи `DEATH`.
 export { DeathCause, stepWave } from './sim/step';
+// sim/simulate и sim/proto-layout — T-0.2.6, последние публичные имена дня 2. `WaveResult.hash` —
+// это `hashWaveEnd` (D107, D164: строка 16 hex), поле `anomalyFlags` допишет T-0.9.1.
+// `protoLayout` — единственный алгоритм эталонной расстановки прототипа: `benchLayout` (T-0.2.7),
+// `buildExplainInput` (T-0.4.2) и `buildParityCase` (T-0.5.8) берут расстановку отсюда.
+export type { WaveResult } from './sim/simulate';
+export { simulateWave } from './sim/simulate';
+export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
