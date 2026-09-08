@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "sim-cli": "./src/index.ts"
+  },
   "dependencies": {
     "@antigen/content": "workspace:*",
     "@antigen/core": "workspace:*"

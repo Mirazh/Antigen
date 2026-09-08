@@ -7,8 +7,13 @@
 # Задания lint, typecheck и test — это ровно скрипты корневого package.json (T-0.1.1, T-0.1.2):
 # логика прогона живёт в них, а не в YAML, поэтому смена раннера ничего здесь не ломает.
 #
+# Задание bench (T-0.2.7) устроено иначе: его порог относительный. Абсолютное «≥300 симуляций волны
+# в секунду на M2» (план T-0.2, §17.8) остаётся ручной проверкой на машине разработчика — строка
+# «Как проверяются пороги производительности в CI» таблицы «Умолчания по инструментам», — потому что
+# ubuntu-latest не M2 и общей с ним шкалы не имеет. В CI сравнивается своё со своим: `msPerRun` этого
+# прогона против `msPerRun` базовой линии, снятой на том же раннере, с допуском в процентах.
+#
 # Чего тут нет и почему:
-#   * bench с относительным порогом — T-0.2.7: команды `sim-cli bench` ещё не существует;
 #   * size-limit — фаза 2;
 #   * lint:rules — по контракту T-0.1.2 этот скрипт обязан падать (он линтует файл-фикстуру,
 #     каждая строка которого нарушает режим детерминизма ядра), поэтому в CI его быть не может.
@@ -85,3 +90,53 @@ jobs:
       # hash64lite там ничего бы не показала (§17.9, риск R11 канона C15).
       - run: npx playwright install --with-deps webkit
       - run: pnpm e2e
+
+  # bench — T-0.2.7. Порог относительный: базовая линия живёт в кэше Actions по ключу «раннер плюс
+  # архитектура», а не в репозитории (`.gitignore` держит `reports/*`, и линия, снятая на M2, для
+  # ubuntu-latest всё равно ничего не значит — таблица «Умолчания по инструментам»: «базовая линия
+  # снимается на самом раннере»). Первый прогон линию только записывает, дальше сравнивает с ней.
+  bench:
+    name: bench
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: corepack enable
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Ключ с `github.run_id` уникален на запись (кэши Actions неизменяемы), а читается по префиксу
+      # `restore-keys` — то есть берётся последняя линия, сохранённая на main этим же раннером.
+      - name: Базовая линия этого раннера
+        uses: actions/cache/restore@v4
+        with:
+          path: reports/bench-baseline.json
+          key: bench-baseline-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: |
+            bench-baseline-${{ runner.os }}-${{ runner.arch }}-
+      - name: Замер
+        run: |
+          if [ -f reports/bench-baseline.json ]; then
+            pnpm sim-cli bench --no-absolute --out reports/bench-ci.json --baseline reports/bench-baseline.json
+          else
+            echo 'Базовой линии этого раннера ещё нет: этот прогон её записывает, сравнивать не с чем.'
+            pnpm sim-cli bench --no-absolute --out reports/bench-ci.json
+          fi
+      # Линия обновляется только с main: замер ветки не должен становиться нормой для следующих PR.
+      - name: Обновить базовую линию
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cp reports/bench-ci.json reports/bench-baseline.json
+      - name: Сохранить базовую линию
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: reports/bench-baseline.json
+          key: bench-baseline-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+      - name: Отчёт замера артефактом
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-report
+          path: reports/bench-ci.json
+          if-no-files-found: ignore
