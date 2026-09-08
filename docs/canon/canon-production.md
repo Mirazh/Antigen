@@ -914,6 +914,8 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D168 | `TargetPriority` имеет девять значений: восемь режимов с RU-подписями, которые переключает игрок, плюс `none` — «башня цель не выбирает», без подписи и без переключателя |
 | D169 | Запись D80 уточнена: `cost_i_milli = trunc(k_milli × (v − offset)^pow / 1000^pow) + flat_milli·[v ≥ onlyAbove]`, где `v` и `offset` — в промилле (значение `genome[i]`, при `scale = 1` поднятое ×1000), `k_milli = 1000·k`, `flat_milli = 1000·flat` |
 | D170 | Перечень `effects[].kind` из D162 расширен пятью видами примера `upgrade:macrophage.*` в §24.3: `damage_mult_permille`, `damage_mult_vs_marked_permille`, `fire_rate_permille`, `radius_add`, `chain_hit`. Виды эффектов остальных двенадцати веток прототипа называются вместе с самими улучшениями в фазе 1 |
+| D171 | Словарь `visual.layer` в `genes.json` закреплён шестнадцатью именами, по одному на канал §9.2: `body_scale`, `body_lobes`, `body_pattern`, `body_alpha`, `ring_sector`, `ring_thickness`, `inner_disk`, `outline`, `halo`, `core_pulse`, `core_flicker`, `flagella`, `flagella_tilt`, `trail`, `group_links`, `icon`. Двойной приоритет §9.2 записывается вторым полем: `visual.outlinePriority` для приоритета контура, `visual.icon` для генов, рисующих иконку |
+| D172 | Поле `counters` башни перечисляет гены, которые она контрит **без улучшений**; запись, помеченная веткой («B1», «B2», «B1/B2»), принадлежит разблокировке этой ветки и в `counters` фазы 0 не входит. По этому правилу `neutrophil.counters` включает `armor_shell`: горение нейтрофила базовое, а периодический урон оболочку игнорирует (C4, C5) |
 
 ### C26.3 Ответы Дениса (D58–D72, 2026-09-06)
 

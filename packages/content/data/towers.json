@@ -118,7 +118,8 @@
       "gene:swarm",
       "gene:split_on_death",
       "gene:spores",
-      "gene:choke_pause"
+      "gene:choke_pause",
+      "gene:armor_shell"
     ],
     "counteredBy": [
       "gene:resist_oxidative",

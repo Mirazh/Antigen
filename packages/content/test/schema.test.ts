@@ -232,3 +232,19 @@ describe('genes.json', () => {
     for (const id of sortedKeys(genes)) expect(genes[id].lockedByDefault, `${id}`).toBeUndefined();
   });
 });
+
+it('counters каждой башни называют существующие гены', () => {
+  // D172: `counters` — гены, которые башня контрит без улучшений. Проверяется целостность
+  // ссылки, и только она. Обратной проверки здесь нет и быть не может: `requiresAny` гена —
+  // это гейт («ген в пуле мутаций, только если открыта ≥1 контрмера», §7.2), а не зеркало
+  // `counters`, и он законно ссылается на башни фаз 1–2, зоны и действия, которых в контенте
+  // фазы 0 ещё нет. Симметрии между двумя полями документы не требуют: `speed` и `decoy`
+  // доступны с начала и ни от чего не гейтятся, хотя макрофаг их контрит.
+  const dangling: string[] = [];
+  for (const [towerId, tower] of Object.entries(towers)) {
+    for (const geneId of tower.counters) {
+      if (!(geneId in genes)) dangling.push(`${towerId}.counters → несуществующий ${geneId}`);
+    }
+  }
+  expect(dangling, dangling.join('; ')).toEqual([]);
+});
