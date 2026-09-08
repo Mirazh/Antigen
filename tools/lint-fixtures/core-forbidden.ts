@@ -26,3 +26,6 @@ export const round = Math.round(0.5); // no-restricted-properties: вторая 
 export const power = 1024 ** -0.35; // no-restricted-syntax: ** при дробной степени — это Math.pow, §17.2 и §7.6
 export const dyn = import('pixi.js'); // no-restricted-syntax: динамический import обходит no-restricted-imports
 export const req = require('howler'); // no-restricted-syntax: require обходит no-restricted-imports
+export { pipeline } from 'stream/promises'; // no-restricted-imports: подпуть встроенного модуля ловится тем же якорем
+export const proc = process.argv; // no-restricted-globals: ядро не знает Node — §17.1, тот же код идёт в браузер
+export const buf = Buffer.alloc(1); // no-restricted-globals: типизированные массивы вместо Buffer, §17.1

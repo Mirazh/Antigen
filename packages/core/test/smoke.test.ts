@@ -14,7 +14,8 @@ import coreTsconfig from '../tsconfig.json';
 import * as core from '../src/index';
 
 /** Типы нарочно шире выведенных из JSON: иначе `lib` нечем проверить, пока ключа в файле нет. */
-const coreCompilerOptions: { lib?: string[]; outDir?: string } = coreTsconfig.compilerOptions;
+const coreCompilerOptions: { lib?: string[]; outDir?: string; types?: string[] } = coreTsconfig.compilerOptions;
+const coreInclude: string[] = coreTsconfig.include;
 const coreDependencies: Record<string, string> = coreManifest.dependencies;
 
 describe('T-0.1.1 · монорепо', () => {
@@ -37,6 +38,26 @@ describe('T-0.1.1 · монорепо', () => {
 
   it('ядро не подключает библиотеки DOM', () => {
     expect(coreCompilerOptions.lib ?? []).not.toContain('DOM');
+  });
+
+  it('ядро не типизирует глобалы Node', () => {
+    // §17.1: «`packages/core` не импортирует ничего, кроме собственных модулей (ни DOM, ни Pixi, ни
+    // Node API)». До дня 2 это держалось само собой — пакетов `@types` в воркспейсе не было вовсе.
+    // T-0.2.7 завела `@types/node` (без него не типизируется `sim-cli`), и одна общая программа
+    // `tsc` раздала глобалы Node всем пакетам сразу: `process`, `Buffer` и таймеры Node стали
+    // компилироваться в ядре без единой ошибки. ESLint T-0.1.2 их не ловит — его список запретов
+    // (строка «Правило ядра в ESLint» таблицы «Умолчания по инструментам») знает `Date` и
+    // `performance`, но не `process`, и расширять его по вкусу нельзя.
+    //
+    // Забор восстановлен отдельной программой для ядра, и держится он на двух половинах:
+    //   1. `types: []` — ни один пакет `@types` не подключается автоматически;
+    //   2. `include` без `test/**` — типы vitest тянут `@types/node` в любую программу, где лежат
+    //      тесты ядра, и `types: []` там уже ничего не решает (проверено `tsc --explainFiles`).
+    // Тесты ядра остаются в корневой программе — её проходит второй `tsc` скрипта `typecheck`.
+    // Поведение (а не форма конфига) проверяется тестом «программа ядра не знает process и Buffer»
+    // в `packages/sim-cli/test/core-type-fence.test.ts`: там `tsc` зовут на пробном файле.
+    expect(coreCompilerOptions.types).toEqual([]);
+    expect(coreInclude.filter((glob) => glob.startsWith('test'))).toEqual([]);
   });
 
   it('единственный вход ядра — публичная бочка', () => {

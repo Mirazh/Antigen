@@ -5,8 +5,17 @@
  * grid, flowfield, sim, genome, evolve, compose, explain, rng, hash, replay, worker-protocol.
  */
 
-// hash — T-0.1.3. `hashState`, `hashWaveEnd` (день 2) и `hashLayout` (день 9) добавятся сюда же.
-export { FNV_OFFSET, FNV_PRIME, FNV_OFFSET_B, fnv1a32Str, fnv1a32Words, hash64lite } from './hash/fnv';
+// hash — T-0.1.3; `hashState` и `hashWaveEnd` дописала T-0.2.5, `hashLayout` придёт на дне 9.
+export {
+  FNV_OFFSET,
+  FNV_PRIME,
+  FNV_OFFSET_B,
+  fnv1a32Str,
+  fnv1a32Words,
+  hash64lite,
+  hashState,
+  hashWaveEnd,
+} from './hash/fnv';
 
 // rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`.
 export type { Rng } from './rng/sfc32';
@@ -17,13 +26,15 @@ export { pickDistinct, signedPermille } from './rng/helpers';
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
 export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
 
-// grid — T-0.1.5. Наложение `Layout` на `cells` (клетки `tower` и `barrier`) — T-0.2.3.
+// grid — T-0.1.5; наложение `Layout` на `cells` (клетки `tower` и `barrier`) — `applyLayout`,
+// T-0.2.3: его зовёт `startWave` до того, как печётся первое поле класса.
 export type { Grid } from './grid/grid';
 export {
   CellType,
   DIRS8,
   DIR_VECTORS,
   OPPOSITE,
+  applyLayout,
   coreCells,
   cutsCorner,
   makeGrid,
@@ -33,13 +44,104 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5 (биом) и T-0.1.10 (индекс). Ветки `towers` и `genes` в `ContentIndex`
-// дописывает T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4;
-// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены) и T-0.2.3 (раздел `run`
+// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра). Остальные разделы `tuning`
+// дописывает T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле
+// `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
-export { loadBiome } from './content/biome';
-export type { ContentIndex, RawContentFiles } from './content/index';
-export { canonicalJson, loadContent } from './content/index';
+export { GENE_COUNT, GENE_IDS, loadBiome } from './content/biome';
+export type {
+  ContentIndex,
+  DamageType,
+  GeneCost,
+  GeneData,
+  GeneJson,
+  GeneKind,
+  GeneSumConstraint,
+  GeneTemplate,
+  GeneVisual,
+  RawContentFiles,
+  TowerData,
+  TowerEffect,
+  TowerEffectJson,
+  TowerEffectKind,
+  TowerJson,
+  TowerUpgrade,
+  TowerUpgradeJson,
+  TowerUpgrades,
+  Tuning,
+  TuningJson,
+  TuningRun,
+} from './content/index';
+export { DAMAGE_TYPES, canonicalJson, loadContent, loadGene, loadTower, loadTuning } from './content/index';
+
+// genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
+// квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
+export type { GeneName, GeneTables, Genome } from './genome/genome';
+// `GENE_RANGE` и `GENE_INT` отдельными именами не экспортируются: это поля `ContentIndex`
+// (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
+export { GENE, buildGeneTables, genomeAt, wildTypeGenome } from './genome/genome';
+export type { Phenotype } from './genome/phenotype';
+export { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from './genome/phenotype';
+export { quantizeForVisual, visualKey } from './genome/quantize';
+
+// sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
+// дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6
+// (`simulateWave`, `WaveResult`, `protoLayout`, `hashWaveEnd`) — она же закрывает бочку дня.
+export type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance, ZoneInstance } from './sim/layout';
+export { TARGET_PRIORITIES, targetPriorityCode } from './sim/layout';
+export type { Action } from './sim/actions';
+export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from './sim/wave-spec';
+export type { EventsBuffer } from './sim/events';
+export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
+export type { GroupTelemetry } from './sim/telemetry';
+export { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from './sim/telemetry';
+// sim/towers — T-0.2.4. Выбор цели, конвейер урона, периодика и запекание расстановки в сетку;
+// `expectedDamage` живёт рядом с `costK` в `flowfield` и экспортирован ниже.
+export type { TowerField } from './sim/towers';
+export {
+  PERIODIC_INTERVAL_TICKS,
+  RETARGET_INTERVAL_TICKS,
+  aoeTargets,
+  applyDamage,
+  applyPeriodic,
+  bakeTowerField,
+  dpsEffective,
+  hitTicksEff,
+  periodicDamage,
+  priorityKey,
+  selectTarget,
+  slowPermilleAt,
+  strikeDamage,
+  targetValid,
+  towerRadiusUnits,
+  towerSlowPermille,
+} from './sim/towers';
+export type { SimState, WaveState } from './sim/state';
+export {
+  CREATURE_COLUMN_COUNT,
+  CreatureColumn,
+  CreatureState,
+  FLOW_VARIANT,
+  FLOW_VARIANTS,
+  SPAWN_STRIDE,
+  SpawnColumn,
+  TOWER_COLUMN_COUNT,
+  TowerColumn,
+  allocSlot,
+  flowDir,
+  freeSlot,
+  startWave,
+} from './sim/state';
+// sim/step — T-0.2.5. Один тик 50 мс в порядке §17.2; `DeathCause` — коды поля `a` записи `DEATH`.
+export { DeathCause, stepWave } from './sim/step';
+// sim/simulate и sim/proto-layout — T-0.2.6, последние публичные имена дня 2. `WaveResult.hash` —
+// это `hashWaveEnd` (D107, D164: строка 16 hex), поле `anomalyFlags` допишет T-0.9.1.
+// `protoLayout` — единственный алгоритм эталонной расстановки прототипа: `benchLayout` (T-0.2.7),
+// `buildExplainInput` (T-0.4.2) и `buildParityCase` (T-0.5.8) берут расстановку отсюда.
+export type { WaveResult } from './sim/simulate';
+export { simulateWave } from './sim/simulate';
+export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
@@ -47,8 +149,9 @@ export { canonicalJson, loadContent } from './content/index';
 // пробы — e2e-сверка Node ↔ WebKit T-0.1.8, которая грузит собранное ядро целиком.
 export { runDeterminismProbe } from './sim/probe';
 
-// flowfield — T-0.1.6. Полные слагаемые `costK` и `expectedDamage` дописывает T-0.2.4; упаковку
-// полей волны в `SimState.flow` — T-0.2.3.
+// flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
+// полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит
+// вместе с зонами после раннего доступа (D24).
 export type { ClassParams, FlowField } from './flowfield/flowfield';
-export { INF, buildDistBase, buildFlowField, costK, passableFor } from './flowfield/flowfield';
+export { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from './flowfield/flowfield';
 export { IntMinHeap } from './flowfield/heap';

@@ -26,13 +26,30 @@
 import { describe, expect, it } from 'vitest';
 
 import biomesJson from '@antigen/content/data/biomes.json';
+import genesJson from '@antigen/content/data/genes.json';
+import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
 
 import type { BiomeJson } from '../src/content/biome';
-import { loadBiome } from '../src/content/biome';
-import type { RawContentFiles } from '../src/content/index';
+import { GENE_COUNT, GENE_IDS, loadBiome } from '../src/content/biome';
+import type { GeneJson, RawContentFiles, TowerJson, TuningJson } from '../src/content/index';
 import { canonicalJson, loadContent } from '../src/content/index';
+import { buildDistBase } from '../src/flowfield/flowfield';
 
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
+
+/**
+ * Ветки `towers` и `genes` пришли с T-0.2.1, ветка `tuning` — с T-0.2.3 (раздел `run`, D179), и в
+ * `RawContentFiles` все они обязательны: `contentHash` считается по прочитанным файлам (D159), и
+ * необязательное поле означало бы контент, молча выпавший из хэша. Тесты биома их не трогают,
+ * поэтому здесь они стоят одной константой — важно только, что во всех сравнениях ниже они
+ * одинаковы.
+ */
+const otherFiles = {
+  towers: towersJson as unknown as Record<string, TowerJson>,
+  genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
+};
 
 /**
  * Изменяемая копия `BiomeJson`: сам тип объявлен через `readonly`, а тестам нужно трогать
@@ -59,7 +76,7 @@ function cloneBloodstream(): MutableBiomeJson {
 
 /** Индекс из одного биома; ключ берётся из `id`, чтобы правку `id` тоже можно было проверить. */
 function indexFrom(biome: MutableBiomeJson): ReturnType<typeof loadContent> {
-  return loadContent({ biomes: { [biome.id]: biome } });
+  return loadContent({ biomes: { [biome.id]: biome }, ...otherFiles });
 }
 
 /** Хэш контента из одного биома с внесённой правкой. */
@@ -69,7 +86,7 @@ function hashWith(mutate: (biome: MutableBiomeJson) => void): string {
   return indexFrom(biome).contentHash;
 }
 
-const baseFiles: RawContentFiles = { biomes: { 'biome:bloodstream': bloodstreamJson } };
+const baseFiles: RawContentFiles = { biomes: { 'biome:bloodstream': bloodstreamJson }, ...otherFiles };
 
 // ── Критерий карточки ────────────────────────────────────────────────────────────────────────
 
@@ -90,8 +107,14 @@ it('canonicalJson даёт одну и ту же строку для двух о
   // порядке ключей дают одну строку, а значит один `contentHash`.
   const other = cloneBloodstream();
   other.id = 'biome:test_second';
-  const straight = loadContent({ biomes: { 'biome:bloodstream': bloodstreamJson, 'biome:test_second': other } });
-  const reversed = loadContent({ biomes: { 'biome:test_second': other, 'biome:bloodstream': bloodstreamJson } });
+  const straight = loadContent({
+    biomes: { 'biome:bloodstream': bloodstreamJson, 'biome:test_second': other },
+    ...otherFiles,
+  });
+  const reversed = loadContent({
+    biomes: { 'biome:test_second': other, 'biome:bloodstream': bloodstreamJson },
+    ...otherFiles,
+  });
   expect(canonicalJson(straight)).toBe(canonicalJson(reversed));
   expect(straight.contentHash).toBe(reversed.contentHash);
 });
@@ -225,11 +248,30 @@ describe('loadContent', () => {
     expect(biome.waveCapTicks).toBe(direct.waveCapTicks);
   });
 
+  it('строит distBase один раз на биом при загрузке (D77)', () => {
+    const content = loadContent(baseFiles);
+    // Ветка заведена по биому и ровно по тем же ключам: `startWave` берёт её готовой и Дейкстру на
+    // старте волны не гоняет (D77 — «одно на биом, строится при загрузке»).
+    expect(Object.keys(content.distBase)).toEqual(Object.keys(content.biomes));
+
+    const biome = content.biomes['biome:bloodstream'];
+    expect(content.distBase[biome.id]).toHaveLength(biome.width * biome.height);
+    expect(Array.from(content.distBase[biome.id])).toEqual(Array.from(buildDistBase(biome)));
+    // Ссылка одна на весь индекс: второе чтение той же ветки — тот же буфер, а не копия.
+    expect(content.distBase[biome.id]).toBe(content.distBase[biome.id]);
+  });
+
   it('раскладывает ключи биомов в один и тот же порядок независимо от порядка файла', () => {
     const other = cloneBloodstream();
     other.id = 'biome:aaa';
-    const straight = loadContent({ biomes: { 'biome:aaa': other, 'biome:bloodstream': bloodstreamJson } });
-    const reversed = loadContent({ biomes: { 'biome:bloodstream': bloodstreamJson, 'biome:aaa': other } });
+    const straight = loadContent({
+      biomes: { 'biome:aaa': other, 'biome:bloodstream': bloodstreamJson },
+      ...otherFiles,
+    });
+    const reversed = loadContent({
+      biomes: { 'biome:bloodstream': bloodstreamJson, 'biome:aaa': other },
+      ...otherFiles,
+    });
     expect(Object.keys(straight.biomes)).toEqual(['biome:aaa', 'biome:bloodstream']);
     expect(Object.keys(reversed.biomes)).toEqual(['biome:aaa', 'biome:bloodstream']);
   });
@@ -237,7 +279,7 @@ describe('loadContent', () => {
   it('отклоняет запись, ключ которой не совпадает с её id', () => {
     // Раскладка агрегата держится на равенстве ключа и `id`; расхождение — испорченный контент,
     // а не повод молча выбрать одно из двух (P2 «движок владеет состоянием», §24.3).
-    expect(() => loadContent({ biomes: { 'biome:typo': bloodstreamJson } })).toThrow(/biome:typo/);
+    expect(() => loadContent({ biomes: { 'biome:typo': bloodstreamJson }, ...otherFiles })).toThrow(/biome:typo/);
   });
 
   it('роняет загрузку на испорченной карте биома', () => {
@@ -264,5 +306,158 @@ describe('loadContent', () => {
 
     // И правка источника значимая: пересборка из него даёт уже другой хэш.
     expect(indexFrom(source).contentHash).not.toBe(content.contentHash);
+  });
+});
+
+// ── Долг дня 1: `lockedGenes` с непустым списком (закрывает T-0.2.1) ─────────────────────────
+
+describe('loadBiome с непустым lockedGenes', () => {
+  /**
+   * Журнал дня 1 оставил это открытым: «`loadBiome` на непустом списке падает — таблицы «id гена →
+   * индекс» до `genes.json` нет». Таблица `GENE_IDS` в ядре появилась там же, поэтому загрузка
+   * работает; чего не было — проверки. Биом синтетический: в `bloodstream` список пуст (§24.3), а
+   * непустой — только у `lymph_node`, биома фазы 2 (C3, C5).
+   */
+  function withLockedGenes(ids: string[]): ReturnType<typeof loadBiome> {
+    const biome = cloneBloodstream();
+    biome.id = 'biome:test_locked';
+    biome.lockedGenes = ids;
+    return loadBiome(biome);
+  }
+
+  it('переводит список id в 22 флага по порядку GENE_IDS', () => {
+    // `lymph_node` запирает `path_preference`, потому что вход там один (C3, C5); второй id взят
+    // из другого конца таблицы, чтобы поймать перепутанный порядок.
+    const locked = withLockedGenes(['gene:path_preference', 'gene:mutability']).lockedGenes;
+    expect(locked).toHaveLength(22);
+    expect(locked[GENE_IDS.indexOf('gene:path_preference')]).toBe(1);
+    expect(locked[GENE_IDS.indexOf('gene:mutability')]).toBe(1);
+
+    let raised = 0;
+    for (let i = 0; i < locked.length; i++) raised += locked[i];
+    expect(raised, 'подняты только два флага').toBe(2);
+  });
+
+  it('роняет загрузку на неизвестном гене', () => {
+    expect(() => withLockedGenes(['gene:no_such_gene'])).toThrow(/gene:no_such_gene/);
+  });
+
+  it('доходит до индекса через loadContent', () => {
+    const biome = cloneBloodstream();
+    biome.id = 'biome:test_locked';
+    biome.lockedGenes = ['gene:path_preference'];
+    const content = loadContent({ biomes: { 'biome:test_locked': biome }, ...otherFiles });
+    const flags = content.biomes['biome:test_locked'].lockedGenes;
+    expect(flags[GENE_IDS.indexOf('gene:path_preference')]).toBe(1);
+    // И тот же ген есть в `genes.json`: раньше эти две таблицы существовали порознь.
+    expect(content.genes[GENE_IDS.indexOf('gene:path_preference')].id).toBe('gene:path_preference');
+  });
+});
+
+// ── T-0.2.1: ветки `towers` и `genes` индекса ────────────────────────────────────────────────
+
+/**
+ * Проверки ниже пришли из `packages/content/test/schema.test.ts`, и переезд у них не косметический.
+ * §17.1 задаёт направление зависимостей дословно — «content → core → sim-cli | apps/game», — а
+ * `@antigen/core` в `devDependencies` пакета `content` эту стрелку разворачивал: `pnpm install`
+ * печатал «WARN There are cyclic workspace dependencies: packages/content, packages/core». Всё,
+ * чему нужно ядро, живёт здесь; в пакете `content` осталось то, что он проверяет сам про себя —
+ * данные против схем.
+ *
+ * `@antigen/content/data/*.json` в эту сторону импортируется свободно: ядро уже зависит от
+ * контента, и файлы биома читаются так же с дня 1.
+ */
+
+/** Ключи агрегата в стабильном порядке: обход объекта не должен зависеть от порядка файла. */
+function sortedKeys(aggregate: Record<string, unknown>): string[] {
+  return Object.keys(aggregate).sort();
+}
+
+// ── Долг дня 1: две копии порядка генов ──────────────────────────────────────────────────────
+
+it('порядок genes.json совпадает с GENE_IDS ядра поимённо', () => {
+  // Критерий T-0.2.1 сверяет `genes.json` сам с собой — «индексы образуют 0–21 без пропусков и
+  // дублей». Здесь — вторая копия того же порядка: таблица ядра, по которой `loadBiome` переводит
+  // `lockedGenes` биома в 22 флага, а `Genome = Int32Array(22)` раскладывает гены по слотам.
+  // Сверка поимённая и по обеим сторонам: «столько же» и «те же имена в тех же местах».
+  expect(GENE_IDS).toHaveLength(GENE_COUNT);
+  expect(sortedKeys(otherFiles.genes)).toHaveLength(GENE_COUNT);
+
+  const byIndex: string[] = [];
+  for (const id of sortedKeys(otherFiles.genes)) {
+    const gene = otherFiles.genes[id];
+    byIndex[gene.index] = gene.id;
+  }
+  expect(byIndex).toEqual(GENE_IDS.slice());
+
+  for (let i = 0; i < GENE_COUNT; i++) {
+    expect(byIndex[i], `index ${i}: genes.json даёт «${byIndex[i]}», GENE_IDS — «${GENE_IDS[i]}»`).toBe(GENE_IDS[i]);
+  }
+});
+
+// ── Стык с контентом: ветки индекса и contentHash ────────────────────────────────────────────
+
+describe('loadContent на данных пакета', () => {
+  it('собирает ветки towers и genes', () => {
+    const content = loadContent(baseFiles);
+    expect(Object.keys(content.towers)).toEqual(sortedKeys(otherFiles.towers));
+    expect(content.genes).toHaveLength(GENE_COUNT);
+    for (let i = 0; i < GENE_COUNT; i++) {
+      expect(content.genes[i].index, `слот ${i}`).toBe(i);
+      expect(content.genes[i].id, `слот ${i}`).toBe(GENE_IDS[i]);
+    }
+    // Числа прототипа доезжают до индекса без потерь: D162 (поле замедления mast_cell 350 ‰,
+    // D105) и D112 (ведущий `hitDamage` нейтрофила).
+    expect(content.towers['tower:mast_cell'].effects).toEqual([{ kind: 'slow_field_permille', value: 350 }]);
+    expect(content.towers['tower:neutrophil'].hitDamage).toBe(12);
+  });
+
+  it('считает contentHash с учётом towers, genes и tuning (D159)', () => {
+    const base = loadContent(baseFiles).contentHash;
+    expect(base).toMatch(/^[0-9a-f]{8}$/);
+
+    // Ветки, добавленные T-0.2.1, обязаны входить в хэш: иначе правка числа башни не пометила бы
+    // реплеи несовместимыми (§17.6) и не сбросила бы кэш (§17.11).
+    const towersEdited = JSON.parse(JSON.stringify(otherFiles.towers)) as Record<string, TowerJson>;
+    towersEdited['tower:macrophage'].cost = 101;
+    expect(loadContent({ ...baseFiles, towers: towersEdited }).contentHash).not.toBe(base);
+
+    const genesEdited = JSON.parse(JSON.stringify(otherFiles.genes)) as Record<string, GeneJson>;
+    genesEdited['gene:speed'].max = 2.1;
+    expect(loadContent({ ...baseFiles, genes: genesEdited }).contentHash).not.toBe(base);
+
+    // И ветка `tuning`, добавленная T-0.2.3 (D179): правка ручки — это правка контента, а `run`
+    // прямо задаёт HP ядра, то есть исход волны.
+    const tuningEdited = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    tuningEdited.run.coreHp = 900;
+    expect(loadContent({ ...baseFiles, tuning: tuningEdited }).contentHash).not.toBe(base);
+  });
+
+  it('доводит ветку tuning до индекса и роняет дробную ручку (D179)', () => {
+    const content = loadContent(baseFiles);
+    expect(content.tuning.version).toBe(1);
+    expect(content.tuning.run.coreHp).toBe(1000);
+    expect(content.tuning.run.waves).toBe(20);
+    expect(content.tuning.run.leakDamageDivisor).toBe(1);
+
+    const broken = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    broken.run.coreHp = 999.5;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/run\.coreHp/);
+
+    const zero = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    zero.run.coreHp = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(/run\.coreHp/);
+  });
+
+  it('роняет загрузку на неизвестном kind эффекта (§24.3, D162)', () => {
+    const broken = JSON.parse(JSON.stringify(otherFiles.towers)) as Record<string, TowerJson>;
+    broken['tower:mast_cell'].effects = [{ kind: 'slow_field_percent', value: 35 }];
+    expect(() => loadContent({ ...baseFiles, towers: broken })).toThrow(/slow_field_percent/);
+  });
+
+  it('роняет загрузку на пропуске гена', () => {
+    const broken = JSON.parse(JSON.stringify(otherFiles.genes)) as Record<string, GeneJson>;
+    delete broken['gene:mutability'];
+    expect(() => loadContent({ ...baseFiles, genes: broken })).toThrow(/index 21/);
   });
 });

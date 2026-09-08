@@ -13,6 +13,8 @@
 
 import type { BiomeData } from '../content/biome';
 import type { ClassParams } from '../flowfield/flowfield';
+import type { Layout } from '../sim/layout';
+import type { TowerField } from '../sim/towers';
 
 /**
  * Типы клеток — числовые коды в порядке таблицы C3 (`wall`, `tissue`, `buildable`, `spawn_vessel`,
@@ -105,11 +107,23 @@ export interface Grid {
   spawns: { x: number; y: number; index: number }[];
   /** Индексы четырёх клеток ядра 2×2 по возрастанию. */
   coreIndices: Int32Array;
+  /**
+   * Запечённая расстановка: покрытие клеток башнями и поле замедления (C3, §5.3 — «поля замедления
+   * и страха запекаются на старт волны»). Заполняет её `bakeTowerField` (T-0.2.4), которую зовёт
+   * `startWave` сразу после `applyLayout`.
+   *
+   * У свежей сетки покрытие пустое, и это не заглушка, а норма: по такой сетке считается
+   * `distBase`, который башен не видит по определению (D77). Тип объявлен в `sim/towers.ts` и
+   * импортирован **только как тип** — значение отсюда не импортируется, чтобы сетка осталась ниже
+   * симуляции по зависимостям (та же причина, что у `ClassParams`).
+   */
+  towerField: TowerField;
 }
 
 /** Рабочая сетка из данных биома. Индекс входа считается здесь: C6 хранит вход как `{ x, y }`. */
 export function makeGrid(biome: BiomeData): Grid {
   const core = biome.core.y * biome.width + biome.core.x;
+  const cells = biome.width * biome.height;
   return {
     width: biome.width,
     height: biome.height,
@@ -117,6 +131,16 @@ export function makeGrid(biome: BiomeData): Grid {
     routeTag: biome.routeTag,
     spawns: biome.spawns.map((s) => ({ x: s.x, y: s.y, index: s.y * biome.width + s.x })),
     coreIndices: Int32Array.of(core, core + 1, core + biome.width, core + biome.width + 1),
+    // Пустое покрытие строится здесь, а не вызовом конструктора из `sim/towers.ts`: импорт
+    // значения из симуляции в сетку замкнул бы модули по значениям. Поля пять, и любое расхождение
+    // с объявлением `TowerField` ловится типом возврата.
+    towerField: {
+      slowPermille: new Int32Array(cells),
+      coverStart: new Int32Array(cells + 1),
+      coverTower: new Int32Array(0),
+      instances: [],
+      content: null,
+    },
   };
 }
 
@@ -194,4 +218,35 @@ export function cutsCorner(grid: Grid, i: number, o: number, k?: ClassParams): b
 function cornerPassable(grid: Grid, j: number, k?: ClassParams): boolean {
   if (walkable(grid, j)) return true;
   return k !== undefined && k.burrowPermille > 0 && j >= 0 && grid.cells[j] === CellType.barrier;
+}
+
+/**
+ * Наложить расстановку на рабочую копию карты: клетки башен становятся `tower`, клетки барьеров —
+ * `barrier` (таблица «Скелет репозитория», T-0.1.5 → T-0.2.3).
+ *
+ * Без этого шага ни `canPlace`, ни `costK` построек не видят: башня стоит ценой ∞ именно потому,
+ * что её клетка помечена в `cells` (C3, §5.3), а барьер проходим только для класса с `burrow` > 0.
+ * Поэтому вызов идёт в `startWave` до того, как печётся первое поле класса.
+ *
+ * Проверок «сюда можно ставить» здесь нет: правило «нельзя перекрыть путь» и вся валидация
+ * постройки живут в `canPlace` (§5.2) и `applyBuildAction` (T-0.5.6). Эта функция переносит уже
+ * принятую расстановку, поэтому единственный отказ — координата вне поля: она означала бы
+ * испорченный `Layout`, а не спорную постройку.
+ *
+ * Тип `Layout` импортирован только как тип: при `verbatimModuleSyntax` такой импорт стирается, и
+ * рантайм-зависимости сетки от `sim` не возникает (§17.1 — зависимости идут вниз).
+ */
+export function applyLayout(grid: Grid, layout: Layout): void {
+  for (const tower of layout.towers) grid.cells[indexInside(grid, tower.x, tower.y, 'башни')] = CellType.tower;
+  for (const barrier of layout.barriers) {
+    grid.cells[indexInside(grid, barrier.x, barrier.y, 'барьера')] = CellType.barrier;
+  }
+}
+
+/** Индекс клетки с проверкой границ: `Layout` вне поля — испорченные данные, а не край карты. */
+function indexInside(grid: Grid, x: number, y: number, what: string): number {
+  if (x < 0 || x >= grid.width || y < 0 || y >= grid.height) {
+    throw new RangeError(`applyLayout: клетка ${what} (${x}, ${y}) вне поля ${grid.width}×${grid.height}`);
+  }
+  return y * grid.width + x;
 }
