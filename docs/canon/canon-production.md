@@ -823,7 +823,7 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D77 | Приоритет цели `first` ранжируется по базовому полю расстояния до ядра `distBase` (одно на биом, строится при загрузке), а не по полю стоимостей класса; при равенстве — меньший `id` |
 | D78 | Периодические часы глобальные, от тика 0 волны: периодический урон при `tick % 10 == 0`, `regen` при `tick % 20 == 0`, перевыбор цели при `tick % 5 == 0`. Кулдаун удара — персональный счётчик башни, стартующий с нуля |
 | D79 | Контракт розыгрышей ГСЧ: `signedPermille = rng.int(2001) − 1000`; `pickDistinct` — частичный Фишер–Йетс по копии `unlocked`, ровно `k` вызовов `int()`; `weightedPick` — кумулятивная сумма `max(0, fitness)` и один `int(total)`, при нуле — равномерный `int(n)`; k-means++ — первый центроид `int(64)`, далее кумулятивная сумма квадратов расстояний и один `int(total)` |
-| D80 | `genomeCost` считается в милли-единицах целыми: `cost_i_milli = trunc(k_milli × (v − offset)^pow / 1000^(pow−1))`, затем один `roundHalfUp` от `10000 + Σ` милли к целым, затем `max(4, …)` |
+| D80 | `genomeCost` считается в милли-единицах целыми: `cost_i_milli = trunc(k_milli × (v − offset)^pow / 1000^(pow−1))`, затем один `roundHalfUp` от `10000 + Σ` милли к целым, затем `max(4, …)` (запись уточнена D169) |
 | D81 | Округление в ядре — единственная функция `roundHalfUp(x_milli) = floor((x_milli + 500) / 1000)`: половина всегда к +∞, включая отрицательные (уточнено D158) |
 | D82 | Несколько замедлений типа `signal` не складываются: действует сильнейшее (максимум по `slowPermille`), при равенстве — источник с меньшим `damage:*`-id |
 | D83 | `markPenalty` — сумма активных источников с общим клампом `clamp(resist − Σ, 0, 800)`; при повторной метке `markedTicks = max(текущий, новый)`, источник «до конца волны» ставит `waveCapTicks` |
@@ -912,6 +912,8 @@ EN: (1) "Pathogens evolve against your defense." (2) "Every wave is bred against
 | D166 | Поле `hint { ru, en }` убрано из `gene.schema.json`: подсказка поведения живёт ключом i18n `behavior.<ген>.hint` |
 | D167 | `lockedByDefault` объявлен в `gene.schema.json` необязательным булевым полем |
 | D168 | `TargetPriority` имеет девять значений: восемь режимов с RU-подписями, которые переключает игрок, плюс `none` — «башня цель не выбирает», без подписи и без переключателя |
+| D169 | Запись D80 уточнена: `cost_i_milli = trunc(k_milli × (v − offset)^pow / 1000^pow) + flat_milli·[v ≥ onlyAbove]`, где `v` и `offset` — в промилле (значение `genome[i]`, при `scale = 1` поднятое ×1000), `k_milli = 1000·k`, `flat_milli = 1000·flat` |
+| D170 | Перечень `effects[].kind` из D162 расширен пятью видами примера `upgrade:macrophage.*` в §24.3: `damage_mult_permille`, `damage_mult_vs_marked_permille`, `fire_rate_permille`, `radius_add`, `chain_hit`. Виды эффектов остальных двенадцати веток прототипа называются вместе с самими улучшениями в фазе 1 |
 
 ### C26.3 Ответы Дениса (D58–D72, 2026-09-06)
 

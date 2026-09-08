@@ -125,6 +125,9 @@ export type TowerEffectKind =
   | 'radius_add'
   | 'damage_mult_vs_marked_permille';
 
+// Три базовых вида фазы 0 (D162) плюс пять из примера `upgrade:macrophage.*` §24.3, который
+// карточка T-0.2.1 переносит дословно (D170). Виды остальных двенадцати веток прототипа
+// называются вместе с самими улучшениями в фазе 1.
 const TOWER_EFFECT_KINDS: readonly TowerEffectKind[] = [
   'slow_field_permille',
   'aoe_radius',
