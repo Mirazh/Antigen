@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "antigen://schema/tuning.schema.json",
+  "title": "Ручки настройки баланса (D96)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "run"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "waves",
+        "coreHp",
+        "leakDamageDivisor"
+      ],
+      "properties": {
+        "waves": {
+          "type": "integer"
+        },
+        "coreHp": {
+          "type": "integer"
+        },
+        "leakDamageDivisor": {
+          "type": "integer"
+        },
+        "scoreMultPermille": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

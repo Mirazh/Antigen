@@ -32,9 +32,11 @@ import { describe, expect, it } from 'vitest';
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
 import biomeSchema from '@antigen/content/schema/biome.schema.json';
 import geneSchema from '@antigen/content/schema/gene.schema.json';
 import towerSchema from '@antigen/content/schema/tower.schema.json';
+import tuningSchema from '@antigen/content/schema/tuning.schema.json';
 
 /**
  * Число генов — 22 (канон C5, раскладка `Genome = Int32Array(22)`, §7.2). Здесь это литерал, а не
@@ -77,6 +79,13 @@ const biomes = biomesJson as unknown as Record<string, { id: string }>;
 const towers = towersJson as unknown as Record<string, TowerRow>;
 const genes = genesJson as unknown as Record<string, GeneRow>;
 
+/**
+ * `tuning.json` — единственный файл-объект, а не агрегат записей: ручки настройки существуют в
+ * одном экземпляре (§18.5), поэтому схема применяется к файлу целиком, а не к его значениям.
+ * В фазе 0 здесь один раздел — `run` (D179), остальные семь заводит T-0.3.1.
+ */
+const tuning = tuningJson as unknown as { version: number; run: { coreHp: number } };
+
 /** Ключи агрегата в стабильном порядке: обход объекта в тесте не должен зависеть от порядка файла. */
 function sortedKeys(aggregate: Record<string, unknown>): string[] {
   return Object.keys(aggregate).sort();
@@ -113,6 +122,15 @@ it('каждый файл data проходит свою схему', () => {
       expect((one.records[id] as { id: string }).id, `${one.file}: ключ «${id}» не равен id записи`).toBe(id);
     }
   }
+
+  // `tuning.json` — файл-объект: валидируется целиком (см. комментарий у константы `tuning`).
+  const validateTuning = ajv.compile(tuningSchema);
+  const tuningOk = validateTuning(tuning);
+  expect(tuningOk, `tuning.json:\n${tuningOk ? '' : ajv.errorsText(validateTuning.errors, { separator: '\n' })}`).toBe(
+    true,
+  );
+  // HP ядра — 1000 (C3, D22): именно его `startWave` берёт из ветки `run` (D179).
+  expect(tuning.run.coreHp).toBe(1000);
 
   // Индексы генов образуют 0–21 без пропусков и дублей.
   expect(sortedKeys(genes)).toHaveLength(GENE_COUNT);

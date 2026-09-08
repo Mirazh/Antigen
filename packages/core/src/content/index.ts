@@ -15,6 +15,7 @@
 // полями индекса: §8.17 и контракт T-0.2.2 записаны индексацией `GENE_RANGE[i]`, и собрать их надо
 // один раз — при загрузке контента. Обратной зависимости нет: `genome/genome.ts` берёт отсюда
 // только типы (`import type`), поэтому цикла в рантайме не возникает.
+import { buildDistBase } from '../flowfield/flowfield';
 import type { GeneTables } from '../genome/genome';
 import { buildGeneTables } from '../genome/genome';
 import { fnv1a32Str } from '../hash/fnv';
@@ -35,7 +36,8 @@ import { GENE_COUNT, loadBiome } from './biome';
  * `fetch` и каталог перечислить не может, а манифеста файлов ни один документ не описывает —
  * значит число файлов фиксировано, и поле здесь ровно одно на файл.
  *
- * Поля добавляются вместе с ветками индекса: `towers` и `genes` — T-0.2.1, `tuning` — T-0.3.1.
+ * Поля добавляются вместе с ветками индекса: `towers` и `genes` — T-0.2.1, `tuning` — T-0.2.3
+ * (раздел `run`, D179) и T-0.3.1 (остальные разделы).
  *
  * Все поля обязательны, и это не придирка типов: `contentHash` считается по `RawContentFiles`
  * (D159), поэтому необязательное поле означало бы контент, молча выпавший из хэша, — реплей
@@ -48,6 +50,11 @@ export interface RawContentFiles {
   towers: Record<string, TowerJson>;
   /** Содержимое `packages/content/data/genes.json`. */
   genes: Record<string, GeneJson>;
+  /**
+   * Содержимое `packages/content/data/tuning.json` — единственный файл-объект, а не агрегат
+   * записей: ручки настройки существуют в одном экземпляре (§18.5, §24.3).
+   */
+  tuning: TuningJson;
 }
 
 /**
@@ -58,6 +65,17 @@ export interface ContentIndex extends GeneTables {
   /** Ключ — `id` биома с префиксом пространства (D37), значение — разобранный `BiomeData`. */
   biomes: Record<string, BiomeData>;
   /**
+   * Базовое поле расстояния до ядра на биом (D77): «одно на биом, строится при загрузке». Ключи —
+   * те же, что у `biomes`.
+   *
+   * Почему ветка индекса, а не поле `BiomeData`: объявление `BiomeData` в каноне C6 дано дословно и
+   * этого поля не содержит, а производные загрузки в этом индексе уже живут — `GENE_RANGE` и
+   * `GENE_INT` из `GeneTables` собраны здесь ровно так же. Пересчёт на старте волны запрещён не
+   * стилем, а D77: `startWave` берёт ссылку (D177), и лишняя Дейкстра съедала бы 3 % бюджета
+   * симуляции (§17.8) до первого тика, повторяясь в каждом из 256 × 4 прогонов `evaluate`.
+   */
+  distBase: Record<string, Int32Array>;
+  /**
    * Ключ — `id` башни целиком, вместе с префиксом (`"tower:macrophage"`, D37); он же лежит в
    * `TowerInstance.type` (T-0.2.3).
    */
@@ -67,6 +85,11 @@ export interface ContentIndex extends GeneTables {
    * C5 (§7.3) и раскладке `Genome = Int32Array(22)`.
    */
   genes: GeneData[];
+  /**
+   * Ручки настройки (§18.5). В фазе 0 день 2 заводит один раздел — `run`, откуда `startWave` берёт
+   * начальное HP ядра (D179); остальные разделы приходят с T-0.3.1.
+   */
+  tuning: Tuning;
   /**
    * Хэш контента — поле индекса, как объявляет канон C13, а не отдельная функция: `init(content,
    * contentHash)` дня 6 и `contentMismatch` дня 10 берут его готовым и сами не считают.
@@ -92,7 +115,12 @@ export type DamageType =
   | 'damage:barrier'
   | 'damage:marker';
 
-const DAMAGE_TYPES: readonly DamageType[] = [
+/**
+ * Те же семь типов значениями. Экспортированы, потому что длина `GroupTelemetry.damageByType`
+ * задана каноном как «число типов урона» (C6, C13): вторая копия числа 7 в `sim/telemetry.ts`
+ * разъехалась бы с перечислением молча, а через `DAMAGE_TYPES.length` расхождение невозможно.
+ */
+export const DAMAGE_TYPES: readonly DamageType[] = [
   'damage:kinetic',
   'damage:oxidative',
   'damage:enzymatic',
@@ -393,6 +421,78 @@ export interface GeneJson {
   phase: number;
 }
 
+// ── Ручки настройки: типы и разбор (T-0.2.3, раздел `run`; схема `tuning.schema.json`, §24.3) ─
+
+/**
+ * Раздел `run` файла ручек — «порог поражения, очки» (§18.5).
+ *
+ * `scoreMultPermille` объявлен необязательным: список `required` раздела в схеме §24.3 называет
+ * три поля, а стартовое содержимое там же несёт четвёртое, и добавил его D121 («в
+ * `tuning.schema.json` и стартовый файл добавлены … `run.scoreMultPermille`»). Свойство объявлено
+ * по решению, обязательность оставлена по листингу схемы; расхождение вынесено отчётом задачи.
+ */
+export interface TuningRun {
+  /** Волн в забеге (§12.5). */
+  waves: number;
+  /** Начальное HP ядра волны; восстанавливается при каждом входе в `build` (C3, D22, D179). */
+  coreHp: number;
+  /** Делитель урона ядру при утечке (§11.4). */
+  leakDamageDivisor: number;
+  /** Множитель очков в промилле (§12.5, D121). */
+  scoreMultPermille?: number;
+}
+
+/**
+ * Ручки настройки баланса — единственный файл параметров игры (§18.5: «ядро чисел не содержит»).
+ *
+ * В фазе 0 объявлены `version` и `run`: раздел `run` перенесён в день 2 решением D179, потому что
+ * `startWave` берёт оттуда начальное HP ядра, а прямая константа 1000 в `packages/core` нарушила
+ * бы правило «ни одна константа игры не попадает в исходники ядра». Остальные семь разделов
+ * (`economy`, `biomass`, `evolution`, `difficulty`, `timers`, `fitnessWeights`, `worker`) заводит
+ * T-0.3.1 — вместе со своими полями схемы и стартовыми значениями §24.3.
+ */
+export interface Tuning {
+  version: number;
+  run: TuningRun;
+}
+
+/** Форма JSON ручек — `tuning.schema.json` (§24.3). */
+export interface TuningJson {
+  version: number;
+  run: {
+    waves: number;
+    coreHp: number;
+    leakDamageDivisor: number;
+    scoreMultPermille?: number;
+  };
+}
+
+/**
+ * Целое число из ручек. Ручки — вход целочисленного ядра (§17.2), поэтому дробное или нечисловое
+ * значение роняет контент, а не превращается в `NaN` посреди волны (P2 «движок владеет
+ * состоянием»).
+ */
+function tuningInt(value: number, what: string): number {
+  if (!Number.isInteger(value)) throw new Error(`content: ${what} в tuning.json — не целое: ${value}`);
+  return value;
+}
+
+/** JSON ручек → `Tuning`. Поле в поле; проверка данных против схемы живёт в `packages/content`. */
+export function loadTuning(json: TuningJson): Tuning {
+  const run: TuningRun = {
+    waves: tuningInt(json.run.waves, 'run.waves'),
+    coreHp: tuningInt(json.run.coreHp, 'run.coreHp'),
+    leakDamageDivisor: tuningInt(json.run.leakDamageDivisor, 'run.leakDamageDivisor'),
+  };
+  if (json.run.scoreMultPermille !== undefined) {
+    run.scoreMultPermille = tuningInt(json.run.scoreMultPermille, 'run.scoreMultPermille');
+  }
+  // HP ядра — знаменатель поражения и первое слово `hashState` (§17.4): ноль означал бы волну,
+  // проигранную до первого тика, и молча сломал бы каждый прогон.
+  if (run.coreHp < 1) throw new Error(`content: run.coreHp в tuning.json должен быть ≥ 1, а равен ${run.coreHp}`);
+  return { version: tuningInt(json.version, 'version'), run };
+}
+
 /**
  * Сравнение строк по кодовым единицам UTF-16.
  *
@@ -591,6 +691,10 @@ export function loadGene(json: GeneJson): GeneData {
  */
 export function loadContent(files: RawContentFiles): ContentIndex {
   const biomes: Record<string, BiomeData> = {};
+  // Базовое поле расстояния строится здесь и только здесь: D77 говорит «одно на биом, строится при
+  // загрузке», и `startWave` кладёт в состояние готовую ссылку (D177). Считается в том же цикле,
+  // что и сам биом, — две ветки с одинаковыми ключами иначе разъезжаются молча.
+  const distBase: Record<string, Int32Array> = {};
   const biomeIds = Object.keys(files.biomes);
   biomeIds.sort(compareCodeUnits);
   for (const id of biomeIds) {
@@ -599,6 +703,7 @@ export function loadContent(files: RawContentFiles): ContentIndex {
       throw new Error(`content: ключ «${id}» в biomes.json не совпадает с id записи «${json.id}»`);
     }
     biomes[id] = loadBiome(json);
+    distBase[id] = buildDistBase(biomes[id]);
   }
 
   const towers: Record<string, TowerData> = {};
@@ -638,5 +743,13 @@ export function loadContent(files: RawContentFiles): ContentIndex {
   // Таблицы генов — производные того же `genes.json`, поэтому собираются здесь, один раз на
   // индекс: контракт T-0.2.2 требует индексируемых `GENE_RANGE[i]` и `GENE_INT[i]`, собранных
   // «при загрузке контента».
-  return { biomes, towers, genes, ...buildGeneTables(genes), contentHash: hashContentFiles(files) };
+  return {
+    biomes,
+    distBase,
+    towers,
+    genes,
+    tuning: loadTuning(files.tuning),
+    ...buildGeneTables(genes),
+    contentHash: hashContentFiles(files),
+  };
 }

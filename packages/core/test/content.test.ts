@@ -28,23 +28,27 @@ import { describe, expect, it } from 'vitest';
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { GENE_COUNT, GENE_IDS, loadBiome } from '../src/content/biome';
-import type { GeneJson, RawContentFiles, TowerJson } from '../src/content/index';
+import type { GeneJson, RawContentFiles, TowerJson, TuningJson } from '../src/content/index';
 import { canonicalJson, loadContent } from '../src/content/index';
+import { buildDistBase } from '../src/flowfield/flowfield';
 
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
 
 /**
- * Ветки `towers` и `genes` пришли с T-0.2.1 и в `RawContentFiles` обязательны: `contentHash`
- * считается по прочитанным файлам (D159), и необязательное поле означало бы контент, молча
- * выпавший из хэша. Тесты биома их не трогают, поэтому здесь они стоят одной константой — важно
- * только, что во всех сравнениях ниже они одинаковы.
+ * Ветки `towers` и `genes` пришли с T-0.2.1, ветка `tuning` — с T-0.2.3 (раздел `run`, D179), и в
+ * `RawContentFiles` все они обязательны: `contentHash` считается по прочитанным файлам (D159), и
+ * необязательное поле означало бы контент, молча выпавший из хэша. Тесты биома их не трогают,
+ * поэтому здесь они стоят одной константой — важно только, что во всех сравнениях ниже они
+ * одинаковы.
  */
 const otherFiles = {
   towers: towersJson as unknown as Record<string, TowerJson>,
   genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
 };
 
 /**
@@ -244,6 +248,19 @@ describe('loadContent', () => {
     expect(biome.waveCapTicks).toBe(direct.waveCapTicks);
   });
 
+  it('строит distBase один раз на биом при загрузке (D77)', () => {
+    const content = loadContent(baseFiles);
+    // Ветка заведена по биому и ровно по тем же ключам: `startWave` берёт её готовой и Дейкстру на
+    // старте волны не гоняет (D77 — «одно на биом, строится при загрузке»).
+    expect(Object.keys(content.distBase)).toEqual(Object.keys(content.biomes));
+
+    const biome = content.biomes['biome:bloodstream'];
+    expect(content.distBase[biome.id]).toHaveLength(biome.width * biome.height);
+    expect(Array.from(content.distBase[biome.id])).toEqual(Array.from(buildDistBase(biome)));
+    // Ссылка одна на весь индекс: второе чтение той же ветки — тот же буфер, а не копия.
+    expect(content.distBase[biome.id]).toBe(content.distBase[biome.id]);
+  });
+
   it('раскладывает ключи биомов в один и тот же порядок независимо от порядка файла', () => {
     const other = cloneBloodstream();
     other.id = 'biome:aaa';
@@ -395,7 +412,7 @@ describe('loadContent на данных пакета', () => {
     expect(content.towers['tower:neutrophil'].hitDamage).toBe(12);
   });
 
-  it('считает contentHash с учётом towers и genes (D159)', () => {
+  it('считает contentHash с учётом towers, genes и tuning (D159)', () => {
     const base = loadContent(baseFiles).contentHash;
     expect(base).toMatch(/^[0-9a-f]{8}$/);
 
@@ -408,6 +425,28 @@ describe('loadContent на данных пакета', () => {
     const genesEdited = JSON.parse(JSON.stringify(otherFiles.genes)) as Record<string, GeneJson>;
     genesEdited['gene:speed'].max = 2.1;
     expect(loadContent({ ...baseFiles, genes: genesEdited }).contentHash).not.toBe(base);
+
+    // И ветка `tuning`, добавленная T-0.2.3 (D179): правка ручки — это правка контента, а `run`
+    // прямо задаёт HP ядра, то есть исход волны.
+    const tuningEdited = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    tuningEdited.run.coreHp = 900;
+    expect(loadContent({ ...baseFiles, tuning: tuningEdited }).contentHash).not.toBe(base);
+  });
+
+  it('доводит ветку tuning до индекса и роняет дробную ручку (D179)', () => {
+    const content = loadContent(baseFiles);
+    expect(content.tuning.version).toBe(1);
+    expect(content.tuning.run.coreHp).toBe(1000);
+    expect(content.tuning.run.waves).toBe(20);
+    expect(content.tuning.run.leakDamageDivisor).toBe(1);
+
+    const broken = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    broken.run.coreHp = 999.5;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/run\.coreHp/);
+
+    const zero = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    zero.run.coreHp = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(/run\.coreHp/);
   });
 
   it('роняет загрузку на неизвестном kind эффекта (§24.3, D162)', () => {

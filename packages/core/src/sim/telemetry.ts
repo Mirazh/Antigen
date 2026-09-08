@@ -1,0 +1,270 @@
+/**
+ * Телеметрия группы волны: единый тип из 25 полей и его накопление (канон C6, C13, D113, D173).
+ *
+ * Из неё день 3 считает приспособленность, а день 4 — «почему» карт мутаций: каждый плейсхолдер
+ * атрибуции C13 — это дробь из полей ниже (`hitByTowerSurvived[t] / hitsByTower[t]`,
+ * `idleTicks / (20 × count)` и так далее). Поэтому тип объявляется **один раз и здесь**: день 4 его
+ * не переобъявляет и не дополняет, иначе два типа с одним именем разъедутся в `explain`.
+ *
+ * Почему 25 и почему в этом порядке. Объявление C6 даёт 22 поля (21 плюс `count`, добавленный
+ * D173), D76 добавил три — `damageTaken`, `sumActiveTicks`, `sumMaxPathFracPermille`, — и D113
+ * называет сумму: 25. Вариант §17.5 не берётся: в нём нет `deathsByTower` и `leakByRoute`, а
+ * `killed` и `leaked` объявлены дважды, то есть тип не компилируется; это дефект документа, он в
+ * «Открытых вопросах».
+ *
+ * Порядок полей — проводной контракт, а не стиль: протокол Worker передаёт «64 записей
+ * `GroupTelemetry` плоско, **в порядке полей C6**» (C13, §17.7), поэтому три поля D76 стоят в
+ * конце, за `count`, а не в середине.
+ *
+ * Счётчики волны (`alive`, `spawned`, `killed`, `leaked`, `pendingGroups`) сюда не входят: это
+ * поля `SimState` и `WaveResult` (D101, D175). Поля, зависящие от генов фаз 1–2 (`healedHp`,
+ * `fragmentsSpawned`, `sporesHatched`, `undergroundTicks`, `burrowCount`, `cloakedTicksByTower`,
+ * `towerDamageByTower`, `shotsAtDecoyByTower`), в фазе 0 остаются нулями — гены заперты (D113).
+ */
+
+// Взаимный импорт с `sim/state.ts` — сознательный и безопасный: `startWave` создаёт телеметрию
+// (`emptyTelemetry`), а `collectTelemetry` читает колонки состояния. Обе стороны обращаются друг к
+// другу только из тел функций, а объявления функций поднимаются при инстанцировании модуля,
+// поэтому цикл не даёт ни TDZ, ни `undefined` при любом порядке входа. Разорвать его можно было бы
+// только третьим модулем под колонки, а их место закреплено за `sim/state.ts` («Скелет репозитория»).
+import type { BiomeData } from '../content/biome';
+import { DAMAGE_TYPES } from '../content/index';
+import type { Layout } from './layout';
+import type { SimState } from './state';
+import { CreatureColumn, CreatureState } from './state';
+import type { WaveGroup } from './wave-spec';
+
+/**
+ * Число маршрутных тегов: `routeTag(cell) ∈ {0, 1 = «север/A», 2 = «юг/B», 3 = «центр/C»}` (C3),
+ * то есть длина `leakByRoute` — четыре, включая тег 0 «без маршрута».
+ */
+const ROUTE_TAG_COUNT = 4;
+
+/**
+ * Телеметрия одной группы волны: 25 полей, все суммарные по группе.
+ *
+ * Индексы массивов (C6): башни — по `Layout.towers` (позиция в расстановке, **не** слот в
+ * `SimState`), маршруты — `routeTag`, типы — `DamageType`, ориентиры — `landmarks` биома.
+ */
+export interface GroupTelemetry {
+  /** Смертей от башни; индекс = позиция в `Layout.towers`. Вход `T_FEAR` и «кем убит» (C6). */
+  deathsByTower: Int32Array;
+  /** Утечек по маршруту; индекс = `routeTag`. Вход `T_ROUTE`. */
+  leakByRoute: Int32Array;
+  /** Полученный урон по типу; индекс = `DamageType`. */
+  damageByType: Int32Array;
+  /** Полученный урон по башне. */
+  damageByTower: Int32Array;
+  /** Тиков под зоной башни (поле `mast_cell`, аура, лужа). Вход атрибуции `burrow`. */
+  zoneTicksByTower: Int32Array;
+  /** Фактические попадания, а не выстрелы: у AoE и снарядов они различаются (C6). */
+  hitsByTower: Int32Array;
+  /** Из них по выжившим — числитель `{survive_share}` шаблона `T_HP`. */
+  hitByTowerSurvived: Int32Array;
+  /** Выстрелов башни. */
+  shotsByTower: Int32Array;
+  /** Из них по приманкам — `T_DECOY` (ген `decoy`, фаза 2). */
+  shotsAtDecoyByTower: Int32Array;
+  /** Перевыборов цели — `{retargets}` шаблона `T_GROUP`. */
+  retargetsByTower: Int32Array;
+  /** Тиков, потраченных башней на захват замаскированной цели (ген `camouflage`, фаза 2). */
+  cloakedTicksByTower: Int32Array;
+  /** Урон, нанесённый башне ядовитой линией (ген `toxin`, фаза 2). */
+  towerDamageByTower: Int32Array;
+  /** Тиков ожидания у ориентира; индекс = ориентир биома. Вход `T_CHOKE`. */
+  chokeWaitTicksByLandmark: Int32Array;
+  /** Восстановлено HP (ген `regen`, фаза 1). */
+  healedHp: number;
+  /** Осколков появилось (ген `split_on_death`, фаза 2). */
+  fragmentsSpawned: number;
+  /** Спор вылупилось (ген `spores`, фаза 2). */
+  sporesHatched: number;
+  /** Тиков под тканью (ген `burrow`, фаза 2). */
+  undergroundTicks: number;
+  /** Зарываний (ген `burrow`, фаза 2). */
+  burrowCount: number;
+  /** Тиков в `dormant` и `waiting` вместе (C6) — вход `T_CHOKE` и атрибуции `latency`. */
+  idleTicks: number;
+  /** Существ, застрявших без прогресса (детекторы аномалий, C6). */
+  stuck: number;
+  /** Живых на потолке волны: не убиты и не утекли (§8.17). */
+  survivedAtCap: number;
+  /**
+   * Размер группы — знаменатель плейсхолдеров атрибуции C13 (`healedHp / (count × HP)`,
+   * `idleTicks / (20 × count)`), D173. При накоплении по сидам растёт вместе с числителями,
+   * поэтому доли остаются верными без деления на число прогонов.
+   */
+  count: number;
+  /** Поглощённый урон, все источники (D76) — слагаемое приспособленности `absorbed`. */
+  damageTaken: number;
+  /** Σ тиков в `moving` и `underground` по существам группы (D76) — слагаемое `lifetime`. */
+  sumActiveTicks: number;
+  /** Σ максимальной доли пути в промилле (D76) — слагаемое `progress`. */
+  sumMaxPathFracPermille: number;
+}
+
+/**
+ * Пустая телеметрия группы: все 25 полей нулевые, длины массивов — по расстановке и биому (D178).
+ *
+ * Два аргумента, а не ноль: длины заданы каноном через число башен, маршрутов, типов урона и
+ * ориентиров (C6), и на массивах нулевой длины проверка «все поля нулевые» не проверяла бы ничего.
+ */
+export function emptyTelemetry(layout: Layout, biome: BiomeData): GroupTelemetry {
+  const towers = layout.towers.length;
+  const landmarks = biome.landmarks.length;
+  return {
+    deathsByTower: new Int32Array(towers),
+    leakByRoute: new Int32Array(ROUTE_TAG_COUNT),
+    damageByType: new Int32Array(DAMAGE_TYPES.length),
+    damageByTower: new Int32Array(towers),
+    zoneTicksByTower: new Int32Array(towers),
+    hitsByTower: new Int32Array(towers),
+    hitByTowerSurvived: new Int32Array(towers),
+    shotsByTower: new Int32Array(towers),
+    shotsAtDecoyByTower: new Int32Array(towers),
+    retargetsByTower: new Int32Array(towers),
+    cloakedTicksByTower: new Int32Array(towers),
+    towerDamageByTower: new Int32Array(towers),
+    chokeWaitTicksByLandmark: new Int32Array(landmarks),
+    healedHp: 0,
+    fragmentsSpawned: 0,
+    sporesHatched: 0,
+    undergroundTicks: 0,
+    burrowCount: 0,
+    idleTicks: 0,
+    stuck: 0,
+    survivedAtCap: 0,
+    count: 0,
+    damageTaken: 0,
+    sumActiveTicks: 0,
+    sumMaxPathFracPermille: 0,
+  };
+}
+
+/** Копия записи: массивы копируются, а не разделяются ссылкой. */
+function cloneTelemetry(src: GroupTelemetry): GroupTelemetry {
+  return {
+    deathsByTower: src.deathsByTower.slice(),
+    leakByRoute: src.leakByRoute.slice(),
+    damageByType: src.damageByType.slice(),
+    damageByTower: src.damageByTower.slice(),
+    zoneTicksByTower: src.zoneTicksByTower.slice(),
+    hitsByTower: src.hitsByTower.slice(),
+    hitByTowerSurvived: src.hitByTowerSurvived.slice(),
+    shotsByTower: src.shotsByTower.slice(),
+    shotsAtDecoyByTower: src.shotsAtDecoyByTower.slice(),
+    retargetsByTower: src.retargetsByTower.slice(),
+    cloakedTicksByTower: src.cloakedTicksByTower.slice(),
+    towerDamageByTower: src.towerDamageByTower.slice(),
+    chokeWaitTicksByLandmark: src.chokeWaitTicksByLandmark.slice(),
+    healedHp: src.healedHp,
+    fragmentsSpawned: src.fragmentsSpawned,
+    sporesHatched: src.sporesHatched,
+    undergroundTicks: src.undergroundTicks,
+    burrowCount: src.burrowCount,
+    idleTicks: src.idleTicks,
+    stuck: src.stuck,
+    survivedAtCap: src.survivedAtCap,
+    count: src.count,
+    damageTaken: src.damageTaken,
+    sumActiveTicks: src.sumActiveTicks,
+    sumMaxPathFracPermille: src.sumMaxPathFracPermille,
+  };
+}
+
+/** Поэлементное сложение массивов одной длины. Разная длина — ошибка данных, а не повод обрезать. */
+function addArray(dst: Int32Array, src: Int32Array, what: string): void {
+  if (dst.length !== src.length) {
+    throw new Error(`telemetry: длины ${what} не совпадают — ${dst.length} и ${src.length}`);
+  }
+  for (let i = 0; i < dst.length; i++) dst[i] = (dst[i] + src[i]) | 0;
+}
+
+/**
+ * `dst += src` поле в поле — форма §8.17 (`accumulate(tel, r.total)`): оценка складывает сюда
+ * телеметрию всех сидов одного генома. Источник не меняется.
+ *
+ * Все 25 полей складываются одинаково, включая `count`: доли атрибуции C13 — это дроби, у которых
+ * и числитель, и знаменатель суммируются по прогонам, поэтому делить на число сидов не нужно.
+ */
+export function accumulate(dst: GroupTelemetry, src: GroupTelemetry): void {
+  addArray(dst.deathsByTower, src.deathsByTower, 'deathsByTower');
+  addArray(dst.leakByRoute, src.leakByRoute, 'leakByRoute');
+  addArray(dst.damageByType, src.damageByType, 'damageByType');
+  addArray(dst.damageByTower, src.damageByTower, 'damageByTower');
+  addArray(dst.zoneTicksByTower, src.zoneTicksByTower, 'zoneTicksByTower');
+  addArray(dst.hitsByTower, src.hitsByTower, 'hitsByTower');
+  addArray(dst.hitByTowerSurvived, src.hitByTowerSurvived, 'hitByTowerSurvived');
+  addArray(dst.shotsByTower, src.shotsByTower, 'shotsByTower');
+  addArray(dst.shotsAtDecoyByTower, src.shotsAtDecoyByTower, 'shotsAtDecoyByTower');
+  addArray(dst.retargetsByTower, src.retargetsByTower, 'retargetsByTower');
+  addArray(dst.cloakedTicksByTower, src.cloakedTicksByTower, 'cloakedTicksByTower');
+  addArray(dst.towerDamageByTower, src.towerDamageByTower, 'towerDamageByTower');
+  addArray(dst.chokeWaitTicksByLandmark, src.chokeWaitTicksByLandmark, 'chokeWaitTicksByLandmark');
+  dst.healedHp = (dst.healedHp + src.healedHp) | 0;
+  dst.fragmentsSpawned = (dst.fragmentsSpawned + src.fragmentsSpawned) | 0;
+  dst.sporesHatched = (dst.sporesHatched + src.sporesHatched) | 0;
+  dst.undergroundTicks = (dst.undergroundTicks + src.undergroundTicks) | 0;
+  dst.burrowCount = (dst.burrowCount + src.burrowCount) | 0;
+  dst.idleTicks = (dst.idleTicks + src.idleTicks) | 0;
+  dst.stuck = (dst.stuck + src.stuck) | 0;
+  dst.survivedAtCap = (dst.survivedAtCap + src.survivedAtCap) | 0;
+  dst.count = (dst.count + src.count) | 0;
+  dst.damageTaken = (dst.damageTaken + src.damageTaken) | 0;
+  dst.sumActiveTicks = (dst.sumActiveTicks + src.sumActiveTicks) | 0;
+  dst.sumMaxPathFracPermille = (dst.sumMaxPathFracPermille + src.sumMaxPathFracPermille) | 0;
+}
+
+/**
+ * Сумма списка записей — поле `total` результата волны (§8.17: `total: sum(telemetry)`).
+ *
+ * Возвращается новая запись: `total` едет в `WaveResult` рядом с самими группами, и общая ссылка
+ * с первой из них означала бы, что сумма меняется вместе с группой.
+ *
+ * Пустой список — ошибка, а не пустая запись: длины массивов заданы расстановкой и биомом
+ * (`emptyTelemetry`), и угадать их здесь неоткуда. В волне всегда есть хотя бы одна группа.
+ */
+export function sumTelemetry(list: readonly GroupTelemetry[]): GroupTelemetry {
+  if (list.length === 0) throw new Error('telemetry: сумма пустого списка — длины массивов неизвестны');
+  const total = cloneTelemetry(list[0]);
+  for (let i = 1; i < list.length; i++) accumulate(total, list[i]);
+  return total;
+}
+
+/**
+ * Телеметрия волны по группам — форма §8.17 (`collectTelemetry(state, wave.groups)`).
+ *
+ * Что здесь считается, а что накоплено раньше. Все поля, кроме двух, тик накапливает по ходу волны
+ * прямо в `state.telemetry[groupIndex]`. Здесь дописываются:
+ *
+ * 1. `count` — размер группы из `WaveSpec` (знаменатель формул C13, D173);
+ * 2. `survivedAtCap` — живые на конец волны: они считаются одним проходом по слотам, потому что до
+ *    последнего тика неизвестно, кто доживёт, а тик не должен тратить на это ни одного действия
+ *    (§17.8 — 90 нс на существо-тик).
+ *
+ * Записи копируются: `WaveResult` переживает `SimState`, буферы которого переиспользуются между
+ * волнами и уходят из Worker через `transfer` (§17.7).
+ */
+export function collectTelemetry(state: SimState, groups: readonly WaveGroup[]): GroupTelemetry[] {
+  const out: GroupTelemetry[] = new Array<GroupTelemetry>(state.telemetry.length);
+  for (let g = 0; g < state.telemetry.length; g++) {
+    const one = cloneTelemetry(state.telemetry[g]);
+    if (g < groups.length) one.count = groups[g].count;
+    one.survivedAtCap = 0;
+    out[g] = one;
+  }
+
+  const stateCol = state.creatures.columns[CreatureColumn.state];
+  const groupCol = state.creatures.columns[CreatureColumn.groupIndex];
+  // Обход по возрастанию слота, а не `id` (D75): тот же порядок, что у хэша и у всех шагов тика.
+  // Дыры пропускаются по `occupied`, а не по колонкам: освобождённый слот обнулён целиком, и его
+  // `state` равен нулю, то есть коду `dormant` — живому существу, дремлющему у входа (D176).
+  for (let slot = 0; slot < state.creatures.count; slot++) {
+    if (state.occupied[slot] === 0) continue;
+    const st = stateCol[slot];
+    if (st === CreatureState.dead || st === CreatureState.leaked) continue;
+    const group = groupCol[slot];
+    if (group >= 0 && group < out.length) out[group].survivedAtCap++;
+  }
+  return out;
+}

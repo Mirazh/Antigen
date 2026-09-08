@@ -145,27 +145,15 @@ export default [
             {
               // Голое имя встроенного модуля работает в Node и падает в браузере, а шаблон `node:*`
               // его не ловит: в ядре запрещены обе формы записи.
-              group: [
-                'assert',
-                'buffer',
-                'child_process',
-                'crypto',
-                'events',
-                'fs',
-                'fs/promises',
-                'http',
-                'https',
-                'os',
-                'path',
-                'perf_hooks',
-                'process',
-                'stream',
-                'timers',
-                'url',
-                'util',
-                'worker_threads',
-                'zlib',
-              ],
+              //
+              // Список задан `regex`, а не `group`, и это не украшение. `group` сопоставляется по
+              // правилам gitignore, где имя без слэшей матчит **любой сегмент пути**: строка
+              // `events` запрещала бы и собственный модуль ядра `./sim/events` (журнал событий
+              // D94, файл закреплён за днём 2 таблицей «Скелет репозитория»), а `path` — любой
+              // `../path/…`. Якорь `^…$` оставляет запрет ровно на голом имени, то есть ровно на
+              // той форме записи, о которой говорит §17.1; относительные пути ядра он не трогает.
+              regex:
+                '^(assert|buffer|child_process|crypto|events|fs|fs/promises|http|https|os|path|perf_hooks|process|stream|timers|url|util|worker_threads|zlib)$',
               message: 'Ядро не импортирует Node API ни с префиксом node:, ни без него (§17.1).',
             },
           ],

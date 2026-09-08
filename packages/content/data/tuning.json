@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "run": {
+    "waves": 20,
+    "coreHp": 1000,
+    "leakDamageDivisor": 1,
+    "scoreMultPermille": 1000
+  }
+}

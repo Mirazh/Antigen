@@ -31,10 +31,11 @@ import { describe, expect, it } from 'vitest';
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
 
 import type { BiomeJson } from '../src/content/biome';
 import { GENE_COUNT, GENE_IDS } from '../src/content/biome';
-import type { GeneJson, TowerJson } from '../src/content/index';
+import type { GeneJson, TowerJson, TuningJson } from '../src/content/index';
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, wildTypeGenome } from '../src/genome/genome';
@@ -49,6 +50,7 @@ function loadFixtureContent(): ReturnType<typeof loadContent> {
     biomes: biomesJson as unknown as Record<string, BiomeJson>,
     towers: towersJson as unknown as Record<string, TowerJson>,
     genes: genesJson as unknown as Record<string, GeneJson>,
+    tuning: tuningJson as unknown as TuningJson,
   });
 }
 

@@ -17,13 +17,15 @@ export { pickDistinct, signedPermille } from './rng/helpers';
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
 export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
 
-// grid — T-0.1.5. Наложение `Layout` на `cells` (клетки `tower` и `barrier`) — T-0.2.3.
+// grid — T-0.1.5; наложение `Layout` на `cells` (клетки `tower` и `barrier`) — `applyLayout`,
+// T-0.2.3: его зовёт `startWave` до того, как печётся первое поле класса.
 export type { Grid } from './grid/grid';
 export {
   CellType,
   DIRS8,
   DIR_VECTORS,
   OPPOSITE,
+  applyLayout,
   coreCells,
   cutsCorner,
   makeGrid,
@@ -33,9 +35,10 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5 (биом), T-0.1.10 (индекс) и T-0.2.1 (башни и гены). `tuning` дописывает
-// T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле `ContentIndex`
-// (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены) и T-0.2.3 (раздел `run`
+// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра). Остальные разделы `tuning`
+// дописывает T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле
+// `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { GENE_COUNT, GENE_IDS, loadBiome } from './content/biome';
 export type {
@@ -57,8 +60,11 @@ export type {
   TowerUpgrade,
   TowerUpgradeJson,
   TowerUpgrades,
+  Tuning,
+  TuningJson,
+  TuningRun,
 } from './content/index';
-export { canonicalJson, loadContent, loadGene, loadTower } from './content/index';
+export { DAMAGE_TYPES, canonicalJson, loadContent, loadGene, loadTower, loadTuning } from './content/index';
 
 // genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
 // квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
@@ -70,10 +76,33 @@ export type { Phenotype } from './genome/phenotype';
 export { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from './genome/phenotype';
 export { quantizeForVisual, visualKey } from './genome/quantize';
 
-// sim — T-0.2.1 открыла `sim/layout.ts` одним именем: `TargetPriority` нужен `TowerData` уже
-// сегодня, а по таблице «Скелет репозитория» имя принадлежит расстановке. Остальные пять имён
-// файла (`Layout`, `TowerInstance`, `BarrierInstance`, `ZoneInstance`, `Lvl`) допишет T-0.2.3.
-export type { TargetPriority } from './sim/layout';
+// sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
+// дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6
+// (`simulateWave`, `WaveResult`, `protoLayout`, `hashWaveEnd`) — она же закрывает бочку дня.
+export type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance, ZoneInstance } from './sim/layout';
+export { TARGET_PRIORITIES, targetPriorityCode } from './sim/layout';
+export type { Action } from './sim/actions';
+export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from './sim/wave-spec';
+export type { EventsBuffer } from './sim/events';
+export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
+export type { GroupTelemetry } from './sim/telemetry';
+export { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from './sim/telemetry';
+export type { SimState, WaveState } from './sim/state';
+export {
+  CREATURE_COLUMN_COUNT,
+  CreatureColumn,
+  CreatureState,
+  FLOW_VARIANT,
+  FLOW_VARIANTS,
+  SPAWN_STRIDE,
+  SpawnColumn,
+  TOWER_COLUMN_COUNT,
+  TowerColumn,
+  allocSlot,
+  flowDir,
+  freeSlot,
+  startWave,
+} from './sim/state';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная
