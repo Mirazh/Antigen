@@ -35,11 +35,11 @@ export { canPlace } from './grid/can-place';
 
 // content — T-0.1.5 (биом) и T-0.1.10 (индекс). Ветки `towers` и `genes` в `ContentIndex`
 // дописывает T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4;
-// `contentHash` отсюда же реэкспортирует реплей T-0.10.1, своей копии не заводя.
+// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { loadBiome } from './content/biome';
 export type { ContentIndex, RawContentFiles } from './content/index';
-export { canonicalJson, contentHash, loadContent } from './content/index';
+export { canonicalJson, loadContent } from './content/index';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
 // `startWave`, `stepWave` и `simulateWave`. В бочке она стоит потому, что бочка — единственная

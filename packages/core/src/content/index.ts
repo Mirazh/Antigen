@@ -37,6 +37,14 @@ export interface RawContentFiles {
 export interface ContentIndex {
   /** Ключ — `id` биома с префиксом пространства (D37), значение — разобранный `BiomeData`. */
   biomes: Record<string, BiomeData>;
+  /**
+   * Хэш контента — поле индекса, как объявляет канон C13, а не отдельная функция: `init(content,
+   * contentHash)` дня 6 и `contentMismatch` дня 10 берут его готовым и сами не считают.
+   *
+   * Самоссылочности здесь нет: хэш считается по `RawContentFiles`, то есть по прочитанным файлам,
+   * а не по индексу, в котором он лежит.
+   */
+  contentHash: string;
 }
 
 /**
@@ -99,15 +107,21 @@ export function canonicalJson(v: unknown): string {
 }
 
 /**
- * Хэш контента: FNV-1a 32 по канонизированному JSON индекса, записанный восемью hex-цифрами
- * (§17.1, §17.4). Это то значение, по которому реплей и чекпоинт узнают, что контент сменился
- * (C13, §17.6): любая правка `tuning.json` или `genes.json` его двигает.
+ * Хэш контента: FNV-1a 32 по канонизированному JSON **прочитанных файлов**, записанный восемью
+ * hex-цифрами (§17.1, §17.4, C13 — «FNV по канонизированному JSON контента»). Это то значение, по
+ * которому реплей и чекпоинт узнают, что контент сменился (C13, §17.6).
+ *
+ * Считается именно от `RawContentFiles`, а не от собранного индекса, и это не стилистика.
+ * Загрузчики переносят в индекс не всё: `unlock` объявлен обязательным полем схемы биома и лежит в
+ * `biomes.json`, но в `BiomeData` не попадает. Хэш по индексу такую правку не заметил бы —
+ * проверено, — и смена условий разблокировки не пометила бы реплеи несовместимыми (§17.6) и не
+ * сбросила бы кэш, где ключ — `version` + `contentHash` (§17.11).
  *
  * Ширина фиксирована: `padStart` дописывает ведущие нули, иначе хэш вроде `0x00abcdef` вышел бы
  * шестью цифрами и сравнение строк в реплее сломалось бы на одном забеге из 256.
  */
-export function contentHash(content: ContentIndex): string {
-  return fnv1a32Str(canonicalJson(content)).toString(16).padStart(8, '0');
+function hashContentFiles(files: RawContentFiles): string {
+  return fnv1a32Str(canonicalJson(files)).toString(16).padStart(8, '0');
 }
 
 /**
@@ -132,5 +146,5 @@ export function loadContent(files: RawContentFiles): ContentIndex {
     }
     biomes[id] = loadBiome(json);
   }
-  return { biomes };
+  return { biomes, contentHash: hashContentFiles(files) };
 }

@@ -9,10 +9,12 @@
  * ним. Сортировка сравнивает строки оператором `<`, то есть по кодовым единицам UTF-16, а не
  * `localeCompare`: локаль машины не должна попадать в `contentHash`.
  *
- * `contentHash` считается от `ContentIndex`, а не от исходного JSON («Контракт» карточки:
- * `contentHash(content: ContentIndex): string`). Значит поля, которые `loadBiome` в индекс не
- * переносит (например `unlock` в `biomes.json`), на хэш не влияют — здесь это не проверяется,
- * потому что правилом такое поведение нигде не объявлено; расхождение вынесено в отчёт.
+ * `contentHash` — поле `ContentIndex`, а не функция (канон C13), и считается оно по
+ * канонизированному JSON **прочитанных файлов**, а не по собранному индексу (§17.1, C13: «FNV по
+ * канонизированному JSON контента»). Разница наблюдаема: `unlock` объявлен обязательным полем схемы
+ * биома и лежит в `biomes.json`, но `loadBiome` его в `BiomeData` не переносит. Хэш по индексу такую
+ * правку не заметил бы, и смена условий разблокировки не пометила бы реплеи несовместимыми (§17.6).
+ * Поэтому `unlock` стоит отдельной строкой в тесте чувствительности ниже.
  *
  * Эталонных значений самого хэша в тесте нет намеренно: ветки `towers`, `genes` и `tuning`
  * допишут дни 2 и 3, и золотое число сломалось бы на первой же из них, ничего не поймав.
@@ -28,7 +30,7 @@ import biomesJson from '@antigen/content/data/biomes.json';
 import type { BiomeJson } from '../src/content/biome';
 import { loadBiome } from '../src/content/biome';
 import type { RawContentFiles } from '../src/content/index';
-import { canonicalJson, contentHash, loadContent } from '../src/content/index';
+import { canonicalJson, loadContent } from '../src/content/index';
 
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
 
@@ -47,6 +49,8 @@ interface MutableBiomeJson {
   waveCapTicks: number;
   lockedGenes: string[];
   landmarks: { id: string; kind: string; cells: { x0: number; y0: number; x1: number; y1: number }[] }[];
+  /** В `BiomeData` не переносится, но в файле есть — и в `contentHash` входить обязано. */
+  unlock: { rp: number };
 }
 
 function cloneBloodstream(): MutableBiomeJson {
@@ -58,11 +62,11 @@ function indexFrom(biome: MutableBiomeJson): ReturnType<typeof loadContent> {
   return loadContent({ biomes: { [biome.id]: biome } });
 }
 
-/** Хэш индекса из одного биома с внесённой правкой. */
+/** Хэш контента из одного биома с внесённой правкой. */
 function hashWith(mutate: (biome: MutableBiomeJson) => void): string {
   const biome = cloneBloodstream();
   mutate(biome);
-  return contentHash(indexFrom(biome));
+  return indexFrom(biome).contentHash;
 }
 
 const baseFiles: RawContentFiles = { biomes: { 'biome:bloodstream': bloodstreamJson } };
@@ -89,21 +93,20 @@ it('canonicalJson даёт одну и ту же строку для двух о
   const straight = loadContent({ biomes: { 'biome:bloodstream': bloodstreamJson, 'biome:test_second': other } });
   const reversed = loadContent({ biomes: { 'biome:test_second': other, 'biome:bloodstream': bloodstreamJson } });
   expect(canonicalJson(straight)).toBe(canonicalJson(reversed));
-  expect(contentHash(straight)).toBe(contentHash(reversed));
+  expect(straight.contentHash).toBe(reversed.contentHash);
 });
 
 it('contentHash от одного индекса устойчив между вызовами', () => {
-  const content = loadContent(baseFiles);
-  const first = contentHash(content);
-  expect(contentHash(content)).toBe(first);
-  expect(contentHash(content)).toBe(first);
+  const first = loadContent(baseFiles).contentHash;
 
-  // Устойчив и между двумя сборками одного и того же входа: индекс — чистая функция от файлов.
-  expect(contentHash(loadContent(baseFiles))).toBe(first);
+  // Устойчив между сборками одного и того же входа: индекс — чистая функция от файлов, и хэш
+  // считается на каждой сборке заново, а не читается из кэша.
+  expect(loadContent(baseFiles).contentHash).toBe(first);
+  expect(loadContent(baseFiles).contentHash).toBe(first);
 });
 
 it('contentHash меняется при изменении любого значения биома', () => {
-  const base = contentHash(loadContent(baseFiles));
+  const base = loadContent(baseFiles).contentHash;
 
   // По правке на каждое поле `BiomeData`: id, карта, входы, ядро, routeTag, потолок волны,
   // замороженные гены и все три части ориентира.
@@ -119,6 +122,8 @@ it('contentHash меняется при изменении любого знач
     { what: 'landmarks[].id', hash: hashWith((b) => (b.landmarks[0].id = 'north_channel_2')) },
     { what: 'landmarks[].kind', hash: hashWith((b) => (b.landmarks[0].kind = 'choke')) },
     { what: 'landmarks[].cells', hash: hashWith((b) => (b.landmarks[0].cells[0].x1 = 21)) },
+    // Поле файла, которого нет в `BiomeData`: ловит хэш, посчитанный по индексу вместо файлов.
+    { what: 'unlock (нет в BiomeData)', hash: hashWith((b) => (b.unlock.rp = 99999)) },
   ];
 
   for (const one of changed) {
@@ -136,7 +141,7 @@ it('contentHash меняется при изменении любого знач
 
 it('contentHash имеет ширину, названную §17.1', () => {
   // §17.1: FNV-1a 32 по канонизированному JSON, то есть ровно 8 шестнадцатеричных цифр.
-  const hash = contentHash(loadContent(baseFiles));
+  const hash = loadContent(baseFiles).contentHash;
   expect(hash).toHaveLength(8);
   expect(hash).toMatch(/^[0-9a-f]{8}$/);
 
@@ -145,7 +150,7 @@ it('contentHash имеет ширину, названную §17.1', () => {
   for (let i = 0; i < 64; i++) {
     const probe = cloneBloodstream();
     probe.id = `biome:p${i}`;
-    expect(contentHash(indexFrom(probe))).toMatch(/^[0-9a-f]{8}$/);
+    expect(indexFrom(probe).contentHash).toMatch(/^[0-9a-f]{8}$/);
   }
 });
 
@@ -245,9 +250,19 @@ describe('loadContent', () => {
   it('не держит ссылок на исходный JSON', () => {
     const source = cloneBloodstream();
     const content = indexFrom(source);
-    const before = contentHash(content);
+    const biome = content.biomes[source.id];
+    const capBefore = biome.waveCapTicks;
+    const landmarkBefore = biome.landmarks[0].id;
+
     source.waveCapTicks = 9999;
     source.landmarks[0].id = 'изменено после загрузки';
-    expect(contentHash(content)).toBe(before);
+
+    // Сверять здесь `contentHash` больше нечего: он поле, посчитанное на сборке, и остался бы
+    // прежним даже при общей ссылке. Отсутствие ссылок видно только по самим данным индекса.
+    expect(biome.waveCapTicks).toBe(capBefore);
+    expect(biome.landmarks[0].id).toBe(landmarkBefore);
+
+    // И правка источника значимая: пересборка из него даёт уже другой хэш.
+    expect(indexFrom(source).contentHash).not.toBe(content.contentHash);
   });
 });
