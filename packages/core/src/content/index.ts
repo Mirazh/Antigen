@@ -427,7 +427,7 @@ export interface GeneJson {
  * Раздел `run` файла ручек — «порог поражения, очки» (§18.5).
  *
  * `scoreMultPermille` объявлен необязательным: список `required` раздела в схеме §24.3 называет
- * три поля, а стартовое содержимое там же несёт четвёртое, и добавил его D121 («в
+ * четыре поля, а стартовое содержимое там же несёт пятое, и добавил его D121 («в
  * `tuning.schema.json` и стартовый файл добавлены … `run.scoreMultPermille`»). Свойство объявлено
  * по решению, обязательность оставлена по листингу схемы; расхождение вынесено отчётом задачи.
  */
@@ -436,7 +436,16 @@ export interface TuningRun {
   waves: number;
   /** Начальное HP ядра волны; восстанавливается при каждом входе в `build` (C3, D22, D179). */
   coreHp: number;
-  /** Делитель урона ядру при утечке (§11.4). */
+  /**
+   * Восстанавливать ли HP ядра между волнами забега (C14, D22, D198).
+   *
+   * «Не восстанавливать» означает перенос HP из волны в волну, а забега как последовательности
+   * волн в фазе 0 ещё нет: `startWave` заводит состояние волны с нуля и HP на входе не принимает.
+   * Поэтому здесь ручка только объявлена и доведена до индекса, а исполняет её автомат забега
+   * дня 6 (T-0.6.4) — единственный код фазы 0, который волны в забег и складывает.
+   */
+  coreHpRestore: boolean;
+  /** Делитель урона ядру при утечке; урон = `trunc(biomassCost / divisor)` (D22, D199). */
   leakDamageDivisor: number;
   /** Множитель очков в промилле (§12.5, D121). */
   scoreMultPermille?: number;
@@ -462,6 +471,7 @@ export interface TuningJson {
   run: {
     waves: number;
     coreHp: number;
+    coreHpRestore: boolean;
     leakDamageDivisor: number;
     scoreMultPermille?: number;
   };
@@ -477,11 +487,21 @@ function tuningInt(value: number, what: string): number {
   return value;
 }
 
+/**
+ * Логическая ручка. Причина та же, что у `tuningInt`: `"true"`, `1` или `0` из файла превратились
+ * бы в истину молча, и переключатель, который никогда не выключается, выглядел бы исправным.
+ */
+function tuningBool(value: boolean, what: string): boolean {
+  if (typeof value !== 'boolean') throw new Error(`content: ${what} в tuning.json — не логическое: ${value}`);
+  return value;
+}
+
 /** JSON ручек → `Tuning`. Поле в поле; проверка данных против схемы живёт в `packages/content`. */
 export function loadTuning(json: TuningJson): Tuning {
   const run: TuningRun = {
     waves: tuningInt(json.run.waves, 'run.waves'),
     coreHp: tuningInt(json.run.coreHp, 'run.coreHp'),
+    coreHpRestore: tuningBool(json.run.coreHpRestore, 'run.coreHpRestore'),
     leakDamageDivisor: tuningInt(json.run.leakDamageDivisor, 'run.leakDamageDivisor'),
   };
   if (json.run.scoreMultPermille !== undefined) {
@@ -490,6 +510,11 @@ export function loadTuning(json: TuningJson): Tuning {
   // HP ядра — знаменатель поражения и первое слово `hashState` (§17.4): ноль означал бы волну,
   // проигранную до первого тика, и молча сломал бы каждый прогон.
   if (run.coreHp < 1) throw new Error(`content: run.coreHp в tuning.json должен быть ≥ 1, а равен ${run.coreHp}`);
+  // Делитель — знаменатель урона ядру (D199): ноль дал бы деление на ноль посреди волны, а
+  // отрицательный — лечение ядра утечкой. Схема держит ту же границу (`minimum: 1`).
+  if (run.leakDamageDivisor < 1) {
+    throw new Error(`content: run.leakDamageDivisor в tuning.json должен быть ≥ 1, а равен ${run.leakDamageDivisor}`);
+  }
   return { version: tuningInt(json.version, 'version'), run };
 }
 

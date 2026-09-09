@@ -84,7 +84,10 @@ const genes = genesJson as unknown as Record<string, GeneRow>;
  * одном экземпляре (§18.5), поэтому схема применяется к файлу целиком, а не к его значениям.
  * В фазе 0 здесь один раздел — `run` (D179), остальные семь заводит T-0.3.1.
  */
-const tuning = tuningJson as unknown as { version: number; run: { coreHp: number } };
+const tuning = tuningJson as unknown as {
+  version: number;
+  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number };
+};
 
 /** Ключи агрегата в стабильном порядке: обход объекта в тесте не должен зависеть от порядка файла. */
 function sortedKeys(aggregate: Record<string, unknown>): string[] {
@@ -129,8 +132,14 @@ it('каждый файл data проходит свою схему', () => {
   expect(tuningOk, `tuning.json:\n${tuningOk ? '' : ajv.errorsText(validateTuning.errors, { separator: '\n' })}`).toBe(
     true,
   );
-  // HP ядра — 1000 (C3, D22): именно его `startWave` берёт из ветки `run` (D179).
-  expect(tuning.run.coreHp).toBe(1000);
+  // HP ядра прототипа — 667 (D195): пока чемпион в фазе 0 выключен (D149), стартовый файл
+  // несёт значения прототипа, а не полной игры; именно их `startWave` берёт из ветки `run` (D179).
+  expect(tuning.run.coreHp).toBe(667);
+  // D198: `coreHpRestore` — настоящее поле схемы и файла, а не подразумеваемая правда кода;
+  // исполняет его автомат забега дня 6 (T-0.6.4). D199: делитель урона утечки лежит в `run`,
+  // а не в `economy`, и штатное его значение — 1 (деления нет вовсе).
+  expect(tuning.run.coreHpRestore).toBe(true);
+  expect(tuning.run.leakDamageDivisor).toBe(1);
 
   // Индексы генов образуют 0–21 без пропусков и дублей.
   expect(sortedKeys(genes)).toHaveLength(GENE_COUNT);

@@ -744,8 +744,15 @@ function deathStep(state: SimState): void {
  * Достижение ядра и утечка — засчитывается в любом состоянии существа, включая `underground`
  * (D28, §7.4 шаг 5).
  *
- * Урон ядру равен `biomassCost` существа, без округления и без делителя (D22,
- * `economy.leakDamageDivisor = 1`): дешёвые штаммы не бьют больнее на единицу биомассы.
+ * Урон ядру равен `biomassCost` существа, делённому на `run.leakDamageDivisor` (D22, D199).
+ * Штатное значение делителя — 1, и тогда деления нет вовсе: дешёвые штаммы не бьют больнее на
+ * единицу биомассы, и ни одно число волны не меняется. При делителе больше единицы деление
+ * целочисленное — `Math.trunc` (§17.2).
+ *
+ * Делится **только урон ядру** — `coreDamage`, `coreHp` и поле урона события `LEAK`. Утёкшая
+ * биомасса `leakedBiomass` берёт `biomassCost` неделёным при любом делителе: она числитель
+ * `leak_permille` (§12.5), метрик §18.4 и слова `hashWaveEnd` (D188), то есть мера биомассы, а не
+ * урона. Совпадение двух величин при делителе 1 — следствие, а не тождество полей (D175).
  *
  * Волна при нуле HP ядра **не обрывается** (D97): она доигрывается до конца, `coreHp` клампится в
  * ноль, состояние `defeat` показывается после волны. Обрыв сделал бы длину волны зависимой от
@@ -766,11 +773,15 @@ function leakStep(state: SimState): void {
     const cell = cellColumn[slot];
     if (state.grid.cells[cell] !== CellType.core_organ) continue;
 
-    const damage = phenotypeOf(state, slot).biomassCost;
+    const biomass = phenotypeOf(state, slot).biomassCost;
+    const divisor = state.content.tuning.run.leakDamageDivisor;
+    // При делителе 1 деления нет вовсе — так записано D22 («делитель 1, без округления»), и так
+    // сохранены все хэши фазы 0; иначе делим целочисленно (§17.2).
+    const damage = divisor === 1 ? biomass : Math.trunc(biomass / divisor);
     columns[CreatureColumn.state][slot] = CreatureState.leaked;
     state.coreDamage += damage;
     state.coreHp = Math.max(0, state.coreHp - damage);
-    state.leakedBiomass += damage;
+    state.leakedBiomass += biomass;
     state.leakedCount++;
     state.alive--;
     state.leakHeat[cell]++;

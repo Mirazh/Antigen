@@ -19,6 +19,7 @@
       "required": [
         "waves",
         "coreHp",
+        "coreHpRestore",
         "leakDamageDivisor"
       ],
       "properties": {
@@ -28,8 +29,12 @@
         "coreHp": {
           "type": "integer"
         },
+        "coreHpRestore": {
+          "type": "boolean"
+        },
         "leakDamageDivisor": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "scoreMultPermille": {
           "type": "integer"
