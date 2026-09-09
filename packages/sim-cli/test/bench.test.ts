@@ -68,7 +68,11 @@ describe('фикстура волны 30 существ', () => {
     // Расстановка `protoLayout` вырождена (южный вход не накрыт) — это часть измерения, а не
     // дефект (D194): 16 убито, 14 утекло из тридцати.
     expect(result.ticks).toBe(591);
-    expect(result.hash).toBe('fb3c259f01fbc3da');
+    // Хэш пересчитан прогоном после D195: `coreHp` — второе слово `hashState`, и понижение
+    // 1000 → 667 обязано его сдвинуть. Длина волны и исход не изменились — `coreHp` ни на одно
+    // решение симуляции не влияет (D97), и подстановка 1000 обратно воспроизводит прежний
+    // `fb3c259f01fbc3da`.
+    expect(result.hash).toBe('157f991687a68133');
     expect(result.killed).toBe(16);
     expect(result.leaked).toBe(14);
     expect(result.ticks).toBeLessThan(REFERENCE_WAVE_TICKS);
@@ -134,7 +138,7 @@ describe('метод замера', () => {
     const result = bench(content, { runs: 3, repeats: MIN_REPEATS });
     expect(result.seeds).toEqual([BENCH_SEED_BASE, BENCH_SEED_BASE + 1, BENCH_SEED_BASE + 2]);
     expect(result.waves).toHaveLength(3);
-    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 591, hash: 'fb3c259f01fbc3da' });
+    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 591, hash: '157f991687a68133' });
     // Сид меняет хэш, но не длину: длина фикстуры от сида не зависит (существа дикие).
     expect(new Set(result.waves.map((w) => w.hash)).size).toBe(3);
     expect(result.waves.every((w) => w.ticks === 591)).toBe(true);

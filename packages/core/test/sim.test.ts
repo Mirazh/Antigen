@@ -900,12 +900,12 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(state.leakedCount).toBe(1);
     expect(state.leakedBiomass).toBe(10); // дикий тип стоит 10 биомассы (§7.6)
     expect(state.coreDamage).toBe(10);
-    expect(state.coreHp).toBe(990);
+    expect(state.coreHp).toBe(content.tuning.run.coreHp - state.coreDamage);
     expect(state.alive).toBe(0);
     const leak = records(slice, EventType.LEAK);
     expect(leak).toHaveLength(1);
     expect(leak[0][4]).toBe(10);
-    expect(leak[0][5]).toBe(990);
+    expect(leak[0][5]).toBe(content.tuning.run.coreHp - 10);
     // Маршрут — тег клетки входа: у клеток ядра он один на оба входа и «север/юг» на нём теряется.
     expect(state.telemetry[0].leakByRoute[1]).toBe(1);
 
@@ -916,6 +916,44 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(doomed.coreHp).toBe(0);
     expect(doomed.coreDamage).toBe(10);
     expect(doomed.tick).toBe(1);
+  });
+
+  it('leakDamageDivisor делит урон ядру, но не утёкшую биомассу', () => {
+    // D199: делитель относится к урону ядру (`coreDamage`, `coreHp`, поле урона события `LEAK`),
+    // а `leakedBiomass` — числитель `leak_permille` (§12.5) и метрик §18.4, и не делится ни при
+    // каком делителе. Округление деления — `Math.trunc` (§17.2); при делителе 1 деления нет
+    // вовсе, поэтому числа и хэши остаются прежними.
+    const divided: ContentIndex = loadContent({
+      biomes: biomesJson as unknown as Record<string, BiomeJson>,
+      towers: towersJson as unknown as Record<string, TowerJson>,
+      genes: genesJson as unknown as Record<string, GeneJson>,
+      tuning: { ...tuningJson, run: { ...tuningJson.run, leakDamageDivisor: 4 } } as unknown as TuningJson,
+    });
+    expect(divided.tuning.run.leakDamageDivisor).toBe(4);
+
+    const wild = wildTypeGenome(divided);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]);
+    const state = startWave(divided, layoutOf([]), spec, SEED);
+    place(state, 0, 21, 7, 100);
+    const slice = stepWave(state, [], 1);
+
+    // Дикий тип стоит 10 биомассы (§7.6): `trunc(10 / 4)` = 2 HP ядру, но 10 биомассы утечки.
+    expect(state.leakedBiomass).toBe(10);
+    expect(state.coreDamage).toBe(2);
+    expect(state.coreHp).toBe(divided.tuning.run.coreHp - 2);
+    const leak = records(slice, EventType.LEAK);
+    expect(leak).toHaveLength(1);
+    expect(leak[0][4]).toBe(2);
+    expect(leak[0][5]).toBe(divided.tuning.run.coreHp - 2);
+
+    // Контроль «делитель 1»: та же волна на штатном контенте даёт неделёные числа — это и есть
+    // причина, по которой правка D199 не сдвинула ни одного хэша.
+    const plain = startWave(content, layoutOf([]), spec, SEED);
+    place(plain, 0, 21, 7, 100);
+    stepWave(plain, [], 1);
+    expect(content.tuning.run.leakDamageDivisor).toBe(1);
+    expect(plain.leakedBiomass).toBe(10);
+    expect(plain.coreDamage).toBe(10);
   });
 
   it('башня стреляет на первом тике с целью, а дальше раз в hitTicks', () => {

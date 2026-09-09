@@ -1,8 +1,9 @@
 {
   "version": 1,
   "run": {
-    "waves": 20,
-    "coreHp": 1000,
+    "waves": 15,
+    "coreHp": 667,
+    "coreHpRestore": true,
     "leakDamageDivisor": 1,
     "scoreMultPermille": 1000
   }

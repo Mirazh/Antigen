@@ -436,8 +436,8 @@ describe('loadContent на данных пакета', () => {
   it('доводит ветку tuning до индекса и роняет дробную ручку (D179)', () => {
     const content = loadContent(baseFiles);
     expect(content.tuning.version).toBe(1);
-    expect(content.tuning.run.coreHp).toBe(1000);
-    expect(content.tuning.run.waves).toBe(20);
+    expect(content.tuning.run.coreHp).toBe(667);
+    expect(content.tuning.run.waves).toBe(15);
     expect(content.tuning.run.leakDamageDivisor).toBe(1);
 
     const broken = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
@@ -447,6 +447,29 @@ describe('loadContent на данных пакета', () => {
     const zero = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
     zero.run.coreHp = 0;
     expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(/run\.coreHp/);
+  });
+
+  it('доводит до индекса переключатель coreHpRestore и роняет нелогическое значение (D198)', () => {
+    // D198: ручка названа каноном C14 и колонкой «Как изменить» D22, поэтому она обязана быть
+    // настоящим полем индекса, а не подразумеваемой правдой. Исполняет флаг день 6 (T-0.6.4):
+    // забега как последовательности волн в фазе 0 ещё нет.
+    expect(loadContent(baseFiles).tuning.run.coreHpRestore).toBe(true);
+
+    const broken = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    (broken.run as { coreHpRestore: unknown }).coreHpRestore = 1;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/run\.coreHpRestore/);
+  });
+
+  it('роняет делитель урона утечки меньше единицы (D199)', () => {
+    // Делитель — знаменатель урона ядру (`trunc(biomassCost / divisor)`): ноль дал бы деление на
+    // ноль посреди волны, отрицательный — лечение ядра утечкой.
+    const zero = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    zero.run.leakDamageDivisor = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(/run\.leakDamageDivisor/);
+
+    const fraction = JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+    fraction.run.leakDamageDivisor = 1.5;
+    expect(() => loadContent({ ...baseFiles, tuning: fraction })).toThrow(/run\.leakDamageDivisor/);
   });
 
   it('роняет загрузку на неизвестном kind эффекта (§24.3, D162)', () => {
