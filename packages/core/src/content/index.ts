@@ -8,7 +8,8 @@
  * браузерную сборку дня 5.
  *
  * На дне 1 в индексе одна ветка — `biomes`. Остальные дописывают, не переписывая файл: `towers` и
- * `genes` — T-0.2.1, `tuning` — T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4.
+ * `genes` — T-0.2.1, `tuning` — T-0.2.3 (раздел `run`) и T-0.3.1 (остальные восемь), палитру —
+ * T-0.5.2, fallback-волны — T-0.9.4.
  */
 
 // Таблицы генов объявлены и собираются в модуле генома (`GeneTables`, `buildGeneTables`), а живут
@@ -37,7 +38,7 @@ import { GENE_COUNT, loadBiome } from './biome';
  * значит число файлов фиксировано, и поле здесь ровно одно на файл.
  *
  * Поля добавляются вместе с ветками индекса: `towers` и `genes` — T-0.2.1, `tuning` — T-0.2.3
- * (раздел `run`, D179) и T-0.3.1 (остальные разделы).
+ * (раздел `run`, D179) и T-0.3.1 (остальные восемь разделов).
  *
  * Все поля обязательны, и это не придирка типов: `contentHash` считается по `RawContentFiles`
  * (D159), поэтому необязательное поле означало бы контент, молча выпавший из хэша, — реплей
@@ -86,8 +87,8 @@ export interface ContentIndex extends GeneTables {
    */
   genes: GeneData[];
   /**
-   * Ручки настройки (§18.5). В фазе 0 день 2 заводит один раздел — `run`, откуда `startWave` берёт
-   * начальное HP ядра (D179); остальные разделы приходят с T-0.3.1.
+   * Ручки настройки (§18.5) — девять разделов §24.3 в редакции D201. Раздел `run` перенесён в
+   * день 2 (D179: оттуда `startWave` берёт начальное HP ядра), остальные восемь пришли с T-0.3.1.
    */
   tuning: Tuning;
   /**
@@ -421,15 +422,135 @@ export interface GeneJson {
   phase: number;
 }
 
-// ── Ручки настройки: типы и разбор (T-0.2.3, раздел `run`; схема `tuning.schema.json`, §24.3) ─
+// ── Ручки настройки: типы и разбор (T-0.2.3 — раздел `run`, T-0.3.1 — остальные восемь) ──────
+
+/**
+ * Идентификатор сложности — ключ ветки `difficulty` (§24.3) и обязательный параметр функций
+ * эволюции (D213: «Параметр сложности у функций ядра обязателен: скрытого умолчания на `outbreak`
+ * внутри ядра нет, умолчание принадлежит запуску прототипа»).
+ */
+export type DifficultyId = 'carrier' | 'outbreak' | 'pandemic';
+
+/** Те же три значениями — перечень для обхода ветки `difficulty` в стабильном порядке (§17.2). */
+export const DIFFICULTY_IDS: readonly DifficultyId[] = ['carrier', 'outbreak', 'pandemic'];
+
+/** Раздел `economy` — «резерв, отвеченные карты» (§18.5, §11). Доли — в промилле. */
+export interface TuningEconomy {
+  startAtp: number;
+  incomeBase: number;
+  incomeSlope: number;
+  /** Знаменатель дохода за убийство (§11.2): `trunc(Σ cost / killDivisor)`. */
+  killDivisor: number;
+  noLeakBase: number;
+  noLeakSlope: number;
+  sellRefundPermille: number;
+  relocateFeePermille: number;
+}
+
+/** Раздел `biomass` — бюджет волны `B(w)` и босс-волны (§11.4, §12). */
+export interface TuningBiomass {
+  b0: number;
+  a: number;
+  b: number;
+  bossMultPermille: number;
+  bossWaves: number[];
+}
+
+/**
+ * Пороги выбора ступени деградации, миллисекунды (§8.12).
+ *
+ * Отдельный ключ, а не `worker.stepBudgetMs`: одно имя обозначало две величины, различающиеся в
+ * 600 раз, и исполнитель деградации взял бы бюджет среза 4 мс за порог полной ступени (D201).
+ */
+export interface TuningDegradeMs {
+  full: number;
+  half: number;
+  lambda: number;
+}
+
+/** Интервал между группами одного входа, тики: `clamp(total / groupsOnEntrance, min, max)` (§8.11). */
+export interface TuningSpawnInterval {
+  min: number;
+  max: number;
+  total: number;
+}
+
+/**
+ * Раздел `evolution` — «скорость адаптации, `H`, fallback» (§18.5, §8.18).
+ *
+ * Числа ниш и бюджета мутаций здесь нет: они читаются только из `difficulty[id]` (D201, D213).
+ */
+export interface TuningEvolution {
+  population: number;
+  mu: number;
+  lambda: number;
+  runsPerGeneration: number;
+  /** Сидов на геном; знаменатель усреднения приспособленности по прогонам (D206). */
+  seedsPerGenome: number;
+  /**
+   * Доли состава волны по рангу ниши, **проценты** (§8.11, D201): ключ — число ниш, длина набора
+   * равна ключу, сумма — 100. Единица здесь не промилле, потому что §8.17 делит на 100.
+   */
+  nicheShares: Record<number, readonly number[]>;
+  immigrants: number;
+  /** Минимум бюджета оценки в биомассе (§8.6, D30). */
+  evalBudgetMin: number;
+  entropyThresholdRel: number;
+  /** Гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10). */
+  entropyHysteresisPermille: number;
+  /** Порог энтропии распределения по квантованным фенотипам, промилле бит; максимум 6000 (§8.10). */
+  phenoEntropyThreshold: number;
+  /**
+   * Поколений **подряд** с признаком вырождения до fallback (§8.10, D18: K = 4).
+   *
+   * Не число соседей: признак вырождения считается по распределению популяции по квантованным
+   * фенотипам и по средней попарной дистанции центроидов, и ни один из них соседей не перебирает.
+   */
+  degenerateK: number;
+  /** Поколений до повторного вооружения детектора после пересева (§8.10, D18: 6). */
+  degenerateArmGen: number;
+  /**
+   * Гистерезис снятия тревоги вырождения, промилле: множитель порога `phenoEntropyThreshold`,
+   * 1.2 → тревога снимается при `H_pheno ≥ 1800 ‰` (§8.10, §8.18, D18).
+   *
+   * Третий параметр детектора вырождения, которого не было ни в схеме, ни в файле §24.3. D201
+   * требует, чтобы места с явно названными единицами получили все они, — отсюда суффикс единицы
+   * в имени, как у `entropyHysteresisPermille` из §24.3; C14 и §8.18 называют ключ без суффикса.
+   * Перечень «Граблей» карточки T-0.3.1 назвал пять ключей из шести, и прав здесь не он (D201).
+   */
+  degenerateHysteresisPermille: number;
+  degradeMs: TuningDegradeMs;
+  /** Свободный член потолка адаптации, промилле (§8.15, D17). */
+  ceilingA: number;
+  /** Прирост потолка адаптации за волну, промилле (§8.15, D17). */
+  ceilingB: number;
+  /** Максимум потолка адаптации, промилле (§8.15, §8.18: 6.0). */
+  ceilingMaxPermille: number;
+  /** Итераций k-means по фенотипу (§8.9). */
+  kmeansIterations: number;
+  spawnInterval: TuningSpawnInterval;
+}
+
+/**
+ * Профиль сложности (§24.3, D213). Имена ключей действующие: `niches`, `mutationGenes`,
+ * `mutationAmplitudePermille`, `biomassMultPermille` — а не `nicheCount` и `amplitudePermille`
+ * из прозы §8.18.
+ */
+export interface TuningDifficulty {
+  biomassMultPermille: number;
+  mutationGenes: number;
+  mutationAmplitudePermille: number;
+  /** Число ниш k; набор долей — `evolution.nicheShares[k]` (D201). */
+  niches: number;
+  leakTargetPermille: number;
+}
 
 /**
  * Раздел `run` файла ручек — «порог поражения, очки» (§18.5).
  *
- * `scoreMultPermille` объявлен необязательным: список `required` раздела в схеме §24.3 называет
- * четыре поля, а стартовое содержимое там же несёт пятое, и добавил его D121 («в
- * `tuning.schema.json` и стартовый файл добавлены … `run.scoreMultPermille`»). Свойство объявлено
- * по решению, обязательность оставлена по листингу схемы; расхождение вынесено отчётом задачи.
+ * `scoreMultPermille` — объект по сложностям (carrier 800, outbreak 1000, pandemic 1300, §12.5),
+ * а не скаляр: скаляр физически не несёт трёх множителей, и день 10 получил бы либо неверные
+ * очки, либо литерал в ядре против §18.5 (D201). Необязательным поле тоже больше не объявляется.
  */
 export interface TuningRun {
   /** Волн в забеге (§12.5). */
@@ -447,44 +568,145 @@ export interface TuningRun {
   coreHpRestore: boolean;
   /** Делитель урона ядру при утечке; урон = `trunc(biomassCost / divisor)` (D22, D199). */
   leakDamageDivisor: number;
-  /** Множитель очков в промилле (§12.5, D121). */
-  scoreMultPermille?: number;
+  /** Множитель очков по сложностям, промилле (§12.5, D121, D201). */
+  scoreMultPermille: Record<DifficultyId, number>;
+}
+
+/**
+ * Раздел `timers` — «длительность забега» (§18.5): ровно две ручки, обе в тиках.
+ *
+ * Потолка длительности волны здесь нет и быть не может: он живёт в `biomes[id].waveCapTicks`
+ * (C14, §18.5, D201). Копия в ручках валидировалась бы и входила в `contentHash`, но не читалась
+ * бы ни одной строкой — `simulateWave` берёт потолок из биома (§8.17).
+ */
+export interface TuningTimers {
+  buildTicks: number;
+  buildBossTicks: number;
+}
+
+/**
+ * Раздел `fitnessWeights` — «что считается „пробитием“» (§18.5, §8.5).
+ *
+ * Четыре веса в сумме дают 10000; два штрафа вычитаются (§8.18). `lifetimeNormTicks` ключуется
+ * **полным** id биома (D37, D201): `evaluate` берёт `lifetimeNormTicks[biome.id]` (§8.17), а
+ * `BiomeData.id` — с префиксом пространства.
+ */
+export interface TuningFitnessWeights {
+  coreDamage: number;
+  progress: number;
+  lifetime: number;
+  absorbed: number;
+  /** Штраф «застрял»: нет прогресса 200 тиков у ≥20 % существ (§8.5, D108). */
+  stuckPenalty: number;
+  /** Штраф «выжившие на потолке волны» (§8.5). */
+  capPenalty: number;
+  /** `T_norm` по биому, тики; знаменатель `lifetime_n` (§8.5, D205). Ключ — полный id биома. */
+  lifetimeNormTicks: Record<string, number>;
+}
+
+/** Раздел `worker` — дедлайн эволюции и бюджет среза главного потока без Worker (§8.12, D201). */
+export interface TuningWorker {
+  /** Дедлайн эволюции от входа в `report`, мс (C2, §8.12). */
+  deadlineMs: number;
+  /** Бюджет среза главного потока, мс; пороги ступеней — `evolution.degradeMs` (D201). */
+  stepBudgetMs: number;
 }
 
 /**
  * Ручки настройки баланса — единственный файл параметров игры (§18.5: «ядро чисел не содержит»).
  *
- * В фазе 0 объявлены `version` и `run`: раздел `run` перенесён в день 2 решением D179, потому что
- * `startWave` берёт оттуда начальное HP ядра, а прямая константа 1000 в `packages/core` нарушила
- * бы правило «ни одна константа игры не попадает в исходники ядра». Остальные семь разделов
- * (`economy`, `biomass`, `evolution`, `difficulty`, `timers`, `fitnessWeights`, `worker`) заводит
- * T-0.3.1 — вместе со своими полями схемы и стартовыми значениями §24.3.
+ * Девять разделов §24.3 в редакции D201. Имя типа — `Tuning`, а не `TuningData`: карточки называют
+ * второе, но D201 оставляет действующее («Имя типа остаётся `Tuning`»), и переименование стоило бы
+ * правки трёх мест кода ради одного слова в документе.
+ *
+ * Все значения целые (§17.2): доли — в промилле, кроме `evolution.nicheShares` (проценты, §8.17
+ * делит на 100); исключения — логический `run.coreHpRestore` (D198) и массив `biomass.bossWaves`.
  */
 export interface Tuning {
   version: number;
+  economy: TuningEconomy;
+  biomass: TuningBiomass;
+  evolution: TuningEvolution;
+  difficulty: Record<DifficultyId, TuningDifficulty>;
   run: TuningRun;
+  timers: TuningTimers;
+  fitnessWeights: TuningFitnessWeights;
+  worker: TuningWorker;
 }
 
-/** Форма JSON ручек — `tuning.schema.json` (§24.3). */
+/**
+ * Форма JSON ручек — `tuning.schema.json` (§24.3).
+ *
+ * Ветки, ключуемые строкой (`nicheShares`, `difficulty`, `scoreMultPermille`, `lifetimeNormTicks`),
+ * объявлены записями с широким ключом: разобранный JSON приходит с ключами-строками, а сужает их
+ * загрузчик — тем же приёмом, что `oneOf` для перечислений, и с той же целью.
+ */
 export interface TuningJson {
   version: number;
+  economy: TuningEconomy;
+  biomass: { b0: number; a: number; b: number; bossMultPermille: number; bossWaves: readonly number[] };
+  evolution: {
+    population: number;
+    mu: number;
+    lambda: number;
+    runsPerGeneration: number;
+    seedsPerGenome: number;
+    nicheShares: Record<string, readonly number[]>;
+    immigrants: number;
+    evalBudgetMin: number;
+    entropyThresholdRel: number;
+    entropyHysteresisPermille: number;
+    phenoEntropyThreshold: number;
+    degenerateK: number;
+    degenerateArmGen: number;
+    degenerateHysteresisPermille: number;
+    degradeMs: TuningDegradeMs;
+    ceilingA: number;
+    ceilingB: number;
+    ceilingMaxPermille: number;
+    kmeansIterations: number;
+    spawnInterval: TuningSpawnInterval;
+  };
+  difficulty: Record<string, TuningDifficulty>;
   run: {
     waves: number;
     coreHp: number;
     coreHpRestore: boolean;
     leakDamageDivisor: number;
-    scoreMultPermille?: number;
+    scoreMultPermille: Record<string, number>;
   };
+  timers: TuningTimers;
+  fitnessWeights: {
+    coreDamage: number;
+    progress: number;
+    lifetime: number;
+    absorbed: number;
+    stuckPenalty: number;
+    capPenalty: number;
+    lifetimeNormTicks: Record<string, number>;
+  };
+  worker: TuningWorker;
 }
 
 /**
  * Целое число из ручек. Ручки — вход целочисленного ядра (§17.2), поэтому дробное или нечисловое
  * значение роняет контент, а не превращается в `NaN` посреди волны (P2 «движок владеет
- * состоянием»).
+ * состоянием»). Отсутствующий ключ приходит сюда как `undefined` и падает здесь же: `apps/game`
+ * грузит контент через `fetch` без `ajv`, и схема его файл не проверяет вовсе.
  */
 function tuningInt(value: number, what: string): number {
   if (!Number.isInteger(value)) throw new Error(`content: ${what} в tuning.json — не целое: ${value}`);
   return value;
+}
+
+/**
+ * Целое, которым делят или на которое умножают счёт: ноль даёт деление на ноль посреди волны,
+ * отрицательное — перевёрнутый смысл ручки. D201: «знаменатели положительны».
+ */
+function tuningPositive(value: number, what: string): number {
+  const int = tuningInt(value, what);
+  if (int < 1) throw new Error(`content: ${what} в tuning.json должен быть ≥ 1, а равен ${int}`);
+  return int;
 }
 
 /**
@@ -496,26 +718,259 @@ function tuningBool(value: boolean, what: string): boolean {
   return value;
 }
 
-/** JSON ручек → `Tuning`. Поле в поле; проверка данных против схемы живёт в `packages/content`. */
-export function loadTuning(json: TuningJson): Tuning {
-  const run: TuningRun = {
-    waves: tuningInt(json.run.waves, 'run.waves'),
-    coreHp: tuningInt(json.run.coreHp, 'run.coreHp'),
-    coreHpRestore: tuningBool(json.run.coreHpRestore, 'run.coreHpRestore'),
-    leakDamageDivisor: tuningInt(json.run.leakDamageDivisor, 'run.leakDamageDivisor'),
+/** Ветка ручек: отсутствие раздела обязано называться разделом, а не падать чтением поля у `undefined`. */
+function tuningBranch<T>(value: T, what: string): T {
+  if (value === null || typeof value !== 'object') {
+    throw new Error(`content: раздела ${what} нет в tuning.json`);
+  }
+  return value;
+}
+
+/** Сумма долей ниш в процентах (§8.11): единица измерения ветки `nicheShares`, а не ручка баланса. */
+const SHARES_TOTAL_PERCENT = 100;
+
+/**
+ * Доли ниш: объект по числу ниш, значения в **процентах** (§8.11, D201).
+ *
+ * Две связи, которых JSON Schema draft-07 выразить не может: сумма элементов массива и равенство
+ * длины набора его ключу. Схема держит длину через `minItems`/`maxItems` у трёх известных ключей,
+ * здесь она считается от самого ключа — то есть проверка переживёт появление шестой ниши.
+ */
+function loadNicheShares(json: Record<string, readonly number[]>): Record<number, readonly number[]> {
+  const out: Record<number, readonly number[]> = {};
+  const keys = Object.keys(tuningBranch(json, 'evolution.nicheShares'));
+  keys.sort(compareCodeUnits);
+  if (keys.length === 0) throw new Error('content: ветка evolution.nicheShares в tuning.json пуста');
+  for (const key of keys) {
+    const k = Number(key);
+    if (!Number.isInteger(k) || k < 1) {
+      throw new Error(`content: ключ «${key}» ветки evolution.nicheShares в tuning.json — не число ниш`);
+    }
+    const set = json[key];
+    const what = `evolution.nicheShares[${k}]`;
+    if (!Array.isArray(set) || set.length !== k) {
+      const length = Array.isArray(set) ? set.length : 'не массив';
+      throw new Error(`content: ${what} в tuning.json — длина набора ${length}, а ниш ${k}`);
+    }
+    const shares: number[] = [];
+    let sum = 0;
+    for (let i = 0; i < set.length; i++) {
+      const share = tuningInt(set[i], `${what}[${i}]`);
+      if (share < 0) throw new Error(`content: ${what}[${i}] в tuning.json отрицателен: ${share}`);
+      shares.push(share);
+      sum += share;
+    }
+    // Проценты, а не промилле: §8.17 делит бюджет волны на 100. Сто здесь — определение единицы,
+    // а не балансовое число, поэтому оно и живёт в проверке, а не в файле контента.
+    if (sum !== SHARES_TOTAL_PERCENT) {
+      throw new Error(
+        `content: ${what} в tuning.json даёт ${sum} %, а доли ниш обязаны давать ${SHARES_TOTAL_PERCENT}`,
+      );
+    }
+    out[k] = shares;
+  }
+  return out;
+}
+
+/**
+ * Форма полного id биома (D37): префикс пространства и непустое тело в нижнем регистре — та же
+ * запись, что у ключей `biomes.json`, и тот же образец, что стоит в `propertyNames` схемы ручек.
+ *
+ * Проверять один префикс мало: `«biome:»` без тела и `«biome:GUT»` префикс проходят, а `BiomeData`
+ * с таким id не существует — то есть в `lifetimeNormTicks[biome.id]` снова `undefined`. Схема
+ * такие ключи отвергает, но `apps/game` грузит контент через `fetch` без `ajv`, поэтому образец
+ * обязан стоять и здесь, слово в слово со схемой.
+ */
+const BIOME_ID = /^biome:[a-z][a-z0-9_]*$/;
+
+/**
+ * Ветка, ключуемая биомом: ключ — **полный** id с префиксом пространства (D37, D201).
+ *
+ * Ключ без префикса — это `undefined` в `lifetimeNormTicks[biome.id]` и `NaN` во всей
+ * приспособленности, причём молча: `noUncheckedIndexedAccess` в проекте выключен, а NaN
+ * воспроизводим и потому переживает тест детерминизма.
+ */
+function loadByBiome(json: Record<string, number>, what: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const keys = Object.keys(tuningBranch(json, what));
+  keys.sort(compareCodeUnits);
+  if (keys.length === 0) throw new Error(`content: ветка ${what} в tuning.json пуста`);
+  for (const key of keys) {
+    if (!BIOME_ID.test(key)) {
+      throw new Error(`content: ключ «${key}» ветки ${what} в tuning.json — не полный id биома (D37)`);
+    }
+    out[key] = tuningPositive(json[key], `${what}[${key}]`);
+  }
+  return out;
+}
+
+/** Профиль сложности §24.3 действующими именами ключей (D213). */
+function loadDifficulty(json: TuningDifficulty, id: DifficultyId): TuningDifficulty {
+  const what = `difficulty.${id}`;
+  tuningBranch(json, what);
+  return {
+    biomassMultPermille: tuningPositive(json.biomassMultPermille, `${what}.biomassMultPermille`),
+    mutationGenes: tuningPositive(json.mutationGenes, `${what}.mutationGenes`),
+    mutationAmplitudePermille: tuningPositive(json.mutationAmplitudePermille, `${what}.mutationAmplitudePermille`),
+    niches: tuningPositive(json.niches, `${what}.niches`),
+    leakTargetPermille: tuningInt(json.leakTargetPermille, `${what}.leakTargetPermille`),
   };
-  if (json.run.scoreMultPermille !== undefined) {
-    run.scoreMultPermille = tuningInt(json.run.scoreMultPermille, 'run.scoreMultPermille');
+}
+
+/**
+ * JSON ручек → `Tuning`. Поле в поле; типы и обязательность ключей проверяет схема
+ * `tuning.schema.json` в `packages/content`, а связи между ветками — этот загрузчик.
+ *
+ * Разделение работы: в схему уходит всё, что выразимо в JSON Schema draft-07 — обязательность
+ * ключей, закрытый перечень свойств, длина набора долей у известных ключей, положительные
+ * знаменатели, форма ключей по биому. Сюда — то, чего черновик 07 не умеет: сумма элементов
+ * массива, равенство длины набора его ключу и связь `difficulty[id].niches` с ключами
+ * `nicheShares`. И это не дублирование ради надёжности: ядро схемы не видит (§17.1), а
+ * `apps/game` грузит контент через `fetch` без `ajv` вовсе — значит защита рантайма здесь одна.
+ */
+export function loadTuning(json: TuningJson): Tuning {
+  if (json === null || typeof json !== 'object') throw new Error('content: tuning.json — не объект');
+  const economyJson = tuningBranch(json.economy, 'economy');
+  const economy: TuningEconomy = {
+    startAtp: tuningInt(economyJson.startAtp, 'economy.startAtp'),
+    incomeBase: tuningInt(economyJson.incomeBase, 'economy.incomeBase'),
+    incomeSlope: tuningInt(economyJson.incomeSlope, 'economy.incomeSlope'),
+    killDivisor: tuningPositive(economyJson.killDivisor, 'economy.killDivisor'),
+    noLeakBase: tuningInt(economyJson.noLeakBase, 'economy.noLeakBase'),
+    noLeakSlope: tuningInt(economyJson.noLeakSlope, 'economy.noLeakSlope'),
+    sellRefundPermille: tuningInt(economyJson.sellRefundPermille, 'economy.sellRefundPermille'),
+    relocateFeePermille: tuningInt(economyJson.relocateFeePermille, 'economy.relocateFeePermille'),
+  };
+
+  const biomassJson = tuningBranch(json.biomass, 'biomass');
+  const bossWaves: number[] = [];
+  if (!Array.isArray(biomassJson.bossWaves)) throw new Error('content: biomass.bossWaves в tuning.json — не массив');
+  for (let i = 0; i < biomassJson.bossWaves.length; i++) {
+    bossWaves.push(tuningPositive(biomassJson.bossWaves[i], `biomass.bossWaves[${i}]`));
   }
-  // HP ядра — знаменатель поражения и первое слово `hashState` (§17.4): ноль означал бы волну,
-  // проигранную до первого тика, и молча сломал бы каждый прогон.
-  if (run.coreHp < 1) throw new Error(`content: run.coreHp в tuning.json должен быть ≥ 1, а равен ${run.coreHp}`);
-  // Делитель — знаменатель урона ядру (D199): ноль дал бы деление на ноль посреди волны, а
-  // отрицательный — лечение ядра утечкой. Схема держит ту же границу (`minimum: 1`).
-  if (run.leakDamageDivisor < 1) {
-    throw new Error(`content: run.leakDamageDivisor в tuning.json должен быть ≥ 1, а равен ${run.leakDamageDivisor}`);
+  const biomass: TuningBiomass = {
+    b0: tuningInt(biomassJson.b0, 'biomass.b0'),
+    a: tuningInt(biomassJson.a, 'biomass.a'),
+    b: tuningInt(biomassJson.b, 'biomass.b'),
+    bossMultPermille: tuningPositive(biomassJson.bossMultPermille, 'biomass.bossMultPermille'),
+    bossWaves,
+  };
+
+  const evolutionJson = tuningBranch(json.evolution, 'evolution');
+  const degradeJson = tuningBranch(evolutionJson.degradeMs, 'evolution.degradeMs');
+  const spawnJson = tuningBranch(evolutionJson.spawnInterval, 'evolution.spawnInterval');
+  const spawnInterval: TuningSpawnInterval = {
+    min: tuningPositive(spawnJson.min, 'evolution.spawnInterval.min'),
+    max: tuningPositive(spawnJson.max, 'evolution.spawnInterval.max'),
+    total: tuningPositive(spawnJson.total, 'evolution.spawnInterval.total'),
+  };
+  if (spawnInterval.max < spawnInterval.min) {
+    throw new Error(
+      `content: evolution.spawnInterval в tuning.json: max ${spawnInterval.max} меньше min ${spawnInterval.min}`,
+    );
   }
-  return { version: tuningInt(json.version, 'version'), run };
+  const evolution: TuningEvolution = {
+    population: tuningPositive(evolutionJson.population, 'evolution.population'),
+    mu: tuningPositive(evolutionJson.mu, 'evolution.mu'),
+    lambda: tuningPositive(evolutionJson.lambda, 'evolution.lambda'),
+    runsPerGeneration: tuningPositive(evolutionJson.runsPerGeneration, 'evolution.runsPerGeneration'),
+    seedsPerGenome: tuningPositive(evolutionJson.seedsPerGenome, 'evolution.seedsPerGenome'),
+    nicheShares: loadNicheShares(evolutionJson.nicheShares),
+    immigrants: tuningInt(evolutionJson.immigrants, 'evolution.immigrants'),
+    evalBudgetMin: tuningPositive(evolutionJson.evalBudgetMin, 'evolution.evalBudgetMin'),
+    entropyThresholdRel: tuningInt(evolutionJson.entropyThresholdRel, 'evolution.entropyThresholdRel'),
+    // Оба гистерезиса — множители порога, а не его слагаемые: ноль снимал бы меру мгновенно,
+    // отрицательный переворачивал бы сравнение. Что множитель вдобавок не ослабляет порог
+    // (≥ 1000 ‰), держит схема — это выразимо в JSON Schema, а здесь стоит защита рантайма.
+    entropyHysteresisPermille: tuningPositive(
+      evolutionJson.entropyHysteresisPermille,
+      'evolution.entropyHysteresisPermille',
+    ),
+    phenoEntropyThreshold: tuningInt(evolutionJson.phenoEntropyThreshold, 'evolution.phenoEntropyThreshold'),
+    degenerateK: tuningPositive(evolutionJson.degenerateK, 'evolution.degenerateK'),
+    degenerateArmGen: tuningPositive(evolutionJson.degenerateArmGen, 'evolution.degenerateArmGen'),
+    degenerateHysteresisPermille: tuningPositive(
+      evolutionJson.degenerateHysteresisPermille,
+      'evolution.degenerateHysteresisPermille',
+    ),
+    degradeMs: {
+      full: tuningPositive(degradeJson.full, 'evolution.degradeMs.full'),
+      half: tuningPositive(degradeJson.half, 'evolution.degradeMs.half'),
+      lambda: tuningPositive(degradeJson.lambda, 'evolution.degradeMs.lambda'),
+    },
+    ceilingA: tuningInt(evolutionJson.ceilingA, 'evolution.ceilingA'),
+    ceilingB: tuningInt(evolutionJson.ceilingB, 'evolution.ceilingB'),
+    ceilingMaxPermille: tuningPositive(evolutionJson.ceilingMaxPermille, 'evolution.ceilingMaxPermille'),
+    kmeansIterations: tuningPositive(evolutionJson.kmeansIterations, 'evolution.kmeansIterations'),
+    spawnInterval,
+  };
+
+  const difficultyJson = tuningBranch(json.difficulty, 'difficulty');
+  const difficulty = {} as Record<DifficultyId, TuningDifficulty>;
+  for (const id of DIFFICULTY_IDS) {
+    difficulty[id] = loadDifficulty(difficultyJson[id], id);
+    // Связь между ветками: состав волны берёт `nicheShares[nicheCount]` (§8.17), и число ниш без
+    // своего набора долей означало бы `undefined` в делении бюджета волны — молча, на первой же
+    // волне выбранной сложности.
+    if (evolution.nicheShares[difficulty[id].niches] === undefined) {
+      throw new Error(
+        `content: difficulty.${id}.niches = ${difficulty[id].niches}, а набора evolution.nicheShares с таким ключом в tuning.json нет`,
+      );
+    }
+  }
+
+  const runJson = tuningBranch(json.run, 'run');
+  const scoreJson = tuningBranch(runJson.scoreMultPermille, 'run.scoreMultPermille');
+  const scoreMultPermille = {} as Record<DifficultyId, number>;
+  for (const id of DIFFICULTY_IDS) {
+    scoreMultPermille[id] = tuningPositive(scoreJson[id], `run.scoreMultPermille.${id}`);
+  }
+  const run: TuningRun = {
+    waves: tuningPositive(runJson.waves, 'run.waves'),
+    // HP ядра — знаменатель поражения и первое слово `hashState` (§17.4): ноль означал бы волну,
+    // проигранную до первого тика, и молча сломал бы каждый прогон.
+    coreHp: tuningPositive(runJson.coreHp, 'run.coreHp'),
+    coreHpRestore: tuningBool(runJson.coreHpRestore, 'run.coreHpRestore'),
+    // Делитель — знаменатель урона ядру (D199): ноль дал бы деление на ноль посреди волны, а
+    // отрицательный — лечение ядра утечкой. Схема держит ту же границу (`minimum: 1`).
+    leakDamageDivisor: tuningPositive(runJson.leakDamageDivisor, 'run.leakDamageDivisor'),
+    scoreMultPermille,
+  };
+
+  const timersJson = tuningBranch(json.timers, 'timers');
+  const timers: TuningTimers = {
+    buildTicks: tuningPositive(timersJson.buildTicks, 'timers.buildTicks'),
+    buildBossTicks: tuningPositive(timersJson.buildBossTicks, 'timers.buildBossTicks'),
+  };
+
+  const weightsJson = tuningBranch(json.fitnessWeights, 'fitnessWeights');
+  const fitnessWeights: TuningFitnessWeights = {
+    coreDamage: tuningInt(weightsJson.coreDamage, 'fitnessWeights.coreDamage'),
+    progress: tuningInt(weightsJson.progress, 'fitnessWeights.progress'),
+    lifetime: tuningInt(weightsJson.lifetime, 'fitnessWeights.lifetime'),
+    absorbed: tuningInt(weightsJson.absorbed, 'fitnessWeights.absorbed'),
+    stuckPenalty: tuningInt(weightsJson.stuckPenalty, 'fitnessWeights.stuckPenalty'),
+    capPenalty: tuningInt(weightsJson.capPenalty, 'fitnessWeights.capPenalty'),
+    lifetimeNormTicks: loadByBiome(weightsJson.lifetimeNormTicks, 'fitnessWeights.lifetimeNormTicks'),
+  };
+
+  const workerJson = tuningBranch(json.worker, 'worker');
+  const worker: TuningWorker = {
+    deadlineMs: tuningPositive(workerJson.deadlineMs, 'worker.deadlineMs'),
+    stepBudgetMs: tuningPositive(workerJson.stepBudgetMs, 'worker.stepBudgetMs'),
+  };
+
+  return {
+    version: tuningInt(json.version, 'version'),
+    economy,
+    biomass,
+    evolution,
+    difficulty,
+    run,
+    timers,
+    fitnessWeights,
+    worker,
+  };
 }
 
 /**

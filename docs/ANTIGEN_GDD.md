@@ -3662,6 +3662,8 @@ flowchart LR
         "progress",
         "lifetime",
         "absorbed",
+        "stuckPenalty",
+        "capPenalty",
         "lifetimeNormTicks"
       ],
       "properties": {
@@ -3677,8 +3679,18 @@ flowchart LR
         "absorbed": {
           "type": "integer"
         },
+        "stuckPenalty": {
+          "type": "integer",
+          "description": "штраф «застрял», §8.5"
+        },
+        "capPenalty": {
+          "type": "integer",
+          "description": "штраф «выжившие на потолке», §8.5"
+        },
         "lifetimeNormTicks": {
           "type": "object",
+          "description": "ключи — полные идентификаторы биома biome:* (D37, D201)",
+          "propertyNames": { "pattern": "^biome:[a-z][a-z0-9_]*$" },
           "additionalProperties": {
             "type": "integer"
           }
@@ -3744,6 +3756,10 @@ flowchart LR
         "nicheShares",
         "immigrants",
         "evalBudgetMin",
+        "kmeansIterations",
+        "degenerateHysteresisPermille",
+        "ceilingMaxPermille",
+        "spawnInterval",
         "entropyThresholdRel",
         "entropyHysteresisPermille",
         "degenerateK",
@@ -3779,6 +3795,20 @@ flowchart LR
         },
         "immigrants": { "type": "integer", "minimum": 0 },
         "evalBudgetMin": { "type": "integer", "minimum": 1 },
+        "kmeansIterations": { "type": "integer", "minimum": 1, "description": "итераций k-means, §8.18" },
+        "degenerateHysteresisPermille": { "type": "integer", "minimum": 1000, "description": "МНОЖИТЕЛЬ снятия тревоги вырождения в промилле (§8.9: 1.2 → 1200); порог снятия = порог × множитель / 1000 = 1800 промилле бит" },
+        "ceilingMaxPermille": { "type": "integer", "description": "максимум потолка адаптации, промилле (§8.18: 6.0)" },
+        "spawnInterval": {
+          "type": "object",
+          "description": "интервал между группами на входе, тиков (§8.11, §8.18)",
+          "additionalProperties": false,
+          "required": ["min", "max", "total"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 1 },
+            "max": { "type": "integer", "minimum": 1 },
+            "total": { "type": "integer", "minimum": 1 }
+          }
+        },
         "phenoEntropyThreshold": { "type": "integer", "description": "промилле бит, максимум 6000 (§8.9)" },
         "degenerateArmGen": { "type": "integer", "description": "поколений до повторного вооружения детектора" },
         "degradeMs": {
@@ -3945,8 +3975,7 @@ flowchart LR
       "additionalProperties": false,
       "required": [
         "buildTicks",
-        "buildBossTicks",
-        "waveCapTicks"
+        "buildBossTicks"
       ],
       "properties": {
         "buildTicks": {
@@ -3954,12 +3983,6 @@ flowchart LR
         },
         "buildBossTicks": {
           "type": "integer"
-        },
-        "waveCapTicks": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "integer"
-          }
         }
       }
     }
@@ -4014,7 +4037,11 @@ flowchart LR
     "degenerateArmGen": 6,
     "degradeMs": { "full": 2500, "half": 3000, "lambda": 4000 },
     "immigrants": 4,
-    "evalBudgetMin": 60
+    "evalBudgetMin": 60,
+    "kmeansIterations": 8,
+    "degenerateHysteresisPermille": 1200,
+    "ceilingMaxPermille": 6000,
+    "spawnInterval": { "min": 10, "max": 30, "total": 600 }
   },
   "difficulty": {
     "carrier": {
@@ -4048,22 +4075,19 @@ flowchart LR
   },
   "timers": {
     "buildTicks": 1200,
-    "buildBossTicks": 1500,
-    "waveCapTicks": {
-      "bloodstream": 2400,
-      "lymph_node": 3600,
-      "mucosa": 2400
-    }
+    "buildBossTicks": 1500
   },
   "fitnessWeights": {
     "coreDamage": 4500,
     "progress": 2500,
     "lifetime": 1500,
     "absorbed": 1500,
+    "stuckPenalty": 3000,
+    "capPenalty": 3000,
     "lifetimeNormTicks": {
-      "bloodstream": 1200,
-      "lymph_node": 1800,
-      "mucosa": 1200
+      "biome:bloodstream": 1200,
+      "biome:lymph_node": 1800,
+      "biome:mucosa": 1200
     }
   },
   "worker": {

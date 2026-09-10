@@ -44,15 +44,16 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены) и T-0.2.3 (раздел `run`
-// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра). Остальные разделы `tuning`
-// дописывает T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле
-// `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены), T-0.2.3 (раздел `run`
+// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра) и T-0.3.1 (остальные восемь
+// разделов ручек, §24.3 в редакции D201). Палитру дописывает T-0.5.2, fallback-волны — T-0.9.4;
+// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { GENE_COUNT, GENE_IDS, loadBiome } from './content/biome';
 export type {
   ContentIndex,
   DamageType,
+  DifficultyId,
   GeneCost,
   GeneData,
   GeneJson,
@@ -70,10 +71,27 @@ export type {
   TowerUpgradeJson,
   TowerUpgrades,
   Tuning,
+  TuningBiomass,
+  TuningDegradeMs,
+  TuningDifficulty,
+  TuningEconomy,
+  TuningEvolution,
+  TuningFitnessWeights,
   TuningJson,
   TuningRun,
+  TuningSpawnInterval,
+  TuningTimers,
+  TuningWorker,
 } from './content/index';
-export { DAMAGE_TYPES, canonicalJson, loadContent, loadGene, loadTower, loadTuning } from './content/index';
+export {
+  DAMAGE_TYPES,
+  DIFFICULTY_IDS,
+  canonicalJson,
+  loadContent,
+  loadGene,
+  loadTower,
+  loadTuning,
+} from './content/index';
 
 // genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
 // квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
