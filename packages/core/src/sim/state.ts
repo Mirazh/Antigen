@@ -219,8 +219,9 @@ const MIN_CREATURE_COST = 4;
  *    расстояния и самого `WaveSpec` тик не исполним.
  * 3. **Счётчики волны D175 и оснастка слотов.** Счётчики названы и измерены D175; оснастка
  *    (`freeSlots`, `freeCount`, `occupied`, `nextCreatureId`, `classCount`, `phenotypes`) — то, чем
- *    держится политика слотов D75 и запрет аллокаций в тике. В хэш оснастка не входит: она
- *    полностью выводится из колонок, очереди и `WaveSpec`.
+ *    держится политика слотов D75 и запрет аллокаций в тике. Сюда же — поштучный счётчик
+ *    `activeTicks` (D216): он не решает будущих переходов, а только сворачивается в телеметрию. В
+ *    хэш оснастка не входит: она полностью выводится из колонок, очереди и `WaveSpec`.
  */
 export interface SimState {
   /** Тик волны с нуля; шаг 50 мс (§17.2). */
@@ -310,6 +311,19 @@ export interface SimState {
   aoeScratch: Int32Array;
   /** Буфер периодического урона по слотам за один тик (`applyPeriodic`): телеметрия ведётся по группам. */
   periodicScratch: Int32Array;
+  /**
+   * Поштучное активное время: тиков в `moving` и `underground` у существа этого слота (D205, D216).
+   *
+   * Живёт **вне** `creatures.columns` по общему правилу D191 и D186: величина не решает ни одного
+   * будущего перехода — её читает только свёртка в `sumLifetimeCappedTicks`, — значит в хэше ей
+   * места нет, и ни `hashState`, ни `hashWaveEnd` от неё не сдвигаются. Колонкой она была бы правкой
+   * замороженной раскладки ради диагностики.
+   *
+   * Обнуляется при **переиспользовании** слота (`allocSlot`), а не при освобождении: свёртка на
+   * шагах смертей и утечки читает счётчик прямо перед `freeSlot`, и обнуление там стёрло бы его
+   * до того, как он попадёт в сумму.
+   */
+  activeTicks: Int32Array;
 
   // ── Хэш тика (§17.4) ───────────────────────────────────────────────────────────────────────
   /**
@@ -370,6 +384,10 @@ export function allocSlot(state: SimState): number {
     return -1;
   }
   state.occupied[slot] = 1;
+  // Поштучное активное время лежит вне колонок, поэтому `freeSlot` его не трогает: обнуление
+  // привязано к переиспользованию слота (D216). Иначе новое существо унаследовало бы прожитое
+  // время прежнего жильца и внесло бы его в `sumLifetimeCappedTicks` второй раз.
+  state.activeTicks[slot] = 0;
   state.creatures.columns[CreatureColumn.id][slot] = state.nextCreatureId;
   state.nextCreatureId++;
   return slot;
@@ -633,6 +651,9 @@ export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec,
     killerTower: new Int32Array(capacity).fill(-1),
     aoeScratch: new Int32Array(capacity),
     periodicScratch: new Int32Array(capacity),
+    // Та же ёмкость, что у колонок: индекс — слот существа. Выделено здесь, потому что аллокаций
+    // в тике нет (§17.2), а сворачивать поштучное время тик обязан каждую смерть и каждую утечку.
+    activeTicks: new Int32Array(capacity),
 
     hashEveryTick: false,
     tickHash: 0,

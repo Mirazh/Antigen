@@ -27,13 +27,16 @@
  *   нет, и то же имя в §8.11 означает другое (интервал между группами входа). Интервал внутри
  *   группы принадлежит очереди спавна (T-0.2.3), и заводить под ним поле фенотипа значило бы
  *   свести два разных числа под одним именем.
- * - **Правило 9 нормализации** (флаговый ген ниже порога сбрасывается в 0). Это правило
- *   `normalizeGenome` (C5, T-0.3.2), а не вывода фенотипа: второе место, где ген «считается
- *   нулём», разошлось бы с первым.
+ * Правило 9 C5 (флаговый ген ниже порога сбрасывается в 0) действует **и здесь** — D204. Прежняя
+ * шапка отдавала его одной `normalizeGenome` (T-0.3.2); нормализацию не проходят ручной,
+ * импортированный и пришедший из реплея геном, и `choke_pause` в полосе 0,05–0,3 давал существу
+ * поведение даром: `chokePauseTicks` больше нуля без слагаемого `flat` в стоимости (D169) и без
+ * иконки. Общий источник обоих мест — `effectiveGeneValue` ниже: два независимых сравнения с
+ * порогом разошлись бы на первой же правке.
  */
 
 import { GENE_COUNT } from '../content/biome';
-import type { ContentIndex } from '../content/index';
+import type { ContentIndex, GeneData } from '../content/index';
 import type { ClassParams } from '../flowfield/flowfield';
 import { SIZE_MUL_PERMILLE, clamp, roundHalfUp } from '../math/int';
 
@@ -118,6 +121,30 @@ function thousandths(value: number): number {
 }
 
 /**
+ * Значение гена после правила 9 C5: флаговый ген ниже своего порога читается нулём (D204).
+ *
+ * Флаговый ген — тот, у которого в данных есть `flagThreshold` («ниже — ген считается 0»); их три,
+ * и порог у каждого свой (0,3 с, 0,1 и 0,5 с). Число сюда не выписывается: оно живёт в
+ * `genes.json`, как и всякое число игры (§18.5). `flagThreshold` равен `cost.onlyAbove` — это
+ * пришпилено проверкой контента, — поэтому обнуление и бесплатность включаются на одном и том же
+ * значении и сравнение здесь такое же нестрогое, как в `genomeCost` (D163).
+ *
+ * Порог в данных записан в единицах игрока, а `Genome` хранит промилле у непрерывного гена и целое
+ * у целочисленного (`scale`), поэтому перевод — `roundHalfUp(threshold × scale × 1000)`: тот же
+ * приём, которым `quantize.ts` считает границу иконки, и то же единственное округление ядра (D81).
+ *
+ * Экспортируется, потому что мест применения три (D204): вывод фенотипа здесь, нормализация
+ * (T-0.3.2) и сокращение дельты мутации. Два независимых сравнения с порогом разошлись бы, и
+ * разошлись бы молча — ген просто перестал бы обнуляться в одном из мест.
+ */
+export function effectiveGeneValue(g: Genome, gene: GeneData): number {
+  const threshold = gene.flagThreshold;
+  if (threshold === undefined) return g[gene.index];
+  const value = g[gene.index];
+  return value >= roundHalfUp(threshold * gene.scale * 1000) ? value : 0;
+}
+
+/**
  * Множитель скорости от размера — `size^−0.35` из ряда §7.6 (`Math.pow` в ядре запрещён, §17.2).
  *
  * Индекс — `round((size − 0.7)/0.1)` (§7.6), и в промилле это `roundHalfUp((size − 700) × 10)`:
@@ -199,6 +226,21 @@ export function creatureCost(content: ContentIndex, g: Genome): number {
  *
  * Одноимённое поле `Phenotype.flowFieldClass` — другое: там номер поля в волне, его выдаёт
  * `startWave`. Два имени разведены сознательно (§7.6 против §5.3).
+ *
+ * ⚠ **Открытый вопрос, а не закрытое место.** Правило 9 C5 (D204) здесь НЕ применяется:
+ * `tower_fear` уходит в цену клетки сырым, и подпороговый ген по-прежнему даёт слагаемое
+ * `fear_penalty` (C3) — ровно то «поведение даром, без стоимости и без иконки», ради которого
+ * правило и принято. Причём это единственный читатель гена в симуляции: `Phenotype.towerFearPermille`
+ * не читает никто, значит на `tower_fear` правило 9 сегодня не действует нигде, и из трёх флаговых
+ * генов C5 оно фактически работает на двух.
+ *
+ * Почему правило всё же не расширено здесь. D204 перечисляет три места применения — после мутации,
+ * после каждого сокращения дельты и в `derivePhenotype`, — а `flowFieldClass` четвёртое, и о нём
+ * решение не говорит. Порог в цене клетки двигает маршрут, а с ним хэш волны: это решение ПРО ИГРУ,
+ * и придумывать его исполнителю нельзя (CLAUDE.md, «Решения по ходу работы»). Пока владелец не
+ * ответил, расхождение закреплено пробой в `phenotype.test.ts` («флаговый ген ниже порога не даёт
+ * поведения»), чтобы два места не разъехались молча, и вынесено вопросом в отчёт: до ответа
+ * карточку нельзя докладывать как «D204 внесено целиком». Ответ снимет и пробу, и эту оговорку.
  */
 export function flowFieldClass(g: Genome): ClassParams {
   return {
@@ -236,6 +278,13 @@ function speedUnitsPerTick(g: Genome): number {
 export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
   const size = g[GENE.size];
   const burrow = g[GENE.burrow];
+
+  // Правило 9 C5 в редакции D204: три флаговых гена читаются через порог из данных, а не как есть.
+  // Перечислены поимённо, а не циклом по всем генам: полей `Phenotype` у них три штуки и каждое
+  // считается своей формулой §7.6. Что флаговых генов ровно три, держит `phenotype.test.ts`.
+  const chokePause = effectiveGeneValue(g, content.genes[GENE.choke_pause]);
+  const towerFear = effectiveGeneValue(g, content.genes[GENE.tower_fear]);
+  const latency = effectiveGeneValue(g, content.genes[GENE.latency]);
 
   // Имя локали отличается от имени поля намеренно: одноимённая функция `speedUnitsPerTick` — общий
   // источник этого выражения для фенотипа и для `ClassParams` (T-0.2.4).
@@ -279,9 +328,9 @@ export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
     toxinDps: Math.trunc((TOXIN_DPS_PER_UNIT * g[GENE.toxin]) / 1000),
     decoyPermille: g[GENE.decoy],
     swarmPermille: g[GENE.swarm],
-    towerFearPermille: g[GENE.tower_fear],
-    chokePauseTicks: Math.trunc((TICKS_PER_SECOND * g[GENE.choke_pause]) / 1000),
-    latencyTicks: Math.trunc((TICKS_PER_SECOND * g[GENE.latency]) / 1000),
+    towerFearPermille: towerFear,
+    chokePauseTicks: Math.trunc((TICKS_PER_SECOND * chokePause) / 1000),
+    latencyTicks: Math.trunc((TICKS_PER_SECOND * latency) / 1000),
     groupSize: g[GENE.group_size],
     pathPreferencePermille: g[GENE.path_preference],
     flowFieldClass: -1,
