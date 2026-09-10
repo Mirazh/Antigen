@@ -93,15 +93,22 @@ export {
   loadTuning,
 } from './content/index';
 
-// genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
-// квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
+// genome — T-0.2.2; нормализацию дописала T-0.3.2, квантование ниш (`nicheFeatures`,
+// `quantizeForNiche`) допишет T-0.3.5 в тот же `quantize.ts`.
 export type { GeneName, GeneTables, Genome } from './genome/genome';
 // `GENE_RANGE` и `GENE_INT` отдельными именами не экспортируются: это поля `ContentIndex`
 // (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
-export { GENE, buildGeneTables, genomeAt, wildTypeGenome } from './genome/genome';
+export { GENE, buildGeneTables, genomeAt, toStorage, wildTypeGenome } from './genome/genome';
 export type { Phenotype } from './genome/phenotype';
-export { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from './genome/phenotype';
+export { creatureCost, derivePhenotype, effectiveGeneValue, flowFieldClass, genomeCost } from './genome/phenotype';
 export { quantizeForVisual, visualKey } from './genome/quantize';
+// genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
+// `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
+// вернулся шаг починки D131; правило 8 при этом действует только в `normalizeFull` (так его
+// называет D203), а его подключение в `normalizeMutation` и тест на 1 000 поколений остаются за
+// T-0.8.2. `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
+export type { GenomeLimits } from './genome/normalize';
+export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from './genome/normalize';
 
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6

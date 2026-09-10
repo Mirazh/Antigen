@@ -74,8 +74,12 @@ export type GeneName = keyof typeof GENE;
  *
  * `roundHalfUp` работает с милли-единицами, поэтому вход умножается на 1000 сверх `scale`:
  * `toStorage(0.6, 1000)` = `roundHalfUp(600000)` = 600.
+ *
+ * Экспортируется с T-0.3.2: границы диапазона (`gene.min`, `gene.max`) нужны правилу 1
+ * нормализации в тех же единицах, в каких лежит геном, и вторая копия перевода разошлась бы с
+ * этой на первом же коэффициенте, у которого двоичное представление лежит чуть ниже цели.
  */
-function toStorage(value: number, scale: number): number {
+export function toStorage(value: number, scale: number): number {
   return roundHalfUp(value * scale * 1000);
 }
 
