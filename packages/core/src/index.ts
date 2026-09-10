@@ -110,6 +110,16 @@ export { quantizeForVisual, visualKey } from './genome/quantize';
 export type { GenomeLimits } from './genome/normalize';
 export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from './genome/normalize';
 
+// evolve — T-0.3.3: популяция 64, штатный оператор мутации и стартовая популяция. `Fitness` и
+// `UNEVALUATED` объявлены здесь же, а считает приспособленность T-0.3.4 (`scoreFitness`); отбор,
+// ниши и шаг поколения дописывают T-0.3.5 и T-0.3.6 в соседние файлы того же каталога.
+// `mutateInto` и `initialPopulation` принимают `GenomeLimits`, а не номер волны (D202): предел
+// стоимости считает `evaluate`, и второй счёт разошёлся бы с первым на ±1.
+export type { Fitness } from './evolve/fitness';
+export { UNEVALUATED } from './evolve/fitness';
+export type { MutationBudget, Population } from './evolve/population';
+export { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from './evolve/population';
+
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6
 // (`simulateWave`, `WaveResult`, `protoLayout`, `hashWaveEnd`) — она же закрывает бочку дня.

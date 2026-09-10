@@ -1,5 +1,7 @@
 /**
- * T-0.3.2 · нормализация генома и потолок адаптации.
+ * T-0.3.2 · нормализация генома и потолок адаптации; T-0.3.3 · популяция и оператор мутации.
+ *
+ * Файл завела T-0.3.2, второй блок дописала T-0.3.3 (её преамбула — перед своим `describe`).
  *
  * Два теста критерия карточки стоят первыми и названы дословно её формулировками («сумма
  * стойкостей не выше 1.6», «стоимость генома после нормализации не выше половины бюджета оценки»);
@@ -43,11 +45,19 @@ import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/conte
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, toStorage, wildTypeGenome } from '../src/genome/genome';
+import type { Fitness } from '../src/evolve/fitness';
+import { UNEVALUATED } from '../src/evolve/fitness';
+import type { MutationBudget, Population } from '../src/evolve/population';
+import { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from '../src/evolve/population';
 import type { GenomeLimits } from '../src/genome/normalize';
 import { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from '../src/genome/normalize';
+import { hash64lite } from '../src/hash/fnv';
 import { creatureCost } from '../src/genome/phenotype';
+import type { Rng } from '../src/rng/sfc32';
+import { stream } from '../src/rng/sfc32';
+import { emptyTelemetry } from '../src/sim/telemetry';
 
-import { testContent } from './fixtures/wave';
+import { testBiome, testContent, testLayout } from './fixtures/wave';
 
 const content: ContentIndex = testContent;
 
@@ -681,5 +691,711 @@ describe('T-0.3.2 · нормализация генома', () => {
       [GENE.mutability, 1150],
     ]);
     expect(deviationSumPermille(content, everyGene)).toBe(18 * 100 + 200 + 300 + 142 + 333);
+  });
+});
+
+/**
+ * T-0.3.3 · популяция, оператор мутации, стартовая популяция.
+ *
+ * Первым стоит тест критерия карточки, названный её формулировкой дословно («потомок отличается не
+ * более чем budget.genes генами») и прогоняемый по ВСЕМ сорока восьми потомкам стартовой популяции.
+ *
+ * Второй тест — главный: он закрепляет D79. Решение задаёт не результат оператора, а ЧИСЛО и
+ * ПОРЯДОК обращений к потоку, и проверить это рассуждением нельзя — лишний или пропущенный
+ * розыгрыш расходит поколение целиком начиная со второго, а тест детерминизма дня 1 этого не
+ * увидит: он сравнивает два прогона одного и того же кода. Поэтому `Rng` оборачивается счётчиком,
+ * который пишет каждый вызов, и проверяется вся запись: `1 + 2k` вызовов `int()` в порядке
+ * «k → выборка генов → знаковое промилле» плюс `c` условных `chance(500)` на знак единицы у
+ * целочисленных генов, чья дельта обнулилась (§8.17), — каждый сразу за промилле СВОЕГО гена.
+ *
+ * `c` зависит от данных, и полоса, в которой розыгрыш обязан случиться, выписана числом, а не
+ * пересчитана тем же кодом: единственный целочисленный ген прототипа — `group_size`, у него
+ * `cap = trunc(250 × 7 / 1000) = 1`, изменчивость дикого типа 1.0, значит `milli` равно самому
+ * знаковому промилле, а `roundHalfUp` даёт ноль ровно на полосе `−500 … 499`, то есть на розыгрыше
+ * `int(2001)` в полосе 500…1499. Ни одного `permille()` в записи быть не должно: `chance` — это
+ * отдельный метод потока, и подмена одного другим сдвинула бы поток так же.
+ *
+ * Эталоны выписаны числами по документам: диапазоны 1400 / 3500 / 800 / 7 / 1500 (C5 через
+ * `genes.json`), амплитуда `outbreak` 250 ‰ и бюджет 2 гена (§24.3, D213), границы изменчивости
+ * 0.5–2.0 (§8.8).
+ *
+ * Третий тест — золотой вектор стартовой популяции. Сравнение двух прогонов одного кода ловит
+ * недетерминизм, но не смену контракта: обход слотов по убыванию, сортировка выбранных генов перед
+ * применением дельт, другой порядок промилле — всё это даёт другую популяцию и проходит любую
+ * проверку «прогон равен прогону». Поэтому выход потока `rng.evo` выписан числами: два хэша
+ * 64-lite и горсть слов россыпью. Ломаться он обязан от любой правки оператора — в этом его смысл,
+ * и чинится он вместе с фикстурами эволюции дня 10, а не подгонкой ожидания.
+ *
+ * Одно прочтение приколочено числами намеренно и вынесено владельцу отчётом задачи: округление
+ * целочисленной дельты (`roundHalfUp` по канону C6, §8.8 и D81 против усечения §8.17). На
+ * «Вспышке» оно меняет ЧИСЛО розыгрышей, на «Пандемии» (`cap` = 2) — ещё и значения; обе стороны
+ * закреплены. Ответ владельца обязан уронить эти тесты, а не поменять популяцию молча.
+ *
+ * Отдельным тестом закреплён момент чтения изменчивости (§8.8, шаг 3): она берётся у РОДИТЕЛЯ и до
+ * цикла. На прототипе это ненаблюдаемо — ген 21 заморожен и в выборку не попадает, — поэтому тест
+ * строит свой пул из `speed` и `mutability` и смотрит на шаг ВТОРОГО гена.
+ */
+
+/**
+ * Замороженные гены прототипа (§7.7: «мутируют только индексы 0–7») — это гены с `prototype: false`
+ * в `genes.json`. Массив составляет ВЫЗЫВАЮЩАЯ сторона (селектор сложности T-0.8.1 и автомат забега
+ * дня 6), а не `budgetFromTuning`: биом запирает своё (`bloodstream` — ничего), фаза контента —
+ * своё, `requiresAny` — своё, и склейка трёх источников этой карточке не принадлежит.
+ */
+function prototypeLockedGenes(): Uint8Array {
+  const locked = new Uint8Array(GENE_COUNT);
+  for (let i = 0; i < GENE_COUNT; i++) locked[i] = content.genes[i].prototype ? 0 : 1;
+  return locked;
+}
+
+/** Незамороженные гены прототипа — восемь индексов 0–7; длина нужна тесту розыгрышей. */
+const UNLOCKED_COUNT = 8;
+
+/** Сид потока `rng.evo` в тестах карточки; поколение стартовой популяции — первое (§8.4, §8.6). */
+const EVO_SEED = 20260910;
+
+/** Бюджет мутаций прототипа: `outbreak` (D213) плюс замороженные гены фаз 1–2. */
+function protoBudget(): MutationBudget {
+  return budgetFromTuning(content.tuning, 'outbreak', prototypeLockedGenes());
+}
+
+/** Запись одного обращения к потоку: имя метода, аргумент и выданное значение. */
+interface RngCall {
+  fn: 'int' | 'permille' | 'chance';
+  n: number;
+  value: number;
+}
+
+/**
+ * Обёртка над настоящим `Rng`, считающая обращения. Алгоритм не подменяется: тест проверяет число и
+ * порядок розыгрышей у того же потока, каким пользуется игра.
+ */
+class CountingRng implements Rng {
+  readonly calls: RngCall[] = [];
+
+  constructor(private readonly inner: Rng) {}
+
+  int(n: number): number {
+    const value = this.inner.int(n);
+    this.calls.push({ fn: 'int', n, value });
+    return value;
+  }
+
+  permille(): number {
+    const value = this.inner.permille();
+    this.calls.push({ fn: 'permille', n: 0, value });
+    return value;
+  }
+
+  chance(pPermille: number): boolean {
+    const value = this.inner.chance(pPermille) ? 1 : 0;
+    this.calls.push({ fn: 'chance', n: pPermille, value });
+    return value === 1;
+  }
+}
+
+/**
+ * Поток с заранее выписанными ответами: тест диктует каждый розыгрыш и падает на первом же лишнем.
+ * Значение отдаётся как есть, а не по модулю `n`, — несовпадение с ожидаемым `n` означает, что
+ * оператор спросил не то, что тест писал, и это ошибка теста или кода, а не повод её замаскировать.
+ */
+class ScriptedRng implements Rng {
+  private at = 0;
+
+  constructor(private readonly values: readonly number[]) {}
+
+  int(n: number): number {
+    if (this.at >= this.values.length) throw new Error(`ScriptedRng: лишний int(${n})`);
+    const value = this.values[this.at++];
+    if (value < 0 || value >= n) throw new Error(`ScriptedRng: розыгрыш ${value} не влезает в int(${n})`);
+    return value;
+  }
+
+  permille(): number {
+    throw new Error('ScriptedRng: оператор мутации не зовёт permille() напрямую (D79)');
+  }
+
+  /**
+   * `chance(p)` настоящего потока — это `permille() < p` (§17.3), поэтому здесь он тоже съедает
+   * ровно одно выписанное значение и сравнивает его с порогом. Значение — сырое промилле
+   * `0 … 999`: тест пишет `0` там, где ждёт «плюс», и `999` там, где ждёт «минус».
+   */
+  chance(pPermille: number): boolean {
+    if (this.at >= this.values.length) throw new Error(`ScriptedRng: лишний chance(${pPermille})`);
+    const value = this.values[this.at++];
+    if (value < 0 || value > 999) throw new Error(`ScriptedRng: промилле ${value} вне 0…999`);
+    return value < pPermille;
+  }
+}
+
+/** Популяция из двух слотов: 0 — родитель `parent`, 1 — место потомка. */
+function pairPopulation(parent: Genome): Population {
+  const pop = emptyPopulation(1);
+  pop.genomes.set(parent, 0);
+  return pop;
+}
+
+/** Индексы генов, которыми потомок отличается от родителя. */
+function differingGenes(child: Genome, parent: Genome): number[] {
+  const differing: number[] = [];
+  for (let i = 0; i < GENE_COUNT; i++) if (child[i] !== parent[i]) differing.push(i);
+  return differing;
+}
+
+/** Журнал мутаций слота без пустых мест (`−1`). */
+function journalOf(pop: Population, slot: number): number[] {
+  const stride = pop.mutatedGenes.length / pop.size;
+  const journal: number[] = [];
+  for (let k = 0; k < stride; k++) {
+    const i = pop.mutatedGenes[slot * stride + k];
+    if (i >= 0) journal.push(i);
+  }
+  return journal;
+}
+
+describe('T-0.3.3 · популяция и оператор мутации', () => {
+  it('потомок отличается не более чем budget.genes генами', () => {
+    const budget = protoBudget();
+    expect(budget.genes).toBe(2);
+
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    expect(pop.size).toBe(64);
+    expect(pop.eliteCount).toBe(16);
+
+    const wild = wildTypeGenome(content);
+    let changed = 0;
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      const parentSlot = pop.parentIndex[slot];
+      // §7.7: 48 потомков из дикого типа, `parentIndex = j mod 16`.
+      expect(parentSlot).toBe(slot % pop.eliteCount);
+      const parent = genomeAt(pop, parentSlot);
+      expect([...parent]).toEqual([...wild]);
+
+      const child = genomeAt(pop, slot);
+      const differing = differingGenes(child, parent);
+      expect(differing.length).toBeLessThanOrEqual(budget.genes);
+      if (differing.length > 0) changed++;
+
+      // Журнал происхождения: отличаться вправе только тот ген, который записан в `mutatedGenes`,
+      // и записаны там ровно незамороженные гены без повторов (D79, `pickDistinct`).
+      const journal = journalOf(pop, slot);
+      expect(journal.length).toBeLessThanOrEqual(budget.genes);
+      expect(new Set(journal).size).toBe(journal.length);
+      for (const i of journal) expect(budget.lockedGenes[i]).toBe(0);
+      for (const i of differing) expect(journal).toContain(i);
+    }
+
+    // Оператор, который не меняет ничего, критерий «не более чем» прошёл бы тоже: 48 потомков
+    // обязаны быть потомками, а не копиями. Граница нестрогая, и причина считается: дикий тип стоит
+    // на НИЖНЕЙ границе четырёх из восьми незамороженных генов (три стойкости и `choke_pause`,
+    // умолчание 0), поэтому отрицательный розыгрыш по такому гену правило 1 возвращает в ноль, то
+    // есть к родителю; сверх того `choke_pause` ниже порога 0.3 обнуляет правило 9. Совпадение
+    // потомка с родителем — законный исход, и на этом сиде таких семь из сорока восьми.
+    expect(changed).toBeGreaterThanOrEqual(30);
+  });
+
+  it('на потомка приходится 1 + 2k розыгрышей D79 плюс chance(500) на знак единицы', () => {
+    const budget = protoBudget();
+    const rng = new CountingRng(stream(EVO_SEED, 'evo', 1));
+    const pop = pairPopulation(wildTypeGenome(content));
+
+    // Сорок восемь потомков подряд из одного родителя — ровно столько, сколько их в стартовой
+    // популяции, и на том же сиде, то есть та же запись потока. У первого поток свежий, у
+    // остальных — сдвинутый, и запись обязана быть одинаковой по форме на каждом. Сорок восемь, а
+    // не горсть: розыгрыш знака условный, и на коротком отрезке ветка может не выпасть ни разу.
+    let withSign = 0;
+    let withoutSign = 0;
+    for (let child = 0; child < 48; child++) {
+      rng.calls.length = 0;
+      const mutated = mutateInto(content, pop, 1, 0, budget.genes, budget, WAVE1, rng);
+
+      const calls = rng.calls;
+      // Розыгрыш 1 — число генов: `k = 1 + rng.evo.int(budget.genes)` (§8.8, шаг 1).
+      expect(calls[0].fn).toBe('int');
+      expect(calls[0].n).toBe(budget.genes);
+      const k = 1 + calls[0].value;
+      expect(k).toBeGreaterThanOrEqual(1);
+      expect(k).toBeLessThanOrEqual(budget.genes);
+
+      // Розыгрыши 2…k+1 — частичный Фишер–Йетс по копии незамороженных: `int(длина − i)` (D79).
+      for (let i = 0; i < k; i++) {
+        expect(calls[1 + i].fn).toBe('int');
+        expect(calls[1 + i].n).toBe(UNLOCKED_COUNT - i);
+      }
+
+      // Дальше по одному блоку на выбранный ген, В ПОРЯДКЕ ВЫБОРКИ: `signedPermille` — `int(2001)`
+      // (D79), и следом `chance(500)` на знак единицы, если целочисленная дельта обнулилась
+      // (§8.17). Условие выписано числом: у `group_size` `cap` = 1 и изменчивость родителя 1.0,
+      // значит `milli` равно знаковому промилле, а `roundHalfUp` даёт ноль на полосе `−500 … 499`,
+      // то есть на розыгрыше `int(2001)` в полосе 500…1499.
+      let at = 1 + k;
+      let signs = 0;
+      for (let i = 0; i < k; i++) {
+        expect(calls[at].fn).toBe('int');
+        expect(calls[at].n).toBe(2001);
+        const drawn = calls[at].value;
+        at++;
+        const zeroed = mutated[i] === GENE.group_size && drawn >= 500 && drawn <= 1499;
+        if (zeroed) {
+          expect(calls[at].fn).toBe('chance');
+          expect(calls[at].n).toBe(500);
+          at++;
+          signs++;
+        } else if (at < calls.length) {
+          // Следующее обращение — это уже следующий ген, а не лишний знак.
+          expect(calls[at].fn).toBe('int');
+        }
+      }
+
+      // Итого `1 + 2k + c`, и хвоста после последнего гена нет.
+      expect(at).toBe(calls.length);
+      expect(calls.length).toBe(1 + 2 * k + signs);
+      // `permille()` напрямую оператор не зовёт: в записи только `int` и `chance`.
+      expect(calls.filter((c) => c.fn === 'permille')).toEqual([]);
+      if (signs > 0) withSign++;
+      else withoutSign++;
+    }
+    // Обе ветки на этом сиде встречаются, то есть разбор выше проверен, а не проскочен.
+    expect(withSign).toBeGreaterThan(0);
+    expect(withoutSign).toBeGreaterThan(0);
+  });
+
+  it('дельта достаётся выпавшему гену, а журнал идёт в порядке розыгрыша', () => {
+    const budget = protoBudget();
+    // `k = 2`, и выборка выпадает в порядке, ОБРАТНОМ индексному: `int(8) = 5` даёт `group_size`,
+    // после обмена `pool[5] = 0`, поэтому `int(7) = 4` даёт `speed`. Дальше два промилле подряд:
+    // `+1000` и `+300` (D79 — сначала вся выборка, потом дельты).
+    const pop = pairPopulation(wildTypeGenome(content));
+    const mutated = mutateInto(
+      content,
+      pop,
+      1,
+      0,
+      2,
+      budget,
+      WAVE1,
+      new ScriptedRng([1, GENE.group_size, 4, 2000, 1300]),
+    );
+
+    // Контракт карточки дословно: «индексы мутировавших генов в порядке розыгрыша», а не по
+    // возрастанию индекса.
+    expect([...mutated]).toEqual([GENE.group_size, GENE.speed, -1]);
+
+    // Пара «розыгрыш ↔ ген» проверяется значениями, потому что состав журнала её не ловит:
+    // сортировка выбранных по индексу дала бы тот же СОСТАВ, но отдала бы `+1000` скорости
+    // (шаг 350, то есть 1350) и `+300` — `group_size`, где правило «минимум ±1» вернуло бы те же 3.
+    const child = genomeAt(pop, 1);
+    expect(child[GENE.speed]).toBe(1000 + 105);
+    expect(child[GENE.group_size]).toBe(3);
+  });
+
+  it('бюджет генов потомка — параметр вызова, а не budget.genes', () => {
+    const budget = protoBudget();
+    expect(budget.genes).toBe(2);
+
+    // Ради этого различия параметр и заведён: мягкие меры дают самой малой нише
+    // `min(3, budget.genes + 1)` (§8.10), а `mutagen_block` — `max(1, budget.genes − 1)` (§8.8);
+    // считает оба числа вызывающая сторона. Проверяется АРГУМЕНТ первого розыгрыша: `int(1)` и
+    // `int(2)` тратят по одному тику, но дают разное `k`, то есть разное число оставшихся
+    // розыгрышей `1 + 2k` — и другую популяцию, которую тест на порядок D79 не увидит.
+    const pop = pairPopulation(wildTypeGenome(content));
+    for (const genes of [1, 3]) {
+      const rng = new CountingRng(stream(EVO_SEED, 'evo', 1));
+      mutateInto(content, pop, 1, 0, genes, budget, WAVE1, rng);
+      expect(rng.calls[0].n).toBe(genes);
+      const k = 1 + rng.calls[0].value;
+      expect(k).toBeLessThanOrEqual(genes);
+      // Считаются именно `int()`: их ровно `1 + 2k`, а всё сверх — только знак единицы `chance(500)`.
+      expect(rng.calls.filter((c) => c.fn === 'int').length).toBe(1 + 2 * k);
+      for (const call of rng.calls.filter((c) => c.fn !== 'int')) expect([call.fn, call.n]).toEqual(['chance', 500]);
+    }
+  });
+
+  it('стартовая популяция тратит поток ровно на потомков', () => {
+    const budget = protoBudget();
+    const rng = new CountingRng(stream(EVO_SEED, 'evo', 1));
+    const pop = initialPopulation(content, budget, WAVE1, rng);
+
+    // Шестнадцать элит — копии дикого типа, они потока не касаются вовсе (§7.7). Значит вся запись
+    // разбирается ровно на 48 блоков вида «k, выборка, затем по гену: промилле и, если дельта
+    // целочисленного гена обнулилась, знак `chance(500)`» — и хвоста после последнего не остаётся.
+    let at = 0;
+    let signs = 0;
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      expect(rng.calls[at].fn).toBe('int');
+      expect(rng.calls[at].n).toBe(budget.genes);
+      const k = 1 + rng.calls[at].value;
+      at += 1 + k;
+      for (let i = 0; i < k; i++) {
+        expect(rng.calls[at].fn).toBe('int');
+        expect(rng.calls[at].n).toBe(2001);
+        at++;
+        if (at < rng.calls.length && rng.calls[at].fn === 'chance') {
+          expect(rng.calls[at].n).toBe(500);
+          at++;
+          signs++;
+        }
+      }
+    }
+    expect(at).toBe(rng.calls.length);
+    // Знак единицы на стартовой популяции разыгрывается, а не остаётся мёртвой веткой.
+    expect(signs).toBeGreaterThan(0);
+  });
+
+  it('дельта не выходит за amplitude × range, а изменчивость ускоряет внутри бюджета', () => {
+    const budget = protoBudget();
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+
+    // По всей стартовой популяции: `|delta_i| ≤ amplitude × range_i × 1.0` (§8.8, шаг 3).
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      const parent = genomeAt(pop, pop.parentIndex[slot]);
+      const child = genomeAt(pop, slot);
+      for (const i of differingGenes(child, parent)) {
+        const cap = Math.trunc((budget.amplitudePermille * content.GENE_RANGE[i]) / 1000);
+        expect(Math.abs(child[i] - parent[i])).toBeLessThanOrEqual(cap);
+      }
+    }
+
+    // Изменчивость 2.0 против 1.0 на одном и том же розыгрыше `+300`: шаг ровно удваивается,
+    // 105 → 210, и оба лежат внутри `cap` скорости (250 ‰ × 1400 / 1000 = 350).
+    const draws = [0, GENE.speed, 1300]; // k = 1; выбран ген 0; знаковое промилле +300
+    const calm = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, calm, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng(draws));
+    expect(genomeAt(calm, 1)[GENE.speed]).toBe(1000 + 105);
+
+    const wild = wildTypeGenome(content);
+    wild[GENE.mutability] = 2000;
+    const wildly = pairPopulation(wild);
+    mutateInto(content, wildly, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng(draws));
+    expect(genomeAt(wildly, 1)[GENE.speed]).toBe(1000 + 210);
+
+    // Тот же родитель на предельном розыгрыше `+1000` упирается в `cap`, а не получает 2 × cap:
+    // «изменчивость ускоряет ВНУТРИ бюджета, не сверх него» (§8.8, шаг 3).
+    const capped = pairPopulation(wild);
+    mutateInto(content, capped, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng([0, GENE.speed, 2000]));
+    expect(genomeAt(capped, 1)[GENE.speed]).toBe(1000 + 350);
+  });
+
+  it('изменчивость родителя зажимается в 0.5…2.0 границами самого гена', () => {
+    // §8.8, шаг 3: `clamp(mutability_родителя, 0.5, 2.0)` — те же 0.5 и 2.0 стоят границами гена
+    // в `genes.json`, поэтому ядро берёт их из контента, а не литералом.
+    const gene = content.genes[GENE.mutability];
+    expect(gene.min).toBe(0.5);
+    expect(gene.max).toBe(2);
+
+    // Родитель с изменчивостью ниже нижней границы (такой геном приходит из импорта кода линии):
+    // шаг считается по 0.5, а не по сырому значению. Розыгрыш `+1000`, `cap` скорости 350 → 175.
+    const weak = wildTypeGenome(content);
+    weak[GENE.mutability] = 100;
+    const pop = pairPopulation(weak);
+    mutateInto(content, pop, 1, 0, 1, protoBudget(), WAVE1, new ScriptedRng([0, GENE.speed, 2000]));
+    expect(genomeAt(pop, 1)[GENE.speed]).toBe(1000 + 175);
+  });
+
+  it('изменчивость берётся у РОДИТЕЛЯ и до цикла, а не у уже мутировавшего потомка', () => {
+    // §8.8, шаг 3 и §8.17 (`const mut = …next.genomes[p * 22 + GENE.mutability]…` ДО цикла по
+    // генам): шаг всех генов потомка считается по ОДНОЙ величине — изменчивости родителя.
+    //
+    // Наблюдаемо это только при `k ≥ 2` и только когда сам `mutability` попал в выборку: чтение
+    // внутри цикла считало бы шаг оставшихся генов по уже мутировавшей изменчивости. На прототипе
+    // ген 21 заморожен (`prototype: false` в `genes.json`, §7.7 — «мутируют только индексы 0–7»),
+    // в пул выборки не попадает никогда, и подмена прошла бы молча — но на фазах 1–2 он
+    // размораживается и меняет популяцию. Поэтому пул здесь свой, из двух генов.
+    expect(content.genes[GENE.mutability].prototype).toBe(false);
+    const locked = new Uint8Array(GENE_COUNT).fill(1);
+    locked[GENE.speed] = 0;
+    locked[GENE.mutability] = 0;
+    const budget: MutationBudget = { ...protoBudget(), lockedGenes: locked };
+
+    // `unlocked` = [0, 21]. `int(2) = 1` даёт `k = 2`; выборка `int(2) = 1` — `mutability` первым,
+    // `int(1) = 0` — `speed` вторым; промилле `+1000` и `+500`.
+    const pop = pairPopulation(wildTypeGenome(content));
+    const mutated = mutateInto(content, pop, 1, 0, 2, budget, LOOSE, new ScriptedRng([1, 1, 0, 2000, 1500]));
+    expect([...mutated]).toEqual([GENE.mutability, GENE.speed, -1]);
+
+    // Изменчивость: диапазон 1500 (0.5…2.0), `cap = trunc(250 × 1500 / 1000) = 375`, шаг по
+    // родительской 1.0 — ровно `+375`.
+    const child = genomeAt(pop, 1);
+    expect(content.GENE_RANGE[GENE.mutability]).toBe(1500);
+    expect(child[GENE.mutability]).toBe(1375);
+
+    // Скорость — второй ген: `cap = 350`, `milli = trunc(500 × 350 × 1000 / 1000) = 175 000`,
+    // дельта `+175`. По уже мутировавшей изменчивости 1.375 вышло бы `trunc(240 625 / 1000) = 240`,
+    // то есть 1240, — ровно эту подмену тест и ловит.
+    expect(child[GENE.speed]).toBe(1175);
+  });
+
+  it('целочисленный ген получает минимум ±1, а знак — отдельным chance(500)', () => {
+    const budget = protoBudget();
+    // `group_size` — единственный целочисленный ген прототипа: диапазон 7, `cap` = 250 × 7 / 1000 = 1,
+    // то есть округление даёт ноль на всём, кроме крайних розыгрышей, и без правила «минимум ±1»
+    // ген не двигался бы вовсе (§8.8, шаг 4). Знак единицы §8.17 берёт отдельным `rng.chance(500)`.
+    expect(content.GENE_INT[GENE.group_size]).toBe(1);
+    expect(content.GENE_RANGE[GENE.group_size]).toBe(7);
+
+    // Одно и то же промилле `+400` (дельта обнуляется) при двух исходах знака: 0 ‰ < 500 — «плюс»,
+    // 999 ‰ — «минус». Знак решает ЭТОТ розыгрыш, а не знак промилле.
+    const up = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, up, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng([0, GENE.group_size, 1400, 0]));
+    expect(genomeAt(up, 1)[GENE.group_size]).toBe(3);
+
+    const down = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, down, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng([0, GENE.group_size, 1400, 999]));
+    expect(genomeAt(down, 1)[GENE.group_size]).toBe(1);
+
+    // Обратная проверка: промилле ОТРИЦАТЕЛЬНОЕ (`−400`), а знак всё равно «плюс», потому что его
+    // назначил `chance`. Прочтение «знак берётся у уже разыгранного промилле» здесь и падает.
+    const against = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, against, 1, 0, budget.genes, budget, WAVE1, new ScriptedRng([0, GENE.group_size, 600, 0]));
+    expect(genomeAt(against, 1)[GENE.group_size]).toBe(3);
+  });
+
+  it('при РОВНО нулевом розыгрыше знак берёт тот же chance(500), особого случая нет', () => {
+    // Один исход из 2001: `signedPermille` вернул 0, дельта обнулилась. У §8.17 это не особый
+    // случай — знак назначает тот же `chance(500)`, что и на любом другом обнулившемся розыгрыше,
+    // и обе стороны достижимы. Собственного правила («при нуле — плюс») в ядре нет и быть не
+    // может: ни §8.8, ни канон C6 знака не называют, то есть это было бы решение про игру.
+    const plus = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, plus, 1, 0, 1, protoBudget(), WAVE1, new ScriptedRng([0, GENE.group_size, 1000, 0]));
+    expect(genomeAt(plus, 1)[GENE.group_size]).toBe(3);
+
+    const minus = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, minus, 1, 0, 1, protoBudget(), WAVE1, new ScriptedRng([0, GENE.group_size, 1000, 999]));
+    expect(genomeAt(minus, 1)[GENE.group_size]).toBe(1);
+  });
+
+  it('минимум ±1 применяется ПОСЛЕ клампинга и потому сильнее нулевого cap', () => {
+    // Порядок шагов 4 и 5 §8.17 наблюдаем ровно там, где `cap` равен нулю: правило «минимум ±1»
+    // стоит ПОСЛЕ клампинга и двигает ген, а переставленное — обнуляется тем же клампингом.
+    // Число розыгрышей у обеих расстановок одинаковое (`chance(500)` тратится и там, и там),
+    // поэтому счётчик потока подмену не увидит: ловится она только значением гена.
+    //
+    // Единственный целочисленный ген прототипа не годится: у `group_size` (диапазон 7) `cap`
+    // равен 1 на «Носителе» и «Вспышке» и 2 на «Пандемии», нулевым он не бывает. Нужен ген с
+    // диапазоном 3 — `split_on_death`: `trunc(250 × 3 / 1000)` = 0. На фазе 2, когда ген
+    // разморожен, это его ШТАТНОЕ поведение на двух сложностях из трёх, то есть ветка не
+    // экзотическая, а отложенная.
+    expect(content.genes[GENE.split_on_death].prototype).toBe(false);
+    expect(content.GENE_INT[GENE.split_on_death]).toBe(1);
+    expect(content.GENE_RANGE[GENE.split_on_death]).toBe(3);
+
+    const locked = new Uint8Array(GENE_COUNT).fill(1);
+    locked[GENE.split_on_death] = 0;
+    const budget: MutationBudget = { ...protoBudget(), lockedGenes: locked };
+    expect(Math.trunc((budget.amplitudePermille * content.GENE_RANGE[GENE.split_on_death]) / 1000)).toBe(0);
+
+    // Пул из одного гена: `int(1) = 0` даёт `k = 1`, выборка `int(1) = 0` берёт ген 16, промилле
+    // `+1000` — предельное, и всё равно обнуляется нулевым `cap`; знак назначает `chance(500)`.
+    const up = pairPopulation(wildTypeGenome(content));
+    mutateInto(content, up, 1, 0, 1, budget, LOOSE, new ScriptedRng([0, 0, 2000, 0]));
+    expect(genomeAt(up, 1)[GENE.split_on_death]).toBe(1);
+
+    // Шаг вниз считается от родителя с двумя осколками: у дикого типа `split_on_death` = 0, и
+    // «минус единицу» вернуло бы в диапазон правило 1, то есть ветка осталась бы ненаблюдаемой.
+    const down = pairPopulation(genomeWith([[GENE.split_on_death, 2]]));
+    mutateInto(content, down, 1, 0, 1, budget, LOOSE, new ScriptedRng([0, 0, 2000, 999]));
+    expect(genomeAt(down, 1)[GENE.split_on_death]).toBe(1);
+  });
+
+  it('целочисленный ген округляется, и ровная половина идёт к +∞ (D81)', () => {
+    // На «Вспышке» округление ненаблюдаемо: у `group_size` `cap = trunc(250 × 7 / 1000) = 1`, и
+    // правило «минимум ±1» съедает разницу между усечением и округлением. На «Пандемии»
+    // `cap = trunc(350 × 7 / 1000) = 2`, и трактовки расходятся — это единственная ветка, где
+    // выбор виден. Родитель взят с `group_size = 4`, чтобы шаг вниз не упирался в границу гена (1).
+    const pandemic = budgetFromTuning(content.tuning, 'pandemic', prototypeLockedGenes());
+    expect(pandemic.amplitudePermille).toBe(350);
+    const parent = genomeWith([[GENE.group_size, 4]]);
+
+    // Розыгрыш `+800`: `milli = trunc(800 × 2 × 1000 / 1000) = 1600`, округление даёт `+2`
+    // (усечение §8.17 дало бы `+1`). Симметричный `−800` даёт `−2`.
+    const up = pairPopulation(parent);
+    mutateInto(content, up, 1, 0, 1, pandemic, LOOSE, new ScriptedRng([0, GENE.group_size, 1800]));
+    expect(genomeAt(up, 1)[GENE.group_size]).toBe(6);
+    const down = pairPopulation(parent);
+    mutateInto(content, down, 1, 0, 1, pandemic, LOOSE, new ScriptedRng([0, GENE.group_size, 200]));
+    expect(genomeAt(down, 1)[GENE.group_size]).toBe(2);
+
+    // Ровная половина, `milli = ±1500`. D81 — «половина всегда к +∞, включая отрицательные»,
+    // поэтому `+1500` даёт `+2`, а `−1500` — `−1`: мутация целого гена НЕСИММЕТРИЧНА, и это
+    // прямое следствие единственной функции округления. Расхождение с усечением §8.17 названо в
+    // отчёте задачи и вынесено владельцу.
+    const half = pairPopulation(parent);
+    mutateInto(content, half, 1, 0, 1, pandemic, LOOSE, new ScriptedRng([0, GENE.group_size, 1750]));
+    expect(genomeAt(half, 1)[GENE.group_size]).toBe(6);
+    const halfDown = pairPopulation(parent);
+    mutateInto(content, halfDown, 1, 0, 1, pandemic, LOOSE, new ScriptedRng([0, GENE.group_size, 250]));
+    expect(genomeAt(halfDown, 1)[GENE.group_size]).toBe(3);
+  });
+
+  it('оператор сам зовёт нормализацию мутации', () => {
+    const budget = protoBudget();
+    // Родитель на 1500 из 1600 по сумме стойкостей; розыгрыш `+1000` даёт полную амплитуду 200,
+    // и нормализация обязана сократить её до 100 — тот же случай, что в критерии T-0.3.2.
+    const parent = genomeWith([
+      [GENE.resist_kinetic, 800],
+      [GENE.resist_oxidative, 700],
+    ]);
+    const pop = pairPopulation(parent);
+    const mutated = mutateInto(
+      content,
+      pop,
+      1,
+      0,
+      budget.genes,
+      budget,
+      LOOSE,
+      new ScriptedRng([0, GENE.resist_enzymatic, 2000]),
+    );
+    const child = genomeAt(pop, 1);
+    expect(child[GENE.resist_enzymatic]).toBe(100);
+    expect(resistSum(child)).toBe(1600);
+    expect([...mutated]).toEqual([GENE.resist_enzymatic, -1, -1]);
+  });
+
+  it('пустая популяция — 64 слота по 22 гена с пустым журналом происхождения', () => {
+    const pop = emptyPopulation(7);
+    expect(pop.generation).toBe(7);
+    // Форма популяции сверена с ручками §24.3: 64 генома, μ = 16, λ = 48 (§8.3, §8.7).
+    expect(pop.size).toBe(content.tuning.evolution.population);
+    expect(pop.eliteCount).toBe(content.tuning.evolution.mu);
+    expect(pop.size - pop.eliteCount).toBe(content.tuning.evolution.lambda);
+    expect(pop.genomes.length).toBe(pop.size * GENE_COUNT);
+    expect(pop.niches.length).toBe(pop.size);
+    expect(pop.parentIndex.length).toBe(pop.size);
+    expect(pop.mutatedGenes.length).toBe(pop.size * 3);
+    // Ноль в журнале означал бы «родитель — слот 0» и «мутировал ген 0»; пустое место — это `−1`.
+    expect([...pop.parentIndex].every((v) => v === -1)).toBe(true);
+    expect([...pop.mutatedGenes].every((v) => v === -1)).toBe(true);
+    expect([...pop.genomes].every((v) => v === 0)).toBe(true);
+    expect([...pop.niches].every((v) => v === 0)).toBe(true);
+  });
+
+  it('копирование генома берёт ровно 22 слова и не задевает соседей', () => {
+    const pop = emptyPopulation(1);
+    const source = genomeWith([
+      [GENE.speed, 1234],
+      [GENE.armor_shell, 7],
+    ]);
+    pop.genomes.set(source, 0);
+    genomeAt(pop, 2).fill(9);
+
+    copyGenome(pop, 0, pop, 1);
+    expect([...genomeAt(pop, 1)]).toEqual([...source]);
+    expect([...genomeAt(pop, 2)]).toEqual(new Array(GENE_COUNT).fill(9));
+
+    // Между двумя разными популяциями — та же операция (иммигранты и пересев дня 8).
+    const other = emptyPopulation(2);
+    copyGenome(pop, 1, other, 63);
+    expect([...genomeAt(other, 63)]).toEqual([...source]);
+  });
+
+  it('стартовая популяция — 16 диких типов и 48 потомков от них', () => {
+    const budget = protoBudget();
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+
+    // Поколение первое: «Поколение 1 → 2» — после первого `evaluate` (§8.4), а `generation = 0`
+    // зарезервирован сидами боевой волны (§8.6, таблица потоков §17.3).
+    expect(pop.generation).toBe(1);
+
+    const wild = wildTypeGenome(content);
+    for (let slot = 0; slot < pop.eliteCount; slot++) {
+      expect([...genomeAt(pop, slot)]).toEqual([...wild]);
+      expect(pop.parentIndex[slot]).toBe(-1);
+      expect(journalOf(pop, slot)).toEqual([]);
+    }
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      expect(pop.parentIndex[slot]).toBe(slot % pop.eliteCount);
+      expect(journalOf(pop, slot).length).toBeGreaterThanOrEqual(1);
+    }
+    // Ниши стартовой популяции не размечены: их считает k-means после первой оценки (§8.9, T-0.3.5).
+    expect([...pop.niches].every((v) => v === 0)).toBe(true);
+  });
+
+  it('стартовая популяция детерминирована по сиду потока', () => {
+    const budget = protoBudget();
+    const first = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    const again = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    expect([...again.genomes]).toEqual([...first.genomes]);
+    expect([...again.mutatedGenes]).toEqual([...first.mutatedGenes]);
+
+    // Другой номер поколения — другой поток и другая популяция (§17.3).
+    const other = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 2));
+    expect([...other.genomes]).not.toEqual([...first.genomes]);
+  });
+
+  it('стартовая популяция сверена с выписанным эталоном, а не только сама с собой', () => {
+    // Тест выше ловит недетерминизм, но не смену контракта: он сравнивает два прогона ОДНОГО И
+    // ТОГО ЖЕ кода. Обход слотов по убыванию (§17.2 требует возрастания), сортировка выбранных
+    // генов, другой порядок дельт — всё это даёт другую популяцию, и без эталона она проходит.
+    // Поэтому выход эволюционного потока выписан числами: два хэша 64-lite по `genomes` и по
+    // журналу мутаций плюс горсть слов россыпью, чтобы эталон читался, а не только сходился.
+    const pop = initialPopulation(content, protoBudget(), WAVE1, stream(EVO_SEED, 'evo', 1));
+    expect(hash64lite(pop.genomes)).toBe('3aa8572f8c8ad60a');
+    expect(hash64lite(Int32Array.from(pop.mutatedGenes))).toBe('02320599dfbc690c');
+
+    // Первый потомок: мутировала скорость. Розыгрыш `int(2001)` = 739, то есть `−261` ‰;
+    // `cap = trunc(250 × 1400 / 1000) = 350`, `delta = trunc(−261 × 350 / 1000) = −91` → 0.909.
+    expect(journalOf(pop, 16)).toEqual([GENE.speed]);
+    expect(genomeAt(pop, 16)[GENE.speed]).toBe(909);
+    // Второй: два гена за один розыгрыш. `choke_pause` — `+880` ‰ при `cap` 750 → 0.660 (выше
+    // порога 0.3, правило 9 не обнуляет); `group_size` — `+679` ‰ при `cap` 1, округление даёт
+    // `+1` без всякого знакового розыгрыша: 2 → 3.
+    expect(journalOf(pop, 17)).toEqual([GENE.choke_pause, GENE.group_size]);
+    expect(genomeAt(pop, 17)[GENE.choke_pause]).toBe(660);
+    expect(genomeAt(pop, 17)[GENE.group_size]).toBe(3);
+    // Слот 22: журнал не пуст, а геном равен родителю — `choke_pause` получил `−33`, и правило 1
+    // вернуло ген на нижнюю границу 0 (тот самый законный исход, из-за которого критерий карточки
+    // нестрогий).
+    expect(journalOf(pop, 22)).toEqual([GENE.choke_pause]);
+    expect([...genomeAt(pop, 22)]).toEqual([...wildTypeGenome(content)]);
+    // Последний потомок — единственная в эталоне ветка «минимума ±1» со знаком от `chance(500)`:
+    // `group_size`, розыгрыш `int(2001)` = 1199, то есть `+199` ‰; `roundHalfUp(199) = 0`, знак
+    // берёт следующий тик потока — `chance(500)` вернул «плюс», и 2 → 3. Убрать этот розыгрыш —
+    // сдвинуть весь хвост поколения, и оба хэша выше это увидят.
+    expect(journalOf(pop, 63)).toEqual([GENE.group_size]);
+    expect(genomeAt(pop, 63)[GENE.group_size]).toBe(3);
+  });
+
+  it('бюджет мутаций читается только из ветки difficulty', () => {
+    const locked = prototypeLockedGenes();
+    // 1 / 15% / 3 ниши на «Носителе», 2 / 25% / 4 на «Вспышке», 3 / 35% / 5 на «Пандемии» (§8.8, D201).
+    const carrier = budgetFromTuning(content.tuning, 'carrier', locked);
+    expect([carrier.genes, carrier.amplitudePermille, carrier.nicheCount]).toEqual([1, 150, 3]);
+    const outbreak = budgetFromTuning(content.tuning, 'outbreak', locked);
+    expect([outbreak.genes, outbreak.amplitudePermille, outbreak.nicheCount]).toEqual([2, 250, 4]);
+    const pandemic = budgetFromTuning(content.tuning, 'pandemic', locked);
+    expect([pandemic.genes, pandemic.amplitudePermille, pandemic.nicheCount]).toEqual([3, 350, 5]);
+
+    // Замороженные гены передаются насквозь тем же массивом: второй копии флагов в ядре нет.
+    expect(outbreak.lockedGenes).toBe(locked);
+    // Кроссовера в игре нет (D13): флаг лаборатории бюджет не заводит.
+    expect(outbreak.crossover).toBeUndefined();
+  });
+
+  it('бюджет генов больше журнала мутаций — ошибка вызова, а не тихая потеря индекса', () => {
+    // `mutatedGenes` — 64 × 3 (§8.3), и запись за границу типизированный массив глотает молча:
+    // потомок отличался бы генами, которых нет в журнале, и атрибуция карт молча разошлась бы.
+    const budget = protoBudget();
+    const pop = pairPopulation(wildTypeGenome(content));
+    expect(() => mutateInto(content, pop, 1, 0, 4, budget, WAVE1, new ScriptedRng([]))).toThrow(RangeError);
+    expect(() => mutateInto(content, pop, 1, 0, 0, budget, WAVE1, new ScriptedRng([]))).toThrow(RangeError);
+  });
+
+  it('UNEVALUATED — значение «не оценён» приспособленности', () => {
+    // C6: `value: 0..10000 после clamp; −1 = не оценён`. Общего замороженного экземпляра `Fitness`
+    // с массивами нулевой длины нет и не заводится (D208): неоценённая запись создаётся своей, с
+    // правильно размеренной телеметрией, а имя `UNEVALUATED` держит само значение.
+    expect(UNEVALUATED).toBe(-1);
+    const unevaluated: Fitness = {
+      value: UNEVALUATED,
+      coreDamage: 0,
+      progress: 0,
+      lifetime: 0,
+      absorbed: 0,
+      penalty: 0,
+      telemetry: emptyTelemetry(testLayout(), testBiome),
+    };
+    expect(unevaluated.value).toBe(-1);
+    expect(unevaluated.telemetry.count).toBe(0);
   });
 });
