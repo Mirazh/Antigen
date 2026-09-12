@@ -27,10 +27,14 @@
  * и 5 (D79).
  */
 
+import { biomassDiff } from '../compose/biomass';
+import { composeWave } from '../compose/compose';
+import type { BiomeData } from '../content/biome';
 import { ceiling } from '../genome/normalize';
 import type { GenomeLimits } from '../genome/normalize';
-import type { ContentIndex, Tuning } from '../content/index';
+import type { ContentIndex, DifficultyId, Tuning } from '../content/index';
 import type { Rng } from '../rng/sfc32';
+import { stream } from '../rng/sfc32';
 import type { Layout } from '../sim/layout';
 import type { MutationCard, WaveSpec } from '../sim/wave-spec';
 
@@ -42,6 +46,14 @@ import type { Fitness } from './fitness';
 import { assignNiches } from './kmeans';
 import type { MutationBudget, Population } from './population';
 import { select } from './select';
+
+/**
+ * Имя потока состава волны (§17.3): `rng.compose` = `stream(masterSeed, 'compose', wave)`.
+ *
+ * Строкой, а не литералом по месту: имя потока — часть сида, то есть часть реплея, и опечатка в нём
+ * дала бы другой состав волны, не сломав ни одного типа.
+ */
+const COMPOSE_STREAM = 'compose';
 
 /**
  * Итог одного поколения — то, что конвейер отдаёт вызывающей стороне и протокол Worker шлёт в
@@ -62,34 +74,36 @@ export interface GenerationResult {
   /** Карты мутаций; до T-0.4.4 список пуст (шаг 4 конвейера). */
   cards: MutationCard[];
   /**
-   * Состав следующей волны; до T-0.3.7 — `null` (шаг 6 конвейера).
+   * Состав ЦЕЛЕВОЙ волны `w + 1` — шестой шаг конвейера (§8.2, D202).
    *
-   * Тип оставлен с `null` намеренно: `composeWave` ещё не написана, а поле обязано существовать уже
-   * сейчас. T-0.3.7 заполняет его вызовом и сужает тип до `WaveSpec` — сужение результата
-   * вызывающих не ломает, в отличие от дописанного параметра.
+   * Тип сужен T-0.3.7 с `WaveSpec | null` до `WaveSpec`: поле объявила T-0.3.6, когда `composeWave`
+   * ещё не было написано. Сужение результата вызывающих не ломает, в отличие от дописанного
+   * параметра, — ровно поэтому поле и было объявлено заранее.
    */
-  waveSpec: WaveSpec | null;
+  waveSpec: WaveSpec;
 }
 
 /**
  * Одно поколение целиком — шесть шагов §8.2 в фиксированном порядке.
  *
- * Шаги и их номера стоят комментариями в теле. Два из шести на дне 3 пусты и обе дыры названы: шаг
- * 4 (`explain`) — T-0.4.4, шаг 6 (`composeWave`) — T-0.3.7. Пустота не меняет порядка: план
+ * Шаги и их номера стоят комментариями в теле. Пуст из шести один — шаг 4 (`explain`), T-0.4.4, — и
+ * до него состав волны собирается без обещаний карт. Пустота не меняет порядка: план
  * замещения иммигрантами вычисляется ДО объяснения (D210), а объяснение — до `evolve`, потому что
  * замещение переписывает до четырёх слотов 0–15 (D27) и карта, хранящая `eliteIndex`, иначе
  * указывала бы на слот, где уже сидит иммигрант.
  *
  * **Потоки ГСЧ.** `rng` — это `rng.evo` поколения, `stream(masterSeed, 'evo', pop.generation)`; им
- * идут шаги 2 и 5. Поток `rng.compose` = `stream(masterSeed, 'compose', wave + 1)` создаёт шаг 6,
- * то есть T-0.3.7: заводить его раньше первого розыгрыша незачем, а смешивать состав волны с
- * `rng.evo` нельзя — на разделении потоков стоит свойство «смена расстановки меняет результаты
- * `evaluate`, но не последовательность `rng.evo` того же поколения» (§17.3).
+ * идут шаги 2 и 5. Поток `rng.compose` = `stream(masterSeed, 'compose', wave + 1)` создаёт шаг 6 —
+ * своим, а не общим: смешивать состав волны с `rng.evo` нельзя, на разделении потоков стоит
+ * свойство «смена расстановки меняет результаты `evaluate`, но не последовательность `rng.evo` того
+ * же поколения» (§17.3).
  *
  * @param pop популяция поколения `g`; шаг 2 пишет в её `niches` (§8.9)
  * @param prevCentroids центроиды прошлого поколения по стабильным id или `null` на первом; берутся
  *                      только из `GenerationResult.centroids` прошлого вызова (D209)
  * @param wave ЗАВЕРШЁННАЯ волна `w` (D202); целевая — `w + 1`
+ * @param difficulty сложность забега; параметр обязателен, скрытого умолчания на `outbreak` внутри
+ *                   ядра нет — умолчание принадлежит запуску прототипа (D213)
  * @param generation номер поколения; обязан совпадать с `pop.generation` — два источника истины о
  *                   номере поколения разошлись бы сидами оценки
  */
@@ -100,6 +114,7 @@ export function stepGeneration(
   prevCentroids: Int32Array | null,
   wave: number,
   budget: MutationBudget,
+  difficulty: DifficultyId,
   evalBudget: EvalBudget,
   rng: Rng,
   masterSeed: number,
@@ -134,10 +149,22 @@ export function stepGeneration(
   // (5) Новое поколение. Ограничения нормализации считаются ЗДЕСЬ и готовыми числами (D202).
   const evolved = evolve(content, pop, fitness, elite, budget, generationLimits(content.tuning, wave), rng, diversity);
 
-  // (6) Состав следующей волны — T-0.3.7: `composeWave(content, evolved.population, evolved.fitness,
-  // cards, targetWave, biome, biomassDiff(tuning, targetWave, difficulty), stream(masterSeed,
-  // 'compose', targetWave))`. Пока шага нет, поле пусто.
-  const waveSpec: WaveSpec | null = null;
+  // (6) Состав целевой волны. Бюджет — со множителем сложности (D202: «реальная волна получает
+  // бюджет с множителем, а группа оценки — базовый `B_eval`»), поток свой: `rng.compose` целевой
+  // волны, а не `rng.evo` поколения. На разделении потоков стоит свойство §17.3 «смена расстановки
+  // меняет результаты `evaluate`, но не последовательность `rng.evo` того же поколения», и общий
+  // поток разрушил бы его молча — состав волны зависит от оценок, а оценки от расстановки.
+  const waveSpec = composeWave(
+    content,
+    evolved.population,
+    evolved.fitness,
+    cards,
+    targetWave,
+    waveBiome(content, layout),
+    biomassDiff(content.tuning, targetWave, difficulty),
+    budget,
+    stream(masterSeed, COMPOSE_STREAM, targetWave),
+  );
 
   return {
     population: evolved.population,
@@ -147,6 +174,18 @@ export function stepGeneration(
     cards,
     waveSpec,
   };
+}
+
+/**
+ * Данные биома расстановки — тем же выражением их берёт `evaluate` (§8.17).
+ *
+ * Отдельной строкой, потому что промах здесь молчит: `Layout` хранит только id биома, а
+ * несуществующий ключ дал бы `undefined` и падение в `assignEntrances` уже внутри состава волны.
+ */
+function waveBiome(content: ContentIndex, layout: Layout): BiomeData {
+  const biome = content.biomes[layout.biome];
+  if (biome === undefined) throw new Error(`stepGeneration: биом «${layout.biome}» не найден в контенте`);
+  return biome;
 }
 
 /**

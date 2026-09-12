@@ -156,9 +156,11 @@ export { generationLimits, stepGeneration } from './evolve/generation';
 
 // compose — файлы заводит T-0.3.4, их первый пользователь: бюджет оценки считается от `B(w+1)`, а
 // сценарий прогона назначает входы и задержки прежде, чем волна пойдёт в симуляцию (D207).
-// `biomassDiff`, `composeWave`, `wildTypeWave` и `buildChampion` дописывает сюда T-0.3.7.
-export { biomass } from './compose/biomass';
-export { assignDelays, assignEntrances } from './compose/compose';
+// `biomassDiff`, `composeWave`, `wildTypeWave` и `buildChampion` дописала T-0.3.7: состав волны
+// живёт в тех же двух файлах. `composeWave` получает восьмым параметром `MutationBudget` — число
+// ниш берётся из него и только из него (D209), разбор в шапке функции.
+export { biomass, biomassDiff } from './compose/biomass';
+export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from './compose/compose';
 
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6

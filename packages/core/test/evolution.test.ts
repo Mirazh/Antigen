@@ -51,9 +51,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { BiomeData } from '../src/content/biome';
 import { GENE_COUNT } from '../src/content/biome';
-import type { ContentIndex, Tuning } from '../src/content/index';
-import { biomass } from '../src/compose/biomass';
-import { assignDelays, assignEntrances } from '../src/compose/compose';
+import type { ContentIndex, DifficultyId, Tuning } from '../src/content/index';
+import { DIFFICULTY_IDS } from '../src/content/index';
+import { biomass, biomassDiff } from '../src/compose/biomass';
+import { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from '../src/compose/compose';
 import { emptyDiversity } from '../src/evolve/diversity';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import {
@@ -88,7 +89,7 @@ import type { WaveResult } from '../src/sim/simulate';
 import { simulateWave, simulateWaveOnStream } from '../src/sim/simulate';
 import type { GroupTelemetry } from '../src/sim/telemetry';
 import { emptyTelemetry, lifetimeNormTicks } from '../src/sim/telemetry';
-import type { WaveGroup } from '../src/sim/wave-spec';
+import type { MutationCard, WaveGroup, WaveSpec } from '../src/sim/wave-spec';
 
 import { testBiome, testContent, testLayout } from './fixtures/wave';
 
@@ -2369,6 +2370,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       null,
       COSTLY_WAVE,
       testBudget(),
+      'outbreak',
       testEvalBudget(pop, 1, target),
       evoRng(),
       MASTER_SEED,
@@ -2410,6 +2412,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       null,
       COSTLY_WAVE,
       testBudget(),
+      'outbreak',
       evalBudget,
       evoRng(),
       MASTER_SEED,
@@ -2441,6 +2444,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       null,
       COMPLETED_WAVE,
       budget,
+      'outbreak',
       evalBudget,
       evoRng(),
       MASTER_SEED,
@@ -2463,9 +2467,26 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     expect(Array.from(result.population.parentIndex)).toEqual(Array.from(evolved.population.parentIndex));
     expect(flatFitness(result.fitness)).toEqual(flatFitness(evolved.fitness));
 
-    // Шаг 4 — T-0.4.4, шаг 6 — T-0.3.7: карты пусты, состав волны ещё не строится.
+    // Шаг 4 — T-0.4.4: карт пока нет. Шаг 6 собирает состав ЦЕЛЕВОЙ волны — тем же вызовом, что
+    // повторён здесь руками: эволюционировавшая популяция, бюджет со множителем сложности и
+    // ОТДЕЛЬНЫЙ поток `rng.compose`, а не продолжение `rng.evo` (T-0.3.7, §17.3).
     expect(result.cards).toEqual([]);
-    expect(result.waveSpec).toBeNull();
+    const manualWave = composeWave(
+      testContent,
+      evolved.population,
+      evolved.fitness,
+      [],
+      TARGET_WAVE,
+      testBiome,
+      biomassDiff(testContent.tuning, TARGET_WAVE, 'outbreak'),
+      budget,
+      stream(MASTER_SEED, 'compose', TARGET_WAVE),
+    );
+    const shape = (spec: WaveSpec): unknown[] =>
+      spec.groups.map((group) => [Array.from(group.genome), group.count, group.spawnIndex, group.delayTicks]);
+    expect(result.waveSpec.wave).toBe(TARGET_WAVE);
+    expect(result.waveSpec.biomassBudget).toBe(manualWave.biomassBudget);
+    expect(shape(result.waveSpec)).toEqual(shape(manualWave));
   });
 
   it('шаги 2 и 5 идут по одному потоку rng.evo, и порядок между ними виден в геномах (§8.2, D79)', () => {
@@ -2479,6 +2500,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       null,
       COMPLETED_WAVE,
       budget,
+      'outbreak',
       testEvalBudget(pipeline, 1),
       evoRng(),
       MASTER_SEED,
@@ -2508,6 +2530,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       null,
       COMPLETED_WAVE,
       budget,
+      'outbreak',
       testEvalBudget(pop, 1),
       counted.rng,
       MASTER_SEED,
@@ -2539,6 +2562,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
         null,
         COMPLETED_WAVE,
         budget,
+        'outbreak',
         stale,
         evoRng(),
         MASTER_SEED,
@@ -2558,6 +2582,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
         null,
         COMPLETED_WAVE,
         testBudget(),
+        'outbreak',
         testEvalBudget(pop, 1),
         evoRng(),
         MASTER_SEED,
@@ -2565,5 +2590,1210 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
         emptyDiversity(),
       ),
     ).toThrow(/поколени/);
+  });
+});
+
+/**
+ * T-0.3.7 · бюджет биомассы и состав волны.
+ *
+ * Первым стоит тест критерия карточки, названный её формулировкой дословно («волна 1 не зависит от
+ * популяции»), за ним — два инварианта, которые день 3 и закрывает: «сумма стоимостей групп не
+ * превышает бюджет волны» и «геном из карты всегда присутствует в `WaveSpec.groups`» (C13, §17.9).
+ *
+ * Остальное закрывает то, чего три критерия не видят:
+ *
+ * - **D200 — обещание карты не обнуляется.** Доля младшей ниши (23 при бюджете 158) МЕНЬШЕ
+ *   стоимости дорогой элиты (34), то есть без пола в одно существо обещанная группа исчезала бы не
+ *   в углу, а в норме. Тест держит обе половины решения сразу: группа есть, её стоимость превысила
+ *   долю СВОЕЙ ниши, и сумма по волне бюджета не превысила;
+ * - **§8.11 шаг 2 — урезать, а не пропускать.** Элита за 34 с `group_size` 8 стоит группой 272 при
+ *   доле 63 и обязана войти одним существом, а не пропасть;
+ * - **D210 (1) — выбор среди помещающихся.** Остаток 18 при ценах 10 и 30: прежнее правило
+ *   прекращало нишу первым же неудачным розыгрышем, и доля адаптированных врагов зависела от того,
+ *   какой геном выпал первым;
+ * - **D210 (2) — `spent` считает и обещанные группы.** Карта за 30 из бюджета 46 оставляет 16, а не
+ *   46: без учёта обещаний волна вышла бы дороже бюджета;
+ * - **D210 (4) — последняя неполная группа дикого типа.** 13 существ дикого типа — это шесть пар и
+ *   одиночка, а непокупаемый остаток бюджета остаётся неизрасходованным (§7.7: «остаток 7 не
+ *   покупает ничего»);
+ * - **D89 — вторичный ключ в ранжировании ниш.** При равных средних оценках старший ранг берёт
+ *   ниша с меньшим id, и волна это показывает: доли 40 % и 25 % достаются разным линиям;
+ * - **D79 — число и порядок розыгрышей.** Один `int()` на выборку внутри ниши (`weightedPick`) и
+ *   один `permille()` на группу (`assignEntrances`); обещания и дикий тип не разыгрывают ничего;
+ * - **§8.11 шаг 1 — `T_CONSOLIDATE` и `T_CHAMPION` обещаниями не считаются.** Тот же состав с той
+ *   же картой другого шаблона не несёт генома вовсе;
+ * - **D213 и §11.4 — множитель сложности.** `biomass` и `biomassDiff` — разные числа на «Носителе»
+ *   и «Пандемии», и параметр сложности обязателен;
+ * - **D149 — чемпион в фазе 0 не выпускается**, в том числе на босс-волне 5;
+ * - **§18.5 — долей ниш в исходниках нет.** Тот же состав на подменённой ручке `nicheShares` даёт
+ *   другой ответ;
+ * - **шаг 6 конвейера** — `stepGeneration` отдаёт состав целевой волны, а не `null`.
+ *
+ * Круг починки 1 дописал сюда девять свойств, которых не видел ни один из тестов выше: каждое
+ * снято мутацией, пережившей полный прогон, и каждое меняет состав волны молча.
+ *
+ * - **C6 и §8.9 — остаток доли ниши индексируется стабильным id, а не рангом.** Фикстуры выше все
+ *   строят оценку так, что ранг тождественно равен id, и подмена индекса в них не видна вовсе;
+ * - **D209 — граница `weightedPick` строгая.** Слот с оценкой 0 стоит первым в кумулятивной сумме,
+ *   и при розыгрыше 0 нестрогое сравнение выбрало бы именно его — геном с нулевым весом. Вместе с
+ *   нулевой суммой весов (ниже) это обе объявленные ветки общего помощника: побайтовая копия
+ *   `weightedPick` поведением неотличима по построению, и её держат контракт карточки и разбор, а
+ *   копия с уехавшей границей падает здесь;
+ * - **§17.2 и D79 — кумулятивная сумма набирается по возрастанию слота.** При равных весах выбор
+ *   решает только порядок обхода, и обратный обход даёт другой геном первой группой;
+ * - **D206 и D208 — ноль это ОЦЕНЁН.** Аномалия прогона обнуляет оценку слота целиком, и такой
+ *   геном обязан остаться в выборке с нулевым весом; он же опускает среднюю своей ниши, то есть
+ *   виден и в ранжировании;
+ * - **D209 — число ниш элиты больше `budget.nicheCount` отвергается вслух.** Без отказа
+ *   `shares[rank]` для лишних рангов даёт `undefined`, `trunc(158 × undefined / 100)` — `NaN`, а
+ *   запись в `Int32Array` — молчаливый ноль;
+ * - **D26 и D27 — ниша обещания берётся из карты, а не из разметки популяции.** Слот 0–15
+ *   переписывается замещением иммигрантов, и ниша карты перестаёт совпадать с нишей слота;
+ * - **§8.17 шаг 1 и D98 — обещания идут в порядке списка карт.** Единственный тест с тремя картами
+ *   даёт всем трём один и тот же геном, и перестановка в нём не наблюдаема;
+ * - **D207 и D217 — входы назначаются ДО задержек.** Интервал считается по НАЗНАЧЕННЫМ входам, и
+ *   перестановка двух вызовов растягивает волну вдвое; проверяется у обеих функций состава;
+ * - **D79 — у биома с одним входом розыгрыш не тратится.** Все фикстуры идут на `bloodstream` с
+ *   двумя входами, и лишний `permille()` в этой ветке сдвинул бы `rng.compose` всей волны.
+ *
+ * Эталоны посчитаны по документам вручную и выписаны числами (§17.2 действует и на `test/**`):
+ * `B(1)` = 127, `B(2)` = 158 и `B(20)` = 1400 по §11.5, доли ниш 45/33/22, 40/25/20/15 и
+ * 35/25/18/12/10 по §8.11, множители сложности 850 / 1000 / 1200 ‰ по §12.3, стоимость дикого типа
+ * 10 и его `group_size` 2 по §7.6 и §7.7, цена `hp` 8 за единицу и цена стойкости 25·v² по колонке
+ * «Стоимость» C5.
+ */
+describe('T-0.3.7 · бюджет биомассы и состав волны', () => {
+  /** Стоимость дикого типа — 10 (§7.6, C3). */
+  const WILD_COST = 10;
+
+  /** `group_size` дикого типа — 2 (§7.7: «группами по 2»). */
+  const WILD_GROUP_SIZE = 2;
+
+  /** Бюджет волны 1 — `B(1)` = 127 (§11.5); §7.7 считает от него 12 существ и остаток 7. */
+  const WAVE_1_BUDGET = 127;
+
+  /** Бюджет волны 2 на «Вспышке» — `B(2)` = 158 при множителе 1000 ‰ (§11.5, §12.3). */
+  const WAVE_2_BUDGET = 158;
+
+  /** Слотов элиты — μ = 16 (§8.7): длина фикстуры популяции. */
+  const MU = 16;
+
+  /** Поток состава волны `rng.compose` = `stream(masterSeed, 'compose', wave)` (§17.3, §8.2). */
+  function composeRng(wave: number): Rng {
+    return stream(MASTER_SEED, 'compose', wave);
+  }
+
+  /** Геном дикого типа с точечными правками генов: стоимость фикстур считается по C5 вручную. */
+  function genomeWith(changes: readonly (readonly [number, number])[]): Genome {
+    const g = Int32Array.from(wildTypeGenome(testContent));
+    for (const [gene, value] of changes) g[gene] = value;
+    return g;
+  }
+
+  /** Стоимость 10 и НЕ дикий тип: стойкость 0,1 стоит `25 × 0,01` = 0,25 и округляется вниз (C5). */
+  function cheapGenome(): Genome {
+    return genomeWith([[GENE.resist_kinetic, 100]]);
+  }
+
+  /** Стоимость 18 — `hp` 2,0: `8 × (2,0 − 1,0)` (C5). */
+  function midGenome(): Genome {
+    return genomeWith([[GENE.hp, 2000]]);
+  }
+
+  /** Стоимость 30 — `hp` 3,5: `8 × (3,5 − 1,0)` = 20 (C5); ровно цена из примера D210. */
+  function pricyGenome(): Genome {
+    return genomeWith([[GENE.hp, 3500]]);
+  }
+
+  /** Стоимость 34 при `group_size` 8: `hp` 4,0 стоит 24, размер группы не стоит ничего (C5). */
+  function heavyGenome(): Genome {
+    return genomeWith([
+      [GENE.hp, 4000],
+      [GENE.group_size, 8],
+    ]);
+  }
+
+  /** Популяция, у которой заданы только слоты элиты: остальные `composeWave` не читает (§8.11). */
+  function composePopulation(elite: readonly { genome: Genome; niche: number }[]): Population {
+    const pop = emptyPopulation(GENERATION);
+    if (elite.length !== pop.eliteCount) {
+      throw new Error(`фикстура: элиты ${elite.length} при eliteCount = ${pop.eliteCount}`);
+    }
+    const wild = wildTypeGenome(testContent);
+    for (let slot = 0; slot < pop.size; slot++) {
+      const at = slot < elite.length ? elite[slot] : null;
+      pop.genomes.set(at === null ? wild : at.genome, slot * GENE_COUNT);
+      pop.niches[slot] = at === null ? 0 : at.niche;
+    }
+    return pop;
+  }
+
+  /** Приспособленность по слотам; потомки 16–63 — «не оценён» (§8.17, D208). */
+  function composeFitness(eliteValues: readonly number[], layout: Layout = testLayout()): Fitness[] {
+    const out: Fitness[] = [];
+    for (let slot = 0; slot < 64; slot++) {
+      out.push({
+        value: slot < eliteValues.length ? eliteValues[slot] : UNEVALUATED,
+        coreDamage: 0,
+        progress: 0,
+        lifetime: 0,
+        absorbed: 0,
+        penalty: 0,
+        telemetry: emptyTelemetry(layout, testBiome),
+      });
+    }
+    return out;
+  }
+
+  /** Одинаковое значение на все шестнадцать слотов элиты: там, где важен не ранг, а сам состав. */
+  function flatValues(value: number): number[] {
+    return new Array<number>(MU).fill(value);
+  }
+
+  /**
+   * Четыре ниши по четыре слота: ниши 0–2 — дешёвые линии по 10, ниша 3 — дорогая элита за 34.
+   *
+   * Ранг ниши равен её id, потому что средняя приспособленность убывает вместе с ним: ниша 3
+   * получает самую малую долю 15 %, то есть ровно ту, в которой D200 и ломался.
+   */
+  function rankedElite(): { genome: Genome; niche: number }[] {
+    const out: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % 4;
+      out.push({ genome: niche === 3 ? heavyGenome() : cheapGenome(), niche });
+    }
+    return out;
+  }
+
+  /** Оценки той же фикстуры: слот ниши `n` получает `4000 − 1000 n`, то есть ранг равен id. */
+  function rankedValues(): number[] {
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) values.push(4000 - (slot % 4) * 1000);
+    return values;
+  }
+
+  /**
+   * Та же фикстура, но с числом ниш выбранной сложности: `k` ниш по кругу, младшая — дорогая элита.
+   *
+   * Сложность передаётся явно (D213), и число ниш берётся из её профиля, а не из разметки
+   * популяции (D209): на «Носителе» это 3, на «Вспышке» 4, на «Пандемии» 5.
+   */
+  function difficultyFixture(difficulty: DifficultyId): {
+    pop: Population;
+    fitness: Fitness[];
+    mutation: MutationBudget;
+    k: number;
+  } {
+    const mutation = budgetFromTuning(testContent.tuning, difficulty, protoLockedGenes());
+    const k = mutation.nicheCount;
+    const elite: { genome: Genome; niche: number }[] = [];
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % k;
+      elite.push({ genome: niche + 1 === k ? heavyGenome() : cheapGenome(), niche });
+      values.push(4000 - niche * 500);
+    }
+    return { pop: composePopulation(elite), fitness: composeFitness(values), mutation, k };
+  }
+
+  /** Карта-обещание на слот элиты: `composeWave` читает у неё `eliteIndex`, `niche` и шаблон (D26). */
+  function promiseCard(eliteIndex: number, niche: number, wave: number, template = 'T_STAT'): MutationCard {
+    return {
+      id: `w${wave}-e${eliteIndex}`,
+      eliteIndex,
+      gen: GENERATION,
+      niche,
+      gene: GENE.hp,
+      delta: 0,
+      template,
+      params: {},
+      attribution: { share: 1000 },
+      counterHints: [],
+    };
+  }
+
+  /** Сумма стоимостей групп волны — левая часть инварианта «не превышает бюджет» (§8.11). */
+  function totalCost(spec: WaveSpec): number {
+    let sum = 0;
+    for (const group of spec.groups) sum += creatureCost(testContent, group.genome) * group.count;
+    return sum;
+  }
+
+  /** Совпадают ли геномы поэлементно: ссылочное равенство здесь ничего не значит. */
+  function sameGenome(a: Genome, b: Genome): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  /** Есть ли геном в составе волны — тот самый инвариант C13 «геном из карты всегда присутствует». */
+  function hasGenome(spec: WaveSpec, genome: Genome): boolean {
+    for (const group of spec.groups) if (sameGenome(group.genome, genome)) return true;
+    return false;
+  }
+
+  /** Существ по группам в порядке массива — он же порядок спавна (D98). */
+  function counts(spec: WaveSpec): number[] {
+    return spec.groups.map((group) => group.count);
+  }
+
+  it('волна 1 не зависит от популяции', () => {
+    // §11.5: `B(1) = 100 + 25 + 2` = 127. Число проверяется, а не берётся у формулы: от него
+    // считается весь состав §7.7.
+    expect(biomass(testContent.tuning, 1)).toBe(WAVE_1_BUDGET);
+
+    // Две популяции, различающиеся всем, чем популяция вообще может различаться: стартовая с
+    // мутировавшими потомками и своей разметкой ниш — против шестнадцати копий дорогой элиты в
+    // одной нише с оценками вдвое выше.
+    const heavyElite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) heavyElite.push({ genome: heavyGenome(), niche: 1 });
+
+    const first = composeWave(
+      testContent,
+      testPopulation(),
+      composeFitness(rankedValues()),
+      [],
+      1,
+      testBiome,
+      WAVE_1_BUDGET,
+      testBudget(),
+      composeRng(1),
+    );
+    const second = composeWave(
+      testContent,
+      composePopulation(heavyElite),
+      composeFitness(flatValues(9000)),
+      [],
+      1,
+      testBiome,
+      WAVE_1_BUDGET,
+      testBudget(),
+      composeRng(1),
+    );
+
+    // §7.7 дословно: `B(1)` биомассы дикого типа группами по 2 — 12 существ (127/10, остаток 7 не
+    // покупает ничего), в `bloodstream` это 6 групп.
+    const wild = wildTypeGenome(testContent);
+    expect(first.groups.length).toBe(6);
+    expect(counts(first)).toEqual([2, 2, 2, 2, 2, 2]);
+    for (const group of first.groups) expect(sameGenome(group.genome, wild)).toBe(true);
+    expect(totalCost(first)).toBe(120);
+    expect(WAVE_1_BUDGET - totalCost(first)).toBe(7);
+    expect(first.wave).toBe(1);
+    expect(first.biomassBudget).toBe(WAVE_1_BUDGET);
+    expect(first.fallback).toBe(false);
+    expect(first.champion).toBeUndefined();
+
+    // И при другой популяции — тот же состав до последнего числа, включая входы и задержки.
+    expect(counts(second)).toEqual(counts(first));
+    for (let i = 0; i < first.groups.length; i++) {
+      expect(sameGenome(second.groups[i].genome, first.groups[i].genome)).toBe(true);
+      expect(second.groups[i].spawnIndex).toBe(first.groups[i].spawnIndex);
+      expect(second.groups[i].delayTicks).toBe(first.groups[i].delayTicks);
+    }
+  });
+
+  it('сумма стоимостей групп не превышает бюджет волны', () => {
+    const tuning = testContent.tuning;
+    for (const difficulty of DIFFICULTY_IDS) {
+      const { pop, fitness, mutation, k } = difficultyFixture(difficulty);
+      for (const wave of [2, 3, 5, 10, 20]) {
+        const waveBudget = biomassDiff(tuning, wave, difficulty);
+        // Три обещания — предел §12.2 без чемпиона; все три на дорогую элиту МЛАДШЕЙ ниши, то есть
+        // худший случай D200 («три карты по потолку стоимости съедают максимум 67 % бюджета»).
+        const cards = [
+          promiseCard(k - 1, k - 1, wave),
+          promiseCard(2 * k - 1, k - 1, wave),
+          promiseCard(3 * k - 1, k - 1, wave),
+        ];
+        for (const promised of [[], cards]) {
+          const spec = composeWave(
+            testContent,
+            pop,
+            fitness,
+            promised,
+            wave,
+            testBiome,
+            waveBudget,
+            mutation,
+            composeRng(wave),
+          );
+          const spent = totalCost(spec);
+          expect(spent).toBeLessThanOrEqual(waveBudget);
+          // И не вырожденно: жадное заполнение доходит до бюджета, а непокупаемый остаток меньше
+          // самого дешёвого существа игры — дикого типа за 10 (§8.11 шаг 3, D210).
+          expect(waveBudget - spent).toBeLessThan(WILD_COST);
+          expect(spec.biomassBudget).toBe(waveBudget);
+          expect(spec.fallback).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('геном из карты всегда присутствует в `WaveSpec.groups`', () => {
+    const tuning = testContent.tuning;
+    const heavy = heavyGenome();
+
+    // Волна 2 «Вспышки» — тот самый случай D200: доля младшей ниши 15 % от 158 равна 23, а дорогая
+    // элита стоит 34. Без пола в одно существо обещание карты исчезало бы здесь, а не в углу.
+    expect(Math.trunc((WAVE_2_BUDGET * 15) / 100)).toBe(23);
+    expect(creatureCost(testContent, heavy)).toBe(34);
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(rankedElite()),
+      composeFitness(rankedValues()),
+      [promiseCard(3, 3, 2)],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    expect(hasGenome(spec, heavy)).toBe(true);
+    // Ровно одно существо: пол D200, а не полная группа из восьми и не пропуск.
+    expect(sameGenome(spec.groups[0].genome, heavy)).toBe(true);
+    expect(spec.groups[0].count).toBe(1);
+    // Обещание вправе превысить долю СВОЕЙ ниши (34 > 23) и не вправе — бюджет волны.
+    expect(totalCost(spec)).toBeLessThanOrEqual(WAVE_2_BUDGET);
+
+    // «Всегда» — это все двадцать волн на всех трёх сложностях, а не одна подобранная волна: на
+    // «Пандемии» (k = 5) доля младшей ниши меньше потолка стоимости на КАЖДОЙ волне 2–20 (D200).
+    for (const difficulty of DIFFICULTY_IDS) {
+      const { pop, fitness, mutation, k } = difficultyFixture(difficulty);
+      for (let wave = 2; wave <= 20; wave++) {
+        const waveBudget = biomassDiff(tuning, wave, difficulty);
+        const promised = composeWave(
+          testContent,
+          pop,
+          fitness,
+          [promiseCard(k - 1, k - 1, wave)],
+          wave,
+          testBiome,
+          waveBudget,
+          mutation,
+          composeRng(wave),
+        );
+        expect(hasGenome(promised, heavy)).toBe(true);
+        expect(totalCost(promised)).toBeLessThanOrEqual(waveBudget);
+      }
+    }
+  });
+
+  it('обещание берётся первым и считается в `spent` (D210)', () => {
+    // Бюджет 46 выбран так, чтобы доля старшей ниши (40 %) равнялась 18 — остатку из примера D210.
+    const budget = 46;
+    expect(Math.trunc((budget * 40) / 100)).toBe(18);
+
+    const pricy = pricyGenome();
+    expect(creatureCost(testContent, pricy)).toBe(30);
+
+    const elite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) elite.push({ genome: slot === 0 ? pricy : cheapGenome(), niche: 0 });
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(flatValues(1000)),
+      [promiseCard(0, 0, 2)],
+      2,
+      testBiome,
+      budget,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Обещание первое в массиве (§8.17, шаг 1) и стоит 30 из 46 при доле ниши 18.
+    expect(sameGenome(spec.groups[0].genome, pricy)).toBe(true);
+    expect(spec.groups[0].count).toBe(1);
+    // `spent` считает обещанную группу (D210): дикому типу остаётся 16 — одно существо, а не
+    // четыре. Без учёта обещаний волна стоила бы 70 при бюджете 46.
+    expect(totalCost(spec)).toBe(40);
+    expect(totalCost(spec)).toBeLessThanOrEqual(budget);
+  });
+
+  it('ниша выбирает среди помещающихся геномов, а не прекращается первым промахом (D210)', () => {
+    // Пример D210 дословно: остаток 18, цены 10 и 30. Прежнее правило завершало нишу, если розыгрыш
+    // выпал на дорогой геном, — и доля адаптированных врагов зависела от последнего розыгрыша.
+    const budget = 46;
+    const cheap = cheapGenome();
+    const pricy = pricyGenome();
+    expect(creatureCost(testContent, cheap)).toBe(WILD_COST);
+    expect(creatureCost(testContent, pricy)).toBe(30);
+
+    const elite: { genome: Genome; niche: number }[] = [];
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      elite.push({ genome: slot === 0 ? cheap : pricy, niche: 0 });
+      // Дорогие геномы несут почти весь вес выборки: при выборе среди ВСЕХ геномов ниши первый же
+      // розыгрыш почти наверняка выпал бы на них, и ниша завершилась бы пустой.
+      values.push(slot === 0 ? 1 : 9999);
+    }
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(values),
+      [],
+      2,
+      testBiome,
+      budget,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Дешёвый геном в волне есть: 18 ≥ 10, значит он помещается и обязан участвовать в выборке.
+    expect(hasGenome(spec, cheap)).toBe(true);
+    // А дорогого нет вовсе: 30 > 18, из него не помещается ни одного существа.
+    expect(hasGenome(spec, pricy)).toBe(false);
+  });
+
+  it('группа урезается до целого числа существ, а не пропускается (§8.11, шаг 2)', () => {
+    // Дорогая элита: `group_size` 8 × 34 = 272 при доле старшей ниши 63 — полная группа не влезает.
+    const heavy = heavyGenome();
+    expect(Math.trunc((WAVE_2_BUDGET * 40) / 100)).toBe(63);
+
+    const elite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) elite.push({ genome: heavy, niche: 0 });
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(flatValues(1000)),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // `max(1, floor(63 / 34))` = 1: группа урезана до одного существа, а не пропущена.
+    expect(sameGenome(spec.groups[0].genome, heavy)).toBe(true);
+    expect(spec.groups[0].count).toBe(1);
+    // Остаток доли (63 − 34 = 29) меньше стоимости — ниша завершается, и дальше идёт дикий тип.
+    expect(hasGenome(spec, wildTypeGenome(testContent))).toBe(true);
+    expect(totalCost(spec)).toBeLessThanOrEqual(WAVE_2_BUDGET);
+  });
+
+  it('состав волны 2 совпадает с §8.11 по группам, долям и порядку', () => {
+    // Полный разбор одной волны числами: обещание 34 (ниша 3), затем ниши по рангу — доли 63 / 39 /
+    // 31 / 23 от бюджета 158. Ниша 0: 2 + 2 + 2 существа (60 из 63), ниша 1: 2 + 1 (30 из 39), ниша
+    // 2: 2 + 1 (30 из 31), ниша 3: доля перерасходована обещанием. Остатка 4 дикому типу не хватает.
+    const spec = composeWave(
+      testContent,
+      composePopulation(rankedElite()),
+      composeFitness(rankedValues()),
+      [promiseCard(3, 3, 2)],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    expect(counts(spec)).toEqual([1, 2, 2, 2, 2, 1, 2, 1]);
+    expect(totalCost(spec)).toBe(154);
+    expect(WAVE_2_BUDGET - totalCost(spec)).toBe(4);
+  });
+
+  it('при равных средних оценках старший ранг берёт ниша с меньшим id (D89)', () => {
+    // Две ниши с ОДИНАКОВОЙ средней оценкой: доли 40 % (63) и 25 % (39) обязаны лечь по возрастанию
+    // id. Линии стоят по-разному (10 и 18), поэтому обмен рангами виден составом: при обратном
+    // порядке ниша 1 взяла бы 2 + 1 существа за 54, а волна стоила бы 154 вместо 156.
+    const elite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % 2;
+      elite.push({ genome: niche === 0 ? cheapGenome() : midGenome(), niche });
+    }
+    expect(creatureCost(testContent, midGenome())).toBe(18);
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(flatValues(2000)),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    const cheap = cheapGenome();
+    const mid = midGenome();
+    expect(counts(spec)).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    for (let i = 0; i < 3; i++) expect(sameGenome(spec.groups[i].genome, cheap)).toBe(true);
+    expect(sameGenome(spec.groups[3].genome, mid)).toBe(true);
+    expect(totalCost(spec)).toBe(156);
+  });
+
+  it('карты `T_CONSOLIDATE` и `T_CHAMPION` обещаниями не считаются (§8.11, шаг 1)', () => {
+    // Тот же слот и та же ниша, что у теста обещания, — но шаблон другой, и дорогая элита в волну
+    // не попадает вовсе: её доля 23 меньше стоимости 34, а пола без обещания нет.
+    for (const template of ['T_CONSOLIDATE', 'T_CHAMPION']) {
+      const spec = composeWave(
+        testContent,
+        composePopulation(rankedElite()),
+        composeFitness(rankedValues()),
+        [promiseCard(3, 3, 2, template)],
+        2,
+        testBiome,
+        WAVE_2_BUDGET,
+        testBudget(),
+        composeRng(2),
+      );
+      expect(hasGenome(spec, heavyGenome())).toBe(false);
+      expect(totalCost(spec)).toBeLessThanOrEqual(WAVE_2_BUDGET);
+    }
+  });
+
+  it('доли ниш читаются из ручки `evolution.nicheShares`, а не из исходника (§18.5)', () => {
+    // Та же волна на подменённой ручке: вся биомасса уходит старшей нише, младшие не получают
+    // ничего. Литерал 40/25/20/15 в исходнике этого теста не прошёл бы.
+    const content = contentWithTuning((t) => {
+      t.evolution.nicheShares[4] = [100, 0, 0, 0];
+    });
+    const spec = composeWave(
+      content,
+      composePopulation(rankedElite()),
+      composeFitness(rankedValues()),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    const cheap = cheapGenome();
+    for (const group of spec.groups) expect(sameGenome(group.genome, cheap)).toBe(true);
+    expect(totalCost(spec)).toBe(150);
+  });
+
+  it('wildTypeWave добивает бюджет парами и оставляет непокупаемый остаток (D210, §7.7)', () => {
+    const wild = wildTypeGenome(testContent);
+    expect(creatureCost(testContent, wild)).toBe(WILD_COST);
+    expect(wild[GENE.group_size]).toBe(WILD_GROUP_SIZE);
+
+    const exact = wildTypeWave(testContent, testBiome, WAVE_1_BUDGET, composeRng(1));
+    expect(counts(exact)).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(exact.wave).toBe(1);
+    expect(exact.biomassBudget).toBe(WAVE_1_BUDGET);
+    expect(exact.fallback).toBe(false);
+
+    // Последняя неполная группа разрешена (D210): 13 существ — это шесть пар и одиночка.
+    const odd = wildTypeWave(testContent, testBiome, 130, composeRng(1));
+    expect(counts(odd)).toEqual([2, 2, 2, 2, 2, 2, 1]);
+    expect(totalCost(odd)).toBe(130);
+  });
+
+  it('волна 1 пользуется общим назначением задержек, без своего расписания (D217, D98)', () => {
+    // Все шесть групп идут в один вход (`permille` = 0 при `path_preference` = 0 даёт вход A), и
+    // интервал считается по группам ЭТОГО входа: `clamp(trunc(600 / 6), 10, 30)` = 30.
+    const spec = wildTypeWave(testContent, testBiome, WAVE_1_BUDGET, fixedRng(0));
+    const entranceA = entranceWithRouteTag(testBiome, 1);
+    for (const group of spec.groups) expect(group.spawnIndex).toBe(entranceA);
+    expect(spec.groups.map((group) => group.delayTicks)).toEqual([0, 30, 60, 90, 120, 150]);
+  });
+
+  it('состав волны тратит один int() на выборку и один permille() на группу (D79)', () => {
+    const { rng, counts: draws } = countingRng(composeRng(2));
+    const spec = composeWave(
+      testContent,
+      composePopulation(rankedElite()),
+      composeFitness(rankedValues()),
+      [promiseCard(3, 3, 2)],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      rng,
+    );
+
+    // Восемь групп: одна обещанная (розыгрыша не тратит) и семь выборок по нишам.
+    expect(spec.groups.length).toBe(8);
+    expect(draws.int).toBe(7);
+    expect(draws.permille).toBe(8);
+    expect(draws.chance).toBe(0);
+  });
+
+  it('biomassDiff множит бюджет волны на ручку сложности, а biomass — нет (§11.4, D213)', () => {
+    const tuning = testContent.tuning;
+    // §11.5: `B(1)` = 127, `B(2)` = 158, `B(20)` = 1400.
+    expect(biomass(tuning, 1)).toBe(WAVE_1_BUDGET);
+    expect(biomass(tuning, 2)).toBe(WAVE_2_BUDGET);
+    expect(biomass(tuning, 20)).toBe(1400);
+
+    // §12.3: 850 / 1000 / 1200 ‰ и округление вниз (§11.4).
+    expect(biomassDiff(tuning, 2, 'carrier')).toBe(134);
+    expect(biomassDiff(tuning, 2, 'outbreak')).toBe(WAVE_2_BUDGET);
+    expect(biomassDiff(tuning, 2, 'pandemic')).toBe(189);
+    expect(biomassDiff(tuning, 20, 'carrier')).toBe(1190);
+    expect(biomassDiff(tuning, 20, 'pandemic')).toBe(1680);
+  });
+
+  it('чемпион в фазе 0 не выпускается даже на босс-волне (D149)', () => {
+    expect(buildChampion()).toBeUndefined();
+    const spec = composeWave(
+      testContent,
+      composePopulation(rankedElite()),
+      composeFitness(rankedValues()),
+      [],
+      5,
+      testBiome,
+      biomassDiff(testContent.tuning, 5, 'outbreak'),
+      testBudget(),
+      composeRng(5),
+    );
+    expect(spec.champion).toBeUndefined();
+    expect(spec.fallback).toBe(false);
+  });
+
+  it('состав волны отвергает приманку и нечитаемую карту вслух, а не молча (§8.11, D26)', () => {
+    const pop = composePopulation(rankedElite());
+    const fitness = composeFitness(rankedValues());
+    const wave = (cards: MutationCard[], population: Population = pop): WaveSpec =>
+      composeWave(testContent, population, fitness, cards, 2, testBiome, WAVE_2_BUDGET, testBudget(), composeRng(2));
+
+    // Потолок доли приманок ручки не имеет, а ген заперт (§7.7): ветка обязана отказать, а не
+    // собрать волну без потолка. Тот же отказ стоит в оценке (§8.6).
+    const decoyPop = composePopulation(rankedElite());
+    // Приманка ставится всей элите, а не одному слоту: выборка внутри ниши взвешенная, и на одном
+    // слоте тест зависел бы от розыгрыша.
+    for (let slot = 0; slot < decoyPop.eliteCount; slot++) {
+      decoyPop.genomes[slot * GENE_COUNT + GENE.decoy] = 500;
+    }
+    expect(() => wave([], decoyPop)).toThrow(/приманк|decoy/i);
+
+    // Слот и ниша карты — индексы: за границей массива чтение молча даёт `undefined`, а из него
+    // число существ группы выходит `NaN`.
+    expect(() => wave([promiseCard(pop.eliteCount, 0, 2)])).toThrow(/слот элиты/);
+    expect(() => wave([promiseCard(0, 256, 2)])).toThrow(/нишу/);
+  });
+
+  it('шестой шаг конвейера отдаёт состав ЦЕЛЕВОЙ волны, а не null (§8.2, D202)', () => {
+    const pop = testPopulation();
+    const result = stepGeneration(
+      testContent,
+      testLayout(),
+      pop,
+      null,
+      COMPLETED_WAVE,
+      testBudget(),
+      'outbreak',
+      testEvalBudget(pop, 1),
+      stream(MASTER_SEED, 'evo', GENERATION),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    const spec = result.waveSpec;
+    expect(spec.wave).toBe(TARGET_WAVE);
+    expect(spec.biomassBudget).toBe(biomassDiff(testContent.tuning, TARGET_WAVE, 'outbreak'));
+    expect(spec.fallback).toBe(false);
+    expect(spec.groups.length).toBeGreaterThan(0);
+    let sum = 0;
+    for (const group of spec.groups) sum += creatureCost(testContent, group.genome) * group.count;
+    expect(sum).toBeLessThanOrEqual(spec.biomassBudget);
+  });
+
+  /**
+   * Розыгрыш с наперёд записанным списком `permille()` и нулевым `int()`.
+   *
+   * Вход каждой группы известен до вызова, поэтому в результате читается и порядок обхода групп
+   * (D98), и то, что задержки считались уже ПО НАЗНАЧЕННЫМ входам (D217). Локальный, а не общий
+   * `scriptedRng`: тот отказывает на `int()`, а составу волны розыгрыш выборки нужен.
+   */
+  function entranceRng(permilles: readonly number[]): Rng {
+    let at = 0;
+    return {
+      int: (): number => 0,
+      permille: (): number => {
+        if (at >= permilles.length) {
+          throw new Error(`entranceRng: розыгрыш ${at + 1} сверх списка из ${permilles.length} (D79)`);
+        }
+        return permilles[at++];
+      },
+      chance: (): boolean => false,
+    };
+  }
+
+  /** Шестнадцать слотов одной ниши: там, где важен не ранг ниши, а сама выборка внутри неё. */
+  function oneNiche(genomeOf: (slot: number) => Genome, niche = 0): { genome: Genome; niche: number }[] {
+    const out: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) out.push({ genome: genomeOf(slot), niche });
+    return out;
+  }
+
+  /** Задержки групп в порядке массива — вторая половина шага 4 §8.11. */
+  function delays(spec: WaveSpec): number[] {
+    return spec.groups.map((group) => group.delayTicks);
+  }
+
+  /** Входы групп в порядке массива — первая половина шага 4 §8.11. */
+  function entrances(spec: WaveSpec): number[] {
+    return spec.groups.map((group) => group.spawnIndex);
+  }
+
+  it('остаток доли ниши хранится по стабильному id ниши, а не по её рангу (C6, §8.9)', () => {
+    // Ранг и id расходятся нарочно: средняя оценка РАСТЁТ с номером ниши, то есть ранги идут
+    // 3 → 2 → 1 → 0, а доли 63 / 39 / 31 / 23 обязаны лечь на ниши 3, 2, 1, 0 именно в этом порядке.
+    // При индексировании остатка рангом доля 63 досталась бы нише 0, а нише 3 остались бы 23 — и
+    // дорогая элита за 34 не влезла бы в собственную долю вовсе.
+    const elite: { genome: Genome; niche: number }[] = [];
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % 4;
+      elite.push({ genome: niche === 3 ? heavyGenome() : cheapGenome(), niche });
+      values.push(1000 * (niche + 1));
+    }
+    expect(Math.trunc((WAVE_2_BUDGET * 40) / 100)).toBe(63);
+    expect(Math.trunc((WAVE_2_BUDGET * 15) / 100)).toBe(23);
+    expect(creatureCost(testContent, heavyGenome())).toBe(34);
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(values),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Старшая ниша — та, у которой выше средняя оценка (id 3), и первой в волну идёт именно она.
+    expect(sameGenome(spec.groups[0].genome, heavyGenome())).toBe(true);
+    // Разбор числами: 34 (ниша 3 из доли 63) · 20 + 10 (ниша 2 из 39) · 20 + 10 (ниша 1 из 31) ·
+    // 20 (ниша 0 из 23) · остаток 44 диким типом парами.
+    expect(counts(spec)).toEqual([1, 2, 1, 2, 1, 2, 2, 2]);
+    expect(totalCost(spec)).toBe(154);
+    expect(WAVE_2_BUDGET - totalCost(spec)).toBe(4);
+  });
+
+  it('выборка внутри ниши не берёт нулевой вес: граница `weightedPick` строгая (D209)', () => {
+    // Слот 0 оценён в НОЛЬ (аномалия прогона, D206) и стоит первым в кумулятивной сумме, то есть
+    // `cum[0]` = 0. При розыгрыше 0 нестрогая граница `cum[i] >= r` выбрала бы ровно его — геном с
+    // нулевым весом, — а строгая `cum[i] > r` уходит к первому слоту с ненулевой оценкой.
+    const mid = midGenome();
+    const cheap = cheapGenome();
+    const spec = composeWave(
+      testContent,
+      composePopulation(oneNiche((slot) => (slot === 0 ? mid : cheap))),
+      composeFitness([0, ...new Array<number>(MU - 1).fill(5000)]),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      // `int()` = 0 — единственная точка шкалы, где строгая граница отличается от нестрогой.
+      fixedRng(0),
+    );
+
+    expect(hasGenome(spec, mid)).toBe(false);
+    expect(sameGenome(spec.groups[0].genome, cheap)).toBe(true);
+    expect(counts(spec)).toEqual([2, 2, 2, 2, 2, 2, 2, 1]);
+    expect(totalCost(spec)).toBe(150);
+  });
+
+  it('кумулятивная сумма выборки набирается по возрастанию слота (§17.2, D79)', () => {
+    // Веса всех шестнадцати слотов равны, значит выбор решает только ПОРЯДОК обхода: при розыгрыше
+    // 0 строгая граница отдаёт первый элемент ряда. Обход по возрастанию слота — это слот 0
+    // (дешёвый геном), обход в обратную сторону — слот 15 (средний), и состав волны становится
+    // другим.
+    const cheap = cheapGenome();
+    const mid = midGenome();
+    const spec = composeWave(
+      testContent,
+      composePopulation(oneNiche((slot) => (slot === 0 ? cheap : mid))),
+      composeFitness(flatValues(1000)),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      fixedRng(0),
+    );
+
+    expect(sameGenome(spec.groups[0].genome, cheap)).toBe(true);
+    expect(hasGenome(spec, mid)).toBe(false);
+    expect(counts(spec)).toEqual([2, 2, 2, 2, 2, 2, 2, 1]);
+    expect(totalCost(spec)).toBe(150);
+  });
+
+  it('оценка ровно 0 — это ОЦЕНЁН, а не «не оценён» (D206, D208)', () => {
+    // D206: аномалия хотя бы одного прогона обнуляет оценку слота целиком. Такой геном обязан
+    // остаться в выборке с НУЛЕВЫМ весом, а не выпасть из волны: «не оценён» — это `value < 0`.
+    const mid = midGenome();
+    const allZero = composeWave(
+      testContent,
+      composePopulation(oneNiche(() => mid)),
+      composeFitness(flatValues(0)),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Вся элита с нулевой суммой весов — вторая половина контракта `weightedPick`: «поровну»
+    // одним `int(n)`, а не отказ и не пустая ниша. Волна собирается из элиты, а не диким типом.
+    expect(hasGenome(allZero, mid)).toBe(true);
+    expect(counts(allZero)).toEqual([2, 1, 2, 2, 2, 2, 2]);
+    expect(totalCost(allZero)).toBe(154);
+
+    // И тот же ноль виден в РАНЖИРОВАНИИ ниш: один нулевой слот из восьми опускает среднюю нишу 0
+    // до 875 против 1000 у ниши 1, то есть старшую долю 40 % берёт ниша 1. Выброси ноль из
+    // выборки — средние сравняются, и по D89 старший ранг ушёл бы к меньшему id, то есть нише 0.
+    const elite: { genome: Genome; niche: number }[] = [];
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % 2;
+      elite.push({ genome: niche === 0 ? mid : cheapGenome(), niche });
+      values.push(slot === 0 ? 0 : 1000);
+    }
+
+    const ranked = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(values),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Ниша 1 первая: три пары дешёвых из доли 63, затем пара средних из доли 39, затем дикий тип.
+    for (let i = 0; i < 3; i++) expect(sameGenome(ranked.groups[i].genome, cheapGenome())).toBe(true);
+    expect(sameGenome(ranked.groups[3].genome, mid)).toBe(true);
+    expect(counts(ranked)).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    expect(totalCost(ranked)).toBe(156);
+  });
+
+  it('элита с числом ниш больше `budget.nicheCount` отвергается вслух (D209)', () => {
+    // Пять различных ниш при четырёх долях профиля «Вспышки»: `shares[4]` не существует, и без
+    // отказа `trunc(158 × undefined / 100)` дал бы `NaN`, а запись в `Int32Array` — молчаливый ноль,
+    // то есть лишние ниши получили бы нулевую долю вместо громкого отказа.
+    const five: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) five.push({ genome: cheapGenome(), niche: slot % 5 });
+    const budget = testBudget();
+    expect(budget.nicheCount).toBe(4);
+
+    const wave = (elite: { genome: Genome; niche: number }[]): WaveSpec =>
+      composeWave(
+        testContent,
+        composePopulation(elite),
+        composeFitness(flatValues(1000)),
+        [],
+        2,
+        testBiome,
+        WAVE_2_BUDGET,
+        budget,
+        composeRng(2),
+      );
+
+    expect(() => wave(five)).toThrow(/различных ниш/);
+    // И проверка не «всегда красная»: ровно четыре ниши профиль покрывает и отказа не вызывает.
+    expect(() => wave(rankedElite())).not.toThrow();
+  });
+
+  it('ниша обещания берётся из карты, а не из разметки популяции (D26, D27)', () => {
+    // D27 предупреждает ровно об этом: карта снимается ДО замещения иммигрантами, слот 0–15 может
+    // быть переписан, и ниша карты перестаёт совпадать с нишей слота. Здесь слот 0 размечен нишей 3,
+    // а карта помнит нишу 0 — значит доля списывается с ниши 0 (39 − 34 = 5), и средний геном ниши 0
+    // за 18 в волну уже не помещается.
+    const heavy = heavyGenome();
+    const mid = midGenome();
+    const elite: { genome: Genome; niche: number }[] = [];
+    const values: number[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      elite.push(slot === 0 ? { genome: heavy, niche: 3 } : { genome: mid, niche: 0 });
+      values.push(slot === 0 ? 5000 : 1000);
+    }
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(values),
+      [promiseCard(0, 0, 2)],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    // Обещание за счёт ниши 0 (доля 39), затем ниша 3 берёт свою долю 63 второй дорогой группой, а
+    // на нишу 0 остаётся 5 — меньше 18, и средний геном не входит вовсе.
+    expect(sameGenome(spec.groups[0].genome, heavy)).toBe(true);
+    expect(sameGenome(spec.groups[1].genome, heavy)).toBe(true);
+    expect(hasGenome(spec, mid)).toBe(false);
+    expect(counts(spec)).toEqual([1, 1, 2, 2, 2, 2, 1]);
+    expect(totalCost(spec)).toBe(WAVE_2_BUDGET);
+  });
+
+  it('обещания карт идут в порядке списка карт (§8.17, шаг 1, D98)', () => {
+    // Две карты с РАЗНЫМИ геномами и разными нишами: порядок обещаний задаёт порядок групп, а с ним
+    // и парность розыгрышей входа (`assignEntrances` тратит один `permille()` на группу в порядке
+    // массива). Перестановка обхода разворачивает обе группы и вместе с ними — их входы.
+    const heavy = heavyGenome();
+    const pricy = pricyGenome();
+    const elite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      if (slot === 0) elite.push({ genome: heavy, niche: 0 });
+      else if (slot === 1) elite.push({ genome: pricy, niche: 1 });
+      else elite.push({ genome: cheapGenome(), niche: slot % 2 });
+    }
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(elite),
+      composeFitness(flatValues(1000)),
+      [promiseCard(0, 0, 2), promiseCard(1, 1, 2)],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeRng(2),
+    );
+
+    expect(sameGenome(spec.groups[0].genome, heavy)).toBe(true);
+    expect(sameGenome(spec.groups[1].genome, pricy)).toBe(true);
+    expect(totalCost(spec)).toBeLessThanOrEqual(WAVE_2_BUDGET);
+  });
+
+  it('входы назначаются ДО задержек, и интервал считается по назначенным входам (D207, D217)', () => {
+    // Розыгрыши входов записаны наперёд и чередуются, значит группы ложатся на входы по очереди.
+    // Интервал считается ДЛЯ КАЖДОГО ВХОДА отдельно (D217), поэтому лестница задержек идёт парами
+    // 0 / 0 / 30 / 30 / …; посчитай задержки ДО назначения входов — и все группы окажутся на входе 0
+    // одним списком 0 / 30 / 60 / 90 / …, то есть волна растянется вдвое.
+    const entranceA = entranceWithRouteTag(testBiome, 1);
+    const entranceB = entranceWithRouteTag(testBiome, 2);
+    const alternating = [0, 999, 0, 999, 0, 999, 0, 999];
+
+    const wild = wildTypeWave(testContent, testBiome, WAVE_1_BUDGET, entranceRng(alternating.slice(0, 6)));
+    expect(entrances(wild)).toEqual([entranceA, entranceB, entranceA, entranceB, entranceA, entranceB]);
+    // Три группы на входе: `clamp(trunc(600 / 3), 10, 30)` = 30, и счётчик задержки свой у каждого.
+    expect(delays(wild)).toEqual([0, 0, 30, 30, 60, 60]);
+
+    const spec = composeWave(
+      testContent,
+      composePopulation(oneNiche(() => cheapGenome())),
+      composeFitness(flatValues(1000)),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      entranceRng(alternating),
+    );
+    expect(spec.groups.length).toBe(alternating.length);
+    expect(entrances(spec)).toEqual([
+      entranceA,
+      entranceB,
+      entranceA,
+      entranceB,
+      entranceA,
+      entranceB,
+      entranceA,
+      entranceB,
+    ]);
+    expect(delays(spec)).toEqual([0, 0, 30, 30, 60, 60, 90, 90]);
+  });
+
+  it('у биома с одним входом розыгрыш входа не тратится (D79, C5 строка 6)', () => {
+    // Число обращений к потоку — часть контракта: лишний розыгрыш на группу сдвинул бы `rng.compose`
+    // всей последующей волны. При единственном входе решать нечего, и ветка обязана молчать, а не
+    // «разыграть и выбросить» — иначе длина последовательности зависела бы от карты, а не от состава.
+    const single: BiomeData = { ...testBiome, spawns: [testBiome.spawns[0]] };
+
+    const wildCounter = countingRng(composeRng(1));
+    const wild = wildTypeWave(testContent, single, WAVE_1_BUDGET, wildCounter.rng);
+    expect(entrances(wild)).toEqual([0, 0, 0, 0, 0, 0]);
+    // Шесть групп одного входа: `clamp(trunc(600 / 6), 10, 30)` = 30.
+    expect(delays(wild)).toEqual([0, 30, 60, 90, 120, 150]);
+    expect(wildCounter.counts).toEqual({ int: 0, permille: 0, chance: 0 });
+
+    const composeCounter = countingRng(composeRng(2));
+    const spec = composeWave(
+      testContent,
+      composePopulation(oneNiche(() => cheapGenome())),
+      composeFitness(flatValues(1000)),
+      [],
+      2,
+      single,
+      WAVE_2_BUDGET,
+      testBudget(),
+      composeCounter.rng,
+    );
+    // Три выборки внутри ниши — и ни одного `permille()`: восемь групп волны входа не разыгрывают.
+    expect(spec.groups.length).toBe(8);
+    expect(composeCounter.counts).toEqual({ int: 3, permille: 0, chance: 0 });
+  });
+
+  /**
+   * Элита из шестнадцати слотов одной ниши: слот 0 — заданный, остальные пятнадцать — дешёвые.
+   *
+   * Нужна трём тестам ниже, и всем по одной причине: они смотрят, КТО попал в пул взвешенной
+   * выборки. Пока в нише один геном, пул не наблюдаем вовсе — состав волны одинаков при любом
+   * наборе кандидатов.
+   */
+  function oneNicheElite(first: Genome): { genome: Genome; niche: number }[] {
+    const out: { genome: Genome; niche: number }[] = [{ genome: first, niche: 0 }];
+    for (let slot = 1; slot < MU; slot++) out.push({ genome: cheapGenome(), niche: 0 });
+    return out;
+  }
+
+  it('обещание карты ограничено и остатком БЮДЖЕТА, а не только долей своей ниши (D200)', () => {
+    // Вторая половина D200: обе выборки ограничены `min(остаток доли, бюджет − потрачено)`. Первую
+    // половину (пол в одно существо) закрывает тест «геном из карты всегда присутствует», а эта
+    // остаётся невидимой, пока доля ниши МЕНЬШЕ остатка бюджета — то есть во всех фикстурах выше.
+    //
+    // Здесь наоборот: бюджет 50 при долях 20/12/10/7. Первое обещание — дорогая элита ниши 3 за 34:
+    // пол даёт одно существо и съедает бюджет до остатка 16. Второе обещание — дешёвый геном ниши 0,
+    // у которого доля 20 БОЛЬШЕ остатка 16: по доле влезли бы два существа за 20, по бюджету — одно.
+    const pop = composePopulation(rankedElite());
+    const spec = composeWave(
+      testContent,
+      pop,
+      composeFitness(rankedValues()),
+      [promiseCard(3, 3, 2), promiseCard(0, 0, 2)],
+      2,
+      testBiome,
+      50,
+      testBudget(),
+      fixedRng(0),
+    );
+
+    expect(sameGenome(spec.groups[0].genome, heavyGenome())).toBe(true);
+    expect(spec.groups[0].count).toBe(1);
+    // Одно существо, а не два: предел взят по остатку бюджета.
+    expect(sameGenome(spec.groups[1].genome, cheapGenome())).toBe(true);
+    expect(spec.groups[1].count).toBe(1);
+    expect(totalCost(spec)).toBeLessThanOrEqual(50);
+  });
+
+  it('обещание, не влезающее в бюджет волны, отвергается отказом, а не молча (D200, C13)', () => {
+    // Загородка на случай, когда обещания карт исчерпали бюджет: D200 считает его недостижимым
+    // (три карты по потолку стоимости съедают максимум 67 % бюджета), но если он всё же настал —
+    // это противоречие между «карта = обещание» и «сумма стоимостей групп не превышает бюджет
+    // волны», и выбирать между двумя нормами канона исполнитель не вправе.
+    //
+    // Фикстура ставит дорогую элиту в ДВЕ ниши и даёт по обещанию на каждую: 34 + 34 = 68 при
+    // бюджете 50. Без загородки волна выходит за бюджет — и инвариант C13, ради которого написан
+    // весь день, нарушается молча.
+    const elite: { genome: Genome; niche: number }[] = [];
+    for (let slot = 0; slot < MU; slot++) {
+      const niche = slot % 4;
+      elite.push({ genome: niche >= 2 ? heavyGenome() : cheapGenome(), niche });
+    }
+
+    expect(() =>
+      composeWave(
+        testContent,
+        composePopulation(elite),
+        composeFitness(rankedValues()),
+        [promiseCard(2, 2, 2), promiseCard(3, 3, 2)],
+        2,
+        testBiome,
+        50,
+        testBudget(),
+        fixedRng(0),
+      ),
+    ).toThrow(/обещанная группа/);
+  });
+
+  it('в выборку ниши идут только ОЦЕНЁННЫЕ слоты элиты (D208, D210)', () => {
+    // Неоценённый слот элиты — не выдумка: мягкие меры дня 8 (D27, T-0.8.3) переписывают четырёх
+    // худших элит иммигрантами, и до первой оценки у тех `value = −1`. Попав в пул, такой слот
+    // получил бы вес `max(0, −1)` = 0 — и при равных нулевых весах выборка идёт РАВНОМЕРНО, то есть
+    // неоценённый геном вышел бы в волну наравне с измеренными.
+    const pop = composePopulation(oneNicheElite(midGenome()));
+    const fitness = composeFitness(flatValues(0));
+    fitness[0] = { ...fitness[0], value: UNEVALUATED };
+
+    const spec = composeWave(testContent, pop, fitness, [], 2, testBiome, WAVE_2_BUDGET, testBudget(), fixedRng(0));
+    expect(hasGenome(spec, midGenome())).toBe(false);
+  });
+
+  it('в выборку ниши идёт только μ-элита, а не вся популяция (§8.11)', () => {
+    // Слоты 16–63 — потомки текущего поколения: они не оценены и в состав волны не входят вовсе
+    // (§8.17 «выбирает только из слотов 0 … eliteCount−1»). Во всех прочих фикстурах это незаметно,
+    // потому что потомки неоценены и отсеиваются вторым фильтром; здесь потомок оценён и стоит
+    // дороже — если пул расширить до всей популяции, он немедленно выиграет выборку.
+    const pop = composePopulation(oneNicheElite(cheapGenome()));
+    pop.genomes.set(midGenome(), MU * GENE_COUNT);
+    pop.niches[MU] = 0;
+    const fitness = composeFitness(flatValues(0));
+    fitness[MU] = { ...fitness[MU], value: 5000 };
+
+    const spec = composeWave(testContent, pop, fitness, [], 2, testBiome, WAVE_2_BUDGET, testBudget(), fixedRng(0));
+    expect(hasGenome(spec, midGenome())).toBe(false);
+  });
+
+  it('вход `weightedPick` — КУМУЛЯТИВНАЯ сумма, а не ряд весов (§8.11, D79)', () => {
+    // `weightedPick` ждёт неубывающий ряд и ищет первый индекс, у которого накопленная сумма строго
+    // больше розыгрыша. Подай ему сами веса — и ряд перестанет быть кумулятивным: полная сумма
+    // окажется весом ПОСЛЕДНЕГО кандидата, а при нулевом хвосте — нулём, то есть выборка свалится в
+    // равномерную ветку и выберет первого попавшегося.
+    //
+    // Фикстура ставит нулевой вес в хвост: слот 0 — дорогой геном с нулём, слоты 1–14 — дешёвые со
+    // ста, слот 15 — дешёвый с нулём. Кумулятивный ряд даёт полную сумму 1400 и выбирает слот 1;
+    // ряд весов даёт «полную сумму» 0, равномерную ветку и слот 0.
+    const pop = composePopulation(oneNicheElite(midGenome()));
+    const values = flatValues(100);
+    values[0] = 0;
+    values[MU - 1] = 0;
+
+    const spec = composeWave(
+      testContent,
+      pop,
+      composeFitness(values),
+      [],
+      2,
+      testBiome,
+      WAVE_2_BUDGET,
+      testBudget(),
+      fixedRng(0),
+    );
+    expect(hasGenome(spec, midGenome())).toBe(false);
+  });
+
+  it('конвейер доводит множитель сложности до бюджета волны (D213, §11.4)', () => {
+    // `difficulty` в `stepGeneration` нужен ровно одному месту — шестому шагу, где базовый бюджет
+    // волны умножается на множитель сложности. Все прочие тесты конвейера идут на «Вспышке», у
+    // которой множитель ровно 1000 ‰, то есть неотличим от его отсутствия. На «Пандемии» (1200 ‰)
+    // разница видна: 158 против 189.
+    const tuning = testContent.tuning;
+    const difficulty: DifficultyId = 'pandemic';
+    const mutation = budgetFromTuning(tuning, difficulty, protoLockedGenes());
+    expect(biomass(tuning, TARGET_WAVE)).toBe(WAVE_2_BUDGET);
+    expect(biomassDiff(tuning, TARGET_WAVE, difficulty)).toBe(189);
+
+    const pop = testPopulation();
+    const result = stepGeneration(
+      testContent,
+      testLayout(),
+      pop,
+      null,
+      COMPLETED_WAVE,
+      mutation,
+      difficulty,
+      testEvalBudget(pop, 1),
+      stream(MASTER_SEED, 'evo', GENERATION),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    expect(result.waveSpec.biomassBudget).toBe(biomassDiff(tuning, TARGET_WAVE, difficulty));
+    expect(result.waveSpec.biomassBudget).not.toBe(biomass(tuning, TARGET_WAVE));
   });
 });
