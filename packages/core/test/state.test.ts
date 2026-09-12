@@ -997,7 +997,7 @@ describe('телеметрия', () => {
     //    краснеет на каждой из трёх точек.
     const spec = foldSpec();
     const state = startWave(content, bareLayout(), spec, SEED);
-    const cap = lifetimeNormTicks(bloodstream);
+    const cap = lifetimeNormTicks(content, bloodstream);
     expect(cap).toBe(1200); // потолок волны `bloodstream` 2400 тиков пополам (C6)
     // Геномы групп разные — значит и классы разные (C3). Без этой строки «две группы» держались бы
     // на предположении: одинаковые геномы дали бы один класс и одну судьбу на две записи.

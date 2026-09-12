@@ -22,12 +22,14 @@
  */
 
 import { hashWaveEnd } from '../hash/fnv';
+import type { Sfc32 } from '../rng/sfc32';
+import { seedStream } from '../rng/sfc32';
 import type { BiomeData } from '../content/biome';
 import type { ContentIndex } from '../content/index';
 import type { Action } from './actions';
 import { EVENT_STRIDE, EventType, pushEvent } from './events';
 import type { Layout } from './layout';
-import { startWave } from './state';
+import { startWaveOnStream } from './state';
 import { stepWave } from './step';
 import type { GroupTelemetry } from './telemetry';
 import { collectTelemetry, sumTelemetry } from './telemetry';
@@ -87,7 +89,36 @@ export interface WaveResult {
 }
 
 /**
- * Прогнать волну целиком и вернуть её итог — тело §8.17 дословно.
+ * Прогнать волну целиком и вернуть её итог — публичный вход §8.17.
+ *
+ * **Сигнатура — канон C6 и §8.17 дословно**, включая `seed: number`: сид волны приходит числом, а
+ * поток из него собирается здесь (D174). Прогон на уже начатом потоке (оценка популяции, D207)
+ * идёт через `simulateWaveOnStream` ниже, отдельным именем, а не расширением типа этого параметра:
+ * объявление канона правится решением `D<n>` до кода, а не подписью в исходнике.
+ *
+ * @param content индекс контента (`Layout` хранит только id биома, поэтому он передаётся явно)
+ * @param layout расстановка игрока
+ * @param wave состав волны
+ * @param seed сид волны (`rng.sim = sfc32(seed)` через `splitmix32`, D174)
+ * @param actions действия игрока по тикам, отсортированные по возрастанию `t`
+ */
+export function simulateWave(
+  content: ContentIndex,
+  layout: Layout,
+  wave: WaveSpec,
+  seed: number,
+  actions: Action[] = [],
+): WaveResult {
+  return simulateWaveOnStream(content, layout, wave, seedStream(seed), actions);
+}
+
+/**
+ * Та же волна на **готовом** потоке прогона (D207) — тело §8.17 дословно и единственное.
+ *
+ * Зачем отдельное имя: сценарий оценки разыгрывает входы групп на `rng.sim` и передаёт сюда тот же
+ * генератор сдвинутым; второй генератор с тем же сидом не заводится, иначе симуляция переиграла бы
+ * начало последовательности, уже потраченное на входы. Наружу пакета (`src/index.ts`) имя не
+ * выводится: единственный вызывающий — `evaluate` внутри ядра.
  *
  * Цикл: `while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0))`. Условие
  * проверяется **до** тика, а `state.tick` растёт в конце тика (D189), поэтому волна, дошедшая до
@@ -103,17 +134,13 @@ export interface WaveResult {
  * Буфер `due` один на всю волну (`length = 0` вместо нового массива): §17.2 запрещает аллокации в
  * тике, а `stepWave` фильтрует действия по `t` ещё раз и за пределы вызова ссылку не сохраняет.
  *
- * @param content индекс контента (`Layout` хранит только id биома, поэтому он передаётся явно)
- * @param layout расстановка игрока
- * @param wave состав волны
- * @param seed сид волны: `rng.sim = sfc32(seed)` через `splitmix32` (D174)
- * @param actions действия игрока по тикам, отсортированные по возрастанию `t`
+ * @param rng поток прогона `rng.sim`, возможно уже сдвинутый розыгрышами входов (D207)
  */
-export function simulateWave(
+export function simulateWaveOnStream(
   content: ContentIndex,
   layout: Layout,
   wave: WaveSpec,
-  seed: number,
+  rng: Sfc32,
   actions: Action[] = [],
 ): WaveResult {
   // Волна без групп: `alive = 0` и `pendingGroups = 0` уже на первом обороте, то есть ноль тиков,
@@ -124,7 +151,7 @@ export function simulateWave(
   if (wave.groups.length === 0) throw new Error('simulateWave: волна без групп — журнал остался бы без WAVE_START');
   assertSortedByTick(actions);
 
-  const state = startWave(content, layout, wave, seed);
+  const state = startWaveOnStream(content, layout, wave, rng);
   const biome: BiomeData = content.biomes[layout.biome];
   const cap = biome.waveCapTicks; // 2400 / 3600 (§4.2, C2)
   const due: Action[] = [];

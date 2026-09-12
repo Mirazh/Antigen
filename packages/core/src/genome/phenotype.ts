@@ -36,7 +36,7 @@
  */
 
 import { GENE_COUNT } from '../content/biome';
-import type { ContentIndex, GeneData } from '../content/index';
+import type { ContentIndex, GeneData, Tuning } from '../content/index';
 import type { ClassParams } from '../flowfield/flowfield';
 import { SIZE_MUL_PERMILLE, clamp, roundHalfUp } from '../math/int';
 
@@ -215,6 +215,26 @@ export function genomeCost(g: Genome, content: ContentIndex): number {
  */
 export function creatureCost(content: ContentIndex, g: Genome): number {
   return genomeCost(g, content);
+}
+
+/**
+ * Фактический урон ядру от одного утёкшего существа — `trunc(biomassCost / run.leakDamageDivisor)`
+ * (D22, D199).
+ *
+ * Функция одна на два места, и это решение D206: тем же выражением считает урон шаг утечки
+ * (`sim/step.ts`) и знаменатель слагаемого `coreDamage_n` приспособленности (§8.5:
+ * «`leakDamage = biomassCost`»). Пока ручка равна единице, две копии выглядели бы одинаково — а
+ * при делителе больше единицы разошлись бы молча: числитель делился бы, знаменатель нет, и
+ * слагаемое весом 4500 уперлось бы в `1/d`, то есть эволюция перестала бы гнаться за утечкой.
+ *
+ * При делителе 1 деления нет вовсе — так записано D22 и так сохранены все хэши фазы 0.
+ *
+ * @param tuning ветка ручек: делитель живёт в разделе `run` (D199)
+ * @param biomassCost стоимость существа — `creatureCost` генома или `Phenotype.biomassCost`
+ */
+export function leakDamage(tuning: Tuning, biomassCost: number): number {
+  const divisor = tuning.run.leakDamageDivisor;
+  return divisor === 1 ? biomassCost : Math.trunc(biomassCost / divisor);
 }
 
 /**

@@ -43,6 +43,7 @@
  * куча дня 1). Один «лишний» розыгрыш сдвинул бы каждую последующую волну (D79).
  */
 
+import { leakDamage } from '../genome/phenotype';
 import { CellType, DIR_VECTORS, neighbor, walkable } from '../grid/grid';
 import { DAMAGE_TYPES } from '../content/index';
 import type { DamageType, TowerData } from '../content/index';
@@ -724,7 +725,7 @@ function deathStep(state: SimState): void {
   const columns = state.creatures.columns;
   const hpColumn = columns[CreatureColumn.hp];
   const stateColumn = columns[CreatureColumn.state];
-  const lifetimeCap = lifetimeNormTicks(state.biome);
+  const lifetimeCap = lifetimeNormTicks(state.content, state.biome);
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -780,7 +781,7 @@ function deathStep(state: SimState): void {
 function leakStep(state: SimState): void {
   const columns = state.creatures.columns;
   const cellColumn = columns[CreatureColumn.cell];
-  const lifetimeCap = lifetimeNormTicks(state.biome);
+  const lifetimeCap = lifetimeNormTicks(state.content, state.biome);
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -788,10 +789,9 @@ function leakStep(state: SimState): void {
     if (state.grid.cells[cell] !== CellType.core_organ) continue;
 
     const biomass = phenotypeOf(state, slot).biomassCost;
-    const divisor = state.content.tuning.run.leakDamageDivisor;
-    // При делителе 1 деления нет вовсе — так записано D22 («делитель 1, без округления»), и так
-    // сохранены все хэши фазы 0; иначе делим целочисленно (§17.2).
-    const damage = divisor === 1 ? biomass : Math.trunc(biomass / divisor);
+    // Делитель применяет `leakDamage` — общая функция шага утечки и знаменателя приспособленности
+    // (D206): вторая копия этого выражения разошлась бы с первой при первом же повороте ручки.
+    const damage = leakDamage(state.content.tuning, biomass);
     columns[CreatureColumn.state][slot] = CreatureState.leaked;
     state.coreDamage += damage;
     state.coreHp = Math.max(0, state.coreHp - damage);

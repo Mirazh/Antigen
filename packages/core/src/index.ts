@@ -17,9 +17,11 @@ export {
   hashWaveEnd,
 } from './hash/fnv';
 
-// rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`.
+// rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`. `streamSeed` и
+// `seedStream` — две половины `stream()`, разведённые T-0.3.4: числовой сид потока считается в
+// одном месте (D207), а генератор из готового сида собирается в одном месте (D174).
 export type { Rng } from './rng/sfc32';
-export { Sfc32, splitmix32, stream } from './rng/sfc32';
+export { Sfc32, seedStream, splitmix32, stream, streamSeed } from './rng/sfc32';
 export { pickDistinct, signedPermille } from './rng/helpers';
 
 // math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
@@ -100,7 +102,14 @@ export type { GeneName, GeneTables, Genome } from './genome/genome';
 // (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
 export { GENE, buildGeneTables, genomeAt, toStorage, wildTypeGenome } from './genome/genome';
 export type { Phenotype } from './genome/phenotype';
-export { creatureCost, derivePhenotype, effectiveGeneValue, flowFieldClass, genomeCost } from './genome/phenotype';
+export {
+  creatureCost,
+  derivePhenotype,
+  effectiveGeneValue,
+  flowFieldClass,
+  genomeCost,
+  leakDamage,
+} from './genome/phenotype';
 export { quantizeForVisual, visualKey } from './genome/quantize';
 // genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
 // `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
@@ -116,9 +125,20 @@ export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from 
 // `mutateInto` и `initialPopulation` принимают `GenomeLimits`, а не номер волны (D202): предел
 // стоимости считает `evaluate`, и второй счёт разошёлся бы с первым на ±1.
 export type { Fitness } from './evolve/fitness';
-export { UNEVALUATED } from './evolve/fitness';
+export { UNEVALUATED, fitnessScale, scoreFitness } from './evolve/fitness';
 export type { MutationBudget, Population } from './evolve/population';
 export { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from './evolve/population';
+// evolve/evaluate — T-0.3.4: оценка популяции симуляцией. `evalBiomass` и `evalMaxCost` наружу
+// выведены потому, что `B_eval` нужен и оценке, и пределу стоимости нормализации (D202), а второй
+// счёт того же числа разошёлся бы с первым. `restoreEvalBudget` (T-0.10.1) зовёт `evalSeeds`.
+export type { EvalBudget } from './evolve/evaluate';
+export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneousGroup } from './evolve/evaluate';
+
+// compose — файлы заводит T-0.3.4, их первый пользователь: бюджет оценки считается от `B(w+1)`, а
+// сценарий прогона назначает входы и задержки прежде, чем волна пойдёт в симуляцию (D207).
+// `biomassDiff`, `composeWave`, `wildTypeWave` и `buildChampion` дописывает сюда T-0.3.7.
+export { biomass } from './compose/biomass';
+export { assignDelays, assignEntrances } from './compose/compose';
 
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6

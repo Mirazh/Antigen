@@ -30,6 +30,7 @@
 // поэтому цикл не даёт ни TDZ, ни `undefined` при любом порядке входа. Разорвать его можно было бы
 // только третьим модулем под колонки, а их место закреплено за `sim/state.ts` («Скелет репозитория»).
 import type { BiomeData } from '../content/biome';
+import type { ContentIndex } from '../content/index';
 import { DAMAGE_TYPES } from '../content/index';
 import type { Layout } from './layout';
 import type { SimState } from './state';
@@ -43,17 +44,31 @@ import type { WaveGroup } from './wave-spec';
 const ROUTE_TAG_COUNT = 4;
 
 /**
- * Предел поштучного времени жизни `T_norm` — половина потолка волны биома (C6: 1200 тиков у
- * `bloodstream` и `mucosa`, 1800 у `lymph_node`).
+ * Предел поштучного времени жизни `T_norm` — ручка `fitnessWeights.lifetimeNormTicks[biome.id]`
+ * (C6, §8.5). В стартовом контенте она равна половине потолка волны биома: 1200 тиков у
+ * `bloodstream` и `mucosa`, 1800 у `lymph_node`.
  *
- * Канон называет для него ручку `fitnessWeights.lifetimeNormTicks[biome]`, но ветки `fitnessWeights`
- * в `tuning.json` ещё нет — её заводит T-0.3.1, следующая карточка. До неё величина берётся по
- * тождеству C6 из данных биома: `waveCapTicks` — тоже контент, а не литерал ядра (§18.5), и число
- * получается ровно то, которое ляжет в ручку. Когда ручка появится, читателем станет она, и место
- * останется одно — эта функция.
+ * **Место чтения одно, и это принципиально.** `T_norm` входит в `lifetime_n` дважды: срезает
+ * числитель поштучно (`Σ min(activeTicks_i, T_norm)`, D205) и стоит в знаменателе `n × T_norm`
+ * у `scoreFitness`. Два источника разошлись бы ровно тогда, когда калибровка дня 8 (T-0.8.7)
+ * сдвинет ручку с тождества `waveCapTicks / 2`: числитель продолжил бы срезаться по старому
+ * пределу, `lifetime_n` перевалило бы за единицу, сумма слагаемых ушла бы выше шкалы, сработал бы
+ * детектор переполнения §8.15 — и ВСЕ 64 приспособленности обнулились бы без единого сообщения.
+ * Поэтому ручку читает только эта функция, а `evaluate` берёт знаменатель у неё же.
+ *
+ * Тождество ручки с `trunc(waveCapTicks / 2)` — свойство ДАННЫХ, а не кода: его держит проверка
+ * контента, и сдвинуть ручку калибровкой она не мешает.
+ *
+ * Промах по ключу — отказ, а не `undefined`: ключ берётся по полному id биома с пространством имён
+ * (D37, D201), а `undefined` в знаменателе дал бы NaN во всех 64 значениях, и воспроизводимый NaN
+ * прошёл бы тест детерминизма молча.
  */
-export function lifetimeNormTicks(biome: BiomeData): number {
-  return Math.trunc(biome.waveCapTicks / 2);
+export function lifetimeNormTicks(content: ContentIndex, biome: BiomeData): number {
+  const tNorm = content.tuning.fitnessWeights.lifetimeNormTicks[biome.id];
+  if (tNorm === undefined) {
+    throw new Error(`lifetimeNormTicks: в fitnessWeights.lifetimeNormTicks нет ключа «${biome.id}» (§8.5, D37)`);
+  }
+  return tNorm;
 }
 
 /**
@@ -309,7 +324,7 @@ export function collectTelemetry(state: SimState, groups: readonly WaveGroup[]):
 
   const stateCol = state.creatures.columns[CreatureColumn.state];
   const groupCol = state.creatures.columns[CreatureColumn.groupIndex];
-  const cap = lifetimeNormTicks(state.biome);
+  const cap = lifetimeNormTicks(state.content, state.biome);
   // Обход по возрастанию слота, а не `id` (D75): тот же порядок, что у хэша и у всех шагов тика.
   // Дыры пропускаются по `occupied`, а не по колонкам: освобождённый слот обнулён целиком, и его
   // `state` равен нулю, то есть коду `dormant` — живому существу, дремлющему у входа (D176).

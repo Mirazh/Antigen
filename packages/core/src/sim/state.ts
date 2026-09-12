@@ -29,7 +29,8 @@ import type { Grid } from '../grid/grid';
 import { applyLayout, makeGrid } from '../grid/grid';
 import type { FlowField } from '../flowfield/flowfield';
 import { buildFlowField } from '../flowfield/flowfield';
-import { Sfc32, splitmix32 } from '../rng/sfc32';
+import type { Sfc32 } from '../rng/sfc32';
+import { seedStream } from '../rng/sfc32';
 import { EVENT_STRIDE } from './events';
 import type { Layout } from './layout';
 import { targetPriorityCode } from './layout';
@@ -453,18 +454,46 @@ function eventCapacityRecords(spawnTotal: number, towerCount: number, capTicks: 
 }
 
 /**
- * Начало волны: печёт поля классов, заводит поток `rng.sim` и выделяет всю ёмкость (§8.17, C6).
+ * Начало волны — публичный вход §8.17 и C6.
+ *
+ * **Сигнатура — канон дословно**, включая `seed: number`: сид волны приходит числом, а поток из
+ * него собирается как `new Sfc32(sm(), sm(), sm(), sm())`, где `sm = splitmix32(seed)` (D174) —
+ * сид уже несёт имя потока и индексы (`hash(masterSeed, "sim", wave, generation, j)`, §17.3), и
+ * повторное хэширование через `stream()` дало бы другую волну при том же сиде.
+ *
+ * Продолжить уже начатый поток (D207) умеет `startWaveOnStream` ниже — отдельным именем, а не
+ * расширением типа этого параметра: объявление C6 правится решением `D<n>` до кода, а не кодом
+ * (CLAUDE.md), и до такого решения каноническое имя ядра держит ровно канонический тип.
+ *
+ * @param seed сид волны — число (§17.3)
+ */
+export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number): SimState {
+  return startWaveOnStream(content, layout, wave, seedStream(seed));
+}
+
+/**
+ * То же начало волны на **готовом** потоке прогона (D207): печёт поля классов, кладёт `rng.sim` в
+ * состояние и выделяет всю ёмкость — тело §8.17 дословно и единственное.
  *
  * После возврата тик не аллоцирует ничего (§17.2): колонки, очередь спавна, журнал, тепловые
  * карты, телеметрия и фенотипы классов выделены здесь.
  *
- * Поток волны строится как `new Sfc32(sm(), sm(), sm(), sm())`, где `sm = splitmix32(seed)`
- * (D174): сид уже несёт имя потока и индексы (`hash(masterSeed, "sim", wave, generation, j)`,
- * §17.3), и повторное хэширование через `stream()` дало бы другую волну при том же сиде.
+ * Зачем отдельное имя. Оценка популяции строит сценарий прогона на том же потоке, который потом
+ * работает в симуляции: `rng.sim` создаётся из сида, разыгрывает входы групп по `path_preference`
+ * (§8.6 — `rng.compose` в оценке не участвует) и приходит сюда уже сдвинутым. Второй генератор с
+ * тем же сидом после назначения входов дал бы коррелированные розыгрыши там, где документ обещает
+ * независимые. Другого способа исполнить D207 нет: генератор волны кладётся в состояние ровно
+ * здесь. Имени же, которого в C6 нет вовсе, канон не противоречит — ровно так в ядре живут
+ * `evalBiomass`, `evalSeeds` и `assignEntrances`.
+ *
+ * Наружу пакета (`src/index.ts`) не выводится: продолженный поток нужен одной `evaluate` внутри
+ * ядра, а публичный вход в волну остаётся каноническим.
  *
  * Поле не пересчитывается во время волны (§5.3, C3): замедление и страх запекаются здесь.
+ *
+ * @param rng поток прогона `rng.sim`, возможно уже сдвинутый розыгрышами входов (D207)
  */
-export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number): SimState {
+export function startWaveOnStream(content: ContentIndex, layout: Layout, wave: WaveSpec, rng: Sfc32): SimState {
   const biome = content.biomes[layout.biome];
   if (biome === undefined) throw new Error(`startWave: биом «${layout.biome}» не найден в контенте`);
   // Готовое поле, а не пересчёт: D77 строит `distBase` при загрузке, один раз на биом, а здесь
@@ -609,11 +638,10 @@ export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec,
   const capTicks = biome.waveCapTicks;
   const events = new Int32Array(eventCapacityRecords(spawnTotal, layout.towers.length, capTicks) * EVENT_STRIDE);
 
-  const sm = splitmix32(seed);
   return {
     tick: 0,
     coreHp: content.tuning.run.coreHp,
-    rng: new Sfc32(sm(), sm(), sm(), sm()),
+    rng,
     biome,
     genomes: genomes.slice(0, classCount * 22),
     flow,
