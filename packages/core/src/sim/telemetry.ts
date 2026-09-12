@@ -170,8 +170,31 @@ export interface GroupTelemetry {
  * ориентиров (C6), и на массивах нулевой длины проверка «все поля нулевые» не проверяла бы ничего.
  */
 export function emptyTelemetry(layout: Layout, biome: BiomeData): GroupTelemetry {
-  const towers = layout.towers.length;
-  const landmarks = biome.landmarks.length;
+  return emptyTelemetrySized(layout.towers.length, biome.landmarks.length);
+}
+
+/**
+ * Та же пустая запись, размеренная ПО ОБРАЗЦУ соседней — той, что уже лежит в этом же массиве
+ * телеметрии (D208: «каждая неоценённая запись создаётся своей, со значением −1 и правильно
+ * размеренными нулевыми массивами»).
+ *
+ * Нужна там, где расстановки на руках нет, а соседняя запись есть: `evolve` дописывает записи «не
+ * оценён» в тот же массив `Fitness`, из которого читает оценки элиты, и брать длины у соседа —
+ * значит гарантировать ровно то, что важно потребителю (кодек популяции D122 и `accumulate`
+ * обходят массив целиком и на разной длине отказывают). Параметр `Layout` в `evolve` ради одних
+ * только длин был бы пятым расхождением с сигнатурой C6, не покрытым ни одним решением.
+ */
+export function emptyTelemetryLike(sample: GroupTelemetry): GroupTelemetry {
+  return emptyTelemetrySized(sample.deathsByTower.length, sample.chokeWaitTicksByLandmark.length);
+}
+
+/**
+ * Единственное место, где перечислены все 26 полей пустой записи (D216).
+ *
+ * Обе формы выше зовут его, а не повторяют перечень: недостающее поле литерала TypeScript поймает,
+ * а массив, размеренный не тем числом, — нет, и разойтись две копии могли бы именно так.
+ */
+function emptyTelemetrySized(towers: number, landmarks: number): GroupTelemetry {
   return {
     deathsByTower: new Int32Array(towers),
     leakByRoute: new Int32Array(ROUTE_TAG_COUNT),

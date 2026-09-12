@@ -141,6 +141,18 @@ export { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationF
 // счёт того же числа разошёлся бы с первым. `restoreEvalBudget` (T-0.10.1) зовёт `evalSeeds`.
 export type { EvalBudget } from './evolve/evaluate';
 export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneousGroup } from './evolve/evaluate';
+// evolve/select, evolve/evolve, evolve/generation, evolve/diversity — T-0.3.6: отбор μ+λ, шаг
+// поколения и порядок шести шагов §8.2 одним местом на трёх вызывающих (тест дня 3, `sim-cli`,
+// Worker дня 6). `DiversityState` стоит последним параметром `evolve` и `stepGeneration` с дня 3
+// (C6, контракт T-0.8.3); `select` объявлен без него — тела мягких мер дописывает T-0.8.3 и
+// сигнатур не трогает. `evolve` получает `content` и `GenomeLimits` вместо номера волны (D202) —
+// разбор при самой функции. `generationLimits` — вся арифметика волны D202 одним именем.
+export type { DiversityState } from './evolve/diversity';
+export { emptyDiversity } from './evolve/diversity';
+export { select } from './evolve/select';
+export { evolve } from './evolve/evolve';
+export type { GenerationResult } from './evolve/generation';
+export { generationLimits, stepGeneration } from './evolve/generation';
 
 // compose — файлы заводит T-0.3.4, их первый пользователь: бюджет оценки считается от `B(w+1)`, а
 // сценарий прогона назначает входы и задержки прежде, чем волна пойдёт в симуляцию (D207).
@@ -158,7 +170,7 @@ export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from
 export type { EventsBuffer } from './sim/events';
 export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
 export type { GroupTelemetry } from './sim/telemetry';
-export { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from './sim/telemetry';
+export { accumulate, collectTelemetry, emptyTelemetry, emptyTelemetryLike, sumTelemetry } from './sim/telemetry';
 // sim/towers — T-0.2.4. Выбор цели, конвейер урона, периодика и запекание расстановки в сетку;
 // `expectedDamage` живёт рядом с `costK` в `flowfield` и экспортирован ниже.
 export type { TowerField } from './sim/towers';

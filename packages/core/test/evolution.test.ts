@@ -54,6 +54,7 @@ import { GENE_COUNT } from '../src/content/biome';
 import type { ContentIndex, Tuning } from '../src/content/index';
 import { biomass } from '../src/compose/biomass';
 import { assignDelays, assignEntrances } from '../src/compose/compose';
+import { emptyDiversity } from '../src/evolve/diversity';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import {
   evalBiomass,
@@ -64,11 +65,14 @@ import {
   evaluateIter,
   homogeneousGroup,
 } from '../src/evolve/evaluate';
+import { evolve } from '../src/evolve/evolve';
 import type { Fitness } from '../src/evolve/fitness';
-import { fitnessScale, scoreFitness } from '../src/evolve/fitness';
+import { UNEVALUATED, fitnessScale, scoreFitness } from '../src/evolve/fitness';
+import { generationLimits, stepGeneration } from '../src/evolve/generation';
 import { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationFeatures } from '../src/evolve/kmeans';
 import type { MutationBudget, Population } from '../src/evolve/population';
-import { budgetFromTuning, emptyPopulation, initialPopulation } from '../src/evolve/population';
+import { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from '../src/evolve/population';
+import { select } from '../src/evolve/select';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, toStorage, wildTypeGenome } from '../src/genome/genome';
 import type { GenomeLimits } from '../src/genome/normalize';
@@ -1134,6 +1138,31 @@ function seedRng(seed: number): Sfc32 {
 }
 
 /**
+ * Обёртка над `Rng`, считающая обращения к потоку: число розыгрышей — контракт D79, а не деталь.
+ *
+ * Стоит на уровне файла, потому что счёт розыгрышей проверяют два блока сразу — k-means++ T-0.3.5
+ * (ровно `k` обращений) и шаг поколения T-0.3.6 (`1 + 2k + c` на потомка и ни одного своего).
+ */
+function countingRng(inner: Rng): { rng: Rng; counts: { int: number; permille: number; chance: number } } {
+  const counts = { int: 0, permille: 0, chance: 0 };
+  const rng: Rng = {
+    int: (n: number): number => {
+      counts.int++;
+      return inner.int(n);
+    },
+    permille: (): number => {
+      counts.permille++;
+      return inner.permille();
+    },
+    chance: (p: number): boolean => {
+      counts.chance++;
+      return inner.chance(p);
+    },
+  };
+  return { rng, counts };
+}
+
+/**
  * T-0.3.5 · ниши: признаки фенотипа, k-means++ и стабильные id линий.
  *
  * Первыми стоят два теста критерия карточки — оба названы её формулировкой дословно («ниши
@@ -1213,26 +1242,6 @@ describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, с�
       pop.genomes.set(slot < pop.size / 2 ? first : second, slot * GENE_COUNT);
     }
     return pop;
-  }
-
-  /** Обёртка над `Rng`, считающая обращения к потоку: число розыгрышей — контракт D79, а не деталь. */
-  function countingRng(inner: Rng): { rng: Rng; counts: { int: number; permille: number; chance: number } } {
-    const counts = { int: 0, permille: 0, chance: 0 };
-    const rng: Rng = {
-      int: (n: number): number => {
-        counts.int++;
-        return inner.int(n);
-      },
-      permille: (): number => {
-        counts.permille++;
-        return inner.permille();
-      },
-      chance: (p: number): boolean => {
-        counts.chance++;
-        return inner.chance(p);
-      },
-    };
-    return { rng, counts };
   }
 
   /** Розыгрыш с наперёд заданным `int()`: граница взвешенной выборки проверяется точным числом. */
@@ -1782,5 +1791,779 @@ describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, с�
     // не выбрано молча. Ответ меняет одну строку `centroidsOf` и это число.
     const centroids = centroidsOf(featureRows([[0], [5]]), Uint8Array.from([0, 0]), 1);
     expect(centroids[0]).toBe(2);
+  });
+});
+
+/**
+ * T-0.3.6 · отбор μ+λ, шаг поколения и общий конвейер.
+ *
+ * Первыми стоят три теста критерия карточки — все названы её формулировкой дословно («элита
+ * занимает слоты 0-15»), чтобы фильтр `-t` находил их разом: состав и оценки слотов после `evolve`,
+ * правило «`elite[i]` ложится в слот `i`» и журнал происхождения потомков.
+ *
+ * Остальное закрывает то, чего критерий не видит:
+ *
+ * - **§8.7 — квоты ниш.** `perNiche = floor(μ / k)` = 5 / 4 / 3 при k = 3 / 4 / 5; остаток
+ *   `μ − perNiche × k` и недобор ниш добираются ЛУЧШИМИ ГЛОБАЛЬНО среди невыбранных, а не внутри
+ *   ниш. Разметка примеров подобрана так, что «шестнадцать лучших глобально» и «по кругу внутри
+ *   ниш» дают другой ответ, — иначе тест проходил бы при любой из трёх реализаций;
+ * - **D31 — слот 0–15 = ранг.** Квоты дают элиту, сгруппированную по нишам; порядок задаёт
+ *   последняя сортировка. Без неё `weightedPick` состава волны (§8.11) строил бы кумулятивную
+ *   сумму в другом порядке и по тому же розыгрышу выбирал бы другой геном, а `eliteIndex` карты
+ *   указывал бы на чужой (D26). Критерий «элита занимает слоты 0-15» этого не ловит;
+ * - **D89 — тай-брейк.** На равных оценках (шестнадцать диких типов стартовой популяции дают
+ *   ровно это) состав элиты обязан решаться номером слота, а не алгоритмом сортировки движка;
+ * - **§8.17 и D26 — `elite[i]` в слот `i`.** Разметка теста делает элиту НЕ совпадающей с
+ *   глобальной шестнадцаткой, и геном каждого слота сверяется с геномом своей элиты И с геномом
+ *   соседней: перестановка внутри слотов 0–15 иначе всплыла бы только на дне 4, картой с чужим
+ *   геномом;
+ * - **§8.7, преамбула — приспособленность едет вместе с геномом.** Запись элиты `i` — это запись
+ *   слота `elite[i]` прошлой популяции, а не слота `i`: перепутав, оценка досталась бы чужому
+ *   слоту, и взвешенная выборка состава волны считала бы её чужой приспособленностью;
+ * - **D208 — своя запись «не оценён» на каждого потомка.** Общего замороженного экземпляра нет:
+ *   записи разные объекты, массивы телеметрии размерены по расстановке и биому;
+ * - **D79 — число розыгрышей.** `evolve` тратит `1 + 2k + c` обращений к `rng.evo` на потомка —
+ *   `1 + 2k` из них `int()`, потому что `signedPermille` по D79 тоже тянет `int(2001)`, — а
+ *   `stepGeneration` не добавляет своих вовсе; считается обёрткой над `Rng`, а не глазами;
+ * - **§8.2 — порядок шести шагов.** Шаги 2 и 5 идут по ОДНОМУ потоку `rng.evo`, поэтому порядок
+ *   виден в геномах: `evolve`, начатый со свежего потока, даёт другую популяцию;
+ * - **D202 — `completedWave` против `targetWave`.** Оценка идёт против бюджета следующей волны, а
+ *   потолок адаптации считается от завершённой; скрытый ±1 даёт не ошибку, а другую популяцию,
+ *   поэтому сиды оценки сверяются с формулой §8.6 и расхождение отвергается вслух;
+ * - **§8.10 — пустое состояние разнообразия.** Мягкие меры дня 3 выключены: потомков ровно 48, все
+ *   с реальным родителем, и ни один не мутирует по трём генам, как мера (б) дала бы малой нише.
+ *
+ * Эталоны выписаны числами и посчитаны по документам вручную (§17.2 действует и на `test/**`):
+ * μ = 16 и λ = 48 — ручки `evolution.mu` и `evolution.lambda`, k = 4 — `difficulty.outbreak.niches`,
+ * `perNiche` = 5 / 4 / 3 при k = 3 / 4 / 5, бюджет генов «Вспышки» — 2.
+ */
+describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий конвейер', () => {
+  /** Мест в журнале мутаций одного слота — `mutatedGenes` = 64 × 3 (§8.3). */
+  const MUTATED_STRIDE = 3;
+
+  /** Поток `rng.evo` поколения: им идут шаги 2 и 5 конвейера (§17.3, §8.2). */
+  function evoRng(generation: number = GENERATION): Rng {
+    return stream(MASTER_SEED, 'evo', generation);
+  }
+
+  /** Запись приспособленности с заданным значением; остальные поля нулевые, телеметрия своя (D208). */
+  function fitnessList(values: readonly number[], layout: Layout = testLayout()): Fitness[] {
+    const out: Fitness[] = [];
+    for (const value of values) {
+      out.push({
+        value,
+        coreDamage: 0,
+        progress: 0,
+        lifetime: 0,
+        absorbed: 0,
+        penalty: 0,
+        telemetry: emptyTelemetry(layout, testBiome),
+      });
+    }
+    return out;
+  }
+
+  /** Оценки «чем меньше слот, тем выше приспособленность»: слот `s` получает `size − s`. */
+  function descendingValues(size: number): number[] {
+    const values: number[] = [];
+    for (let slot = 0; slot < size; slot++) values.push(size - slot);
+    return values;
+  }
+
+  /**
+   * Обратные оценки: слот `s` получает `s`, то есть лучший геном сидит в ПОСЛЕДНЕМ слоте.
+   *
+   * Фикстура нужна ровно одному свойству — порядку выдачи элиты (D31). На убывающих оценках порядок
+   * ранга и порядок слота совпадают тождественно, и выдача «по возрастанию слота» неотличима от
+   * выдачи «по убыванию оценки»: обе дают один и тот же массив. Здесь они противоположны.
+   */
+  function ascendingValues(size: number): number[] {
+    const values: number[] = [];
+    for (let slot = 0; slot < size; slot++) values.push(slot);
+    return values;
+  }
+
+  /** Разметка ниш по правилу: id каждого слота считается функцией, а не переписывается списком. */
+  function nichesBy(size: number, at: (slot: number) => number): Uint8Array {
+    const niches = new Uint8Array(size);
+    for (let slot = 0; slot < size; slot++) niches[slot] = at(slot);
+    return niches;
+  }
+
+  /** Популяция без геномов: `select` читает только размеры, разметку и приспособленность. */
+  function markedPopulation(niches: Uint8Array): Population {
+    const pop = emptyPopulation(GENERATION);
+    pop.niches.set(niches);
+    return pop;
+  }
+
+  /** Бюджет мутаций с явно заданным числом ниш: k — ручка сложности (D201, D213), а не число теста. */
+  function nicheBudget(k: number): MutationBudget {
+    return { ...testBudget(), nicheCount: k };
+  }
+
+  /**
+   * Разметка, при которой лучшие геномы собраны в ОДНОЙ нише: квоты §8.7 дают тогда элиту, не
+   * совпадающую с глобальной шестнадцаткой, и любая перестановка слотов видна.
+   *
+   * При `k = 4` и убывающих оценках квоты дают по четыре лучших из каждой ниши:
+   * ниша 3 — слоты 0–3, ниша 0 — 16–19, ниша 1 — 32–35, ниша 2 — 48–51; остаток `16 − 4 × 4` = 0.
+   */
+  function concentratedNiche(slot: number): number {
+    if (slot < 16) return 3;
+    if (slot < 32) return 0;
+    if (slot < 48) return 1;
+    return 2;
+  }
+
+  /** Ожидаемая элита той же разметки при `k = 4`, посчитанная по §8.7 вручную. */
+  const CONCENTRATED_ELITE = [0, 1, 2, 3, 16, 17, 18, 19, 32, 33, 34, 35, 48, 49, 50, 51];
+
+  /** Стартовая популяция с этой разметкой: геномы настоящие, разметка — теста. */
+  function concentratedPopulation(): Population {
+    const pop = testPopulation();
+    pop.niches.set(nichesBy(pop.size, concentratedNiche));
+    return pop;
+  }
+
+  /**
+   * Завершённая волна, на которой предел стоимости у завершённой и целевой волн РАЗЛИЧАЕТСЯ.
+   *
+   * До неё минимум бюджета оценки D30 зажимает `B_eval` в 60 на обеих волнах сразу, и предел
+   * стоимости выходит один и тот же — 30, — то есть ±1 в номере волны проходит молча. Тот же приём
+   * («взять волну, где минимум D30 уже не действует») закрывает эту слепоту у T-0.3.4.
+   */
+  const COSTLY_WAVE = 5;
+
+  /**
+   * Популяция у самого предела стоимости волны `COSTLY_WAVE`: все 64 генома дешевле предела
+   * завершённой волны, но мутация одного гена вправе его перешагнуть.
+   *
+   * Без такой фикстуры правило 7 не задевается вовсе: дикий тип стоит 10 при пределе 30–40, и любой
+   * предел стоимости — что верный, что перевёрнутый — даёт одну и ту же популяцию. Числа здесь не
+   * эталон, а фикстура: свойство, которое от них требуется, тест проверяет сам.
+   */
+  function costlyPopulation(): Population {
+    const pop = emptyPopulation(GENERATION);
+    const wild = wildTypeGenome(testContent);
+    for (let slot = 0; slot < pop.size; slot++) {
+      pop.genomes.set(wild, slot * GENE_COUNT);
+      const g = genomeAt(pop, slot);
+      g[GENE.hp] = wild[GENE.hp] + 600 + slot * 4;
+      g[GENE.speed] = wild[GENE.speed] + 500;
+      g[GENE.resist_kinetic] = 600;
+    }
+    return pop;
+  }
+
+  /** Наибольшая стоимость среди потомков — слоты 16–63 (§8.7). */
+  function maxOffspringCost(pop: Population): number {
+    let max = 0;
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      max = Math.max(max, creatureCost(testContent, genomeAt(pop, slot)));
+    }
+    return max;
+  }
+
+  /** 22 слова генома слота списком — сравнение геномов идёт побайтово, а не по ссылке. */
+  function genomeWords(pop: Population, slot: number): number[] {
+    return Array.from(genomeAt(pop, slot));
+  }
+
+  /** Индексы мутировавших генов слота: `−1` — пустое место (§8.3). */
+  function mutatedRow(pop: Population, slot: number): number[] {
+    return Array.from(pop.mutatedGenes.subarray(slot * MUTATED_STRIDE, (slot + 1) * MUTATED_STRIDE));
+  }
+
+  /** Сколько генов мутировало у слота — длина строки журнала без пустых мест. */
+  function mutatedCount(pop: Population, slot: number): number {
+    let count = 0;
+    for (const gene of mutatedRow(pop, slot)) if (gene >= 0) count++;
+    return count;
+  }
+
+  it('элита занимает слоты 0-15: первые 16 слотов — элита с сохранённой оценкой, остальные — потомки «не оценён»', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+
+    expect(next.population.generation).toBe(pop.generation + 1);
+    expect(next.fitness.length).toBe(pop.size);
+    for (let i = 0; i < pop.eliteCount; i++) {
+      // Оценка СОХРАНЕНА: это запись слота `elite[i]`, а не слота `i` прошлой популяции.
+      expect(next.fitness[i]).toEqual(fitness[elite[i]]);
+      expect(next.population.parentIndex[i]).toBe(-1);
+      expect(mutatedRow(next.population, i)).toEqual([-1, -1, -1]);
+    }
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      expect(next.fitness[slot].value).toBe(UNEVALUATED);
+      expect(next.fitness[slot].penalty).toBe(0);
+      expect(next.fitness[slot].coreDamage).toBe(0);
+    }
+  });
+
+  it('элита занимает слоты 0-15: elite[i] ложится ровно в слот i, а не в каком-нибудь порядке (§8.17, D26)', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    // Разметка выбрана так, что элита НЕ совпадает с шестнадцаткой лучших глобально: перестановка
+    // внутри слотов 0–15 иначе была бы неотличима от порядка «по убыванию оценки».
+    expect(Array.from(elite)).toEqual(CONCENTRATED_ELITE);
+
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+    for (let i = 0; i < pop.eliteCount; i++) {
+      expect(genomeWords(next.population, i)).toEqual(genomeWords(pop, elite[i]));
+      expect(next.population.niches[i]).toBe(pop.niches[elite[i]]);
+    }
+    // И соседний геном в этот слот не ложится: у стартовой популяции все 64 генома различны, и
+    // сдвиг на единицу тест обязан видеть (D26 — `composeWave` ищет геном карты по слоту).
+    expect(genomeWords(next.population, 4)).not.toEqual(genomeWords(pop, elite[5]));
+
+    // ⚠ И то же самое на ОБРАТНЫХ оценках, без которых проверка выше не проверяет ПОРЯДОК вовсе.
+    // При убывающих оценках ранг слота тождественно совпадает с его номером, поэтому
+    // `CONCENTRATED_ELITE` сам идёт по возрастанию — и «нормализовать порядок элиты перед
+    // раскладкой» (самая вероятная форма нарушения D26: пересортировать `elite` по возрастанию
+    // слота) на нём не меняет ничего. Здесь лучший геном сидит в слоте 63, элита идёт по УБЫВАНИЮ
+    // слота, и любая перестановка внутри неё видна первым же слотом.
+    const reversed = fitnessList(ascendingValues(pop.size));
+    const reversedElite = select(pop, reversed, pop.niches, budget);
+    expect(Array.from(reversedElite)).toEqual([63, 62, 61, 60, 47, 46, 45, 44, 31, 30, 29, 28, 15, 14, 13, 12]);
+
+    const flipped = evolve(testContent, pop, reversed, reversedElite, budget, testLimits(), evoRng(), emptyDiversity());
+    for (let i = 0; i < pop.eliteCount; i++) {
+      expect(genomeWords(flipped.population, i)).toEqual(genomeWords(pop, reversedElite[i]));
+      expect(flipped.population.niches[i]).toBe(pop.niches[reversedElite[i]]);
+      // Оценки здесь все различны (0…63), поэтому та же проверка держит и вторую половину правила
+      // §8.7: приспособленность едет вместе с геномом, а не остаётся при номере слота.
+      expect(flipped.fitness[i]).toEqual(reversed[reversedElite[i]]);
+    }
+  });
+
+  it('элита занимает слоты 0-15: по три потомка на родителя, parentIndex указывает на слот родителя', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+
+    const children = new Int32Array(pop.eliteCount);
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      const parent = next.population.parentIndex[slot];
+      expect(parent).toBeGreaterThanOrEqual(0);
+      expect(parent).toBeLessThan(pop.eliteCount);
+      // Раскладка §8.17: слот `16 + p × 3 + c` — потомок `c` родителя `p`.
+      expect(parent).toBe(Math.trunc((slot - pop.eliteCount) / 3));
+      children[parent]++;
+      expect(mutatedCount(next.population, slot)).toBeGreaterThanOrEqual(1);
+    }
+    expect(Array.from(children)).toEqual(new Array<number>(pop.eliteCount).fill(3));
+  });
+
+  it('квоты ниш дают perNiche = floor(μ / k) лучших из каждой ниши, а остаток — лучшим глобально (§8.7)', () => {
+    const size = 64;
+    const fitness = fitnessList(descendingValues(size));
+
+    // k = 3: perNiche = 5, остаток `16 − 5 × 3` = 1. Ниши по 22 / 21 / 21 слота подряд, оценки
+    // убывают со слотом — значит лучшие пятёрки это начала ниш, а единственный остаток уходит
+    // лучшему НЕВЫБРАННОМУ глобально, то есть слоту 5, а не четвёртому из какой-нибудь ниши.
+    const three = markedPopulation(nichesBy(size, (slot) => (slot < 22 ? 0 : slot < 43 ? 1 : 2)));
+    expect(Array.from(select(three, fitness, three.niches, nicheBudget(3)))).toEqual([
+      0, 1, 2, 3, 4, 5, 22, 23, 24, 25, 26, 43, 44, 45, 46, 47,
+    ]);
+
+    // k = 5: perNiche = 3, остаток 1. Лучшие геномы собраны в нише 4 (слоты 0–15), поэтому «взять
+    // шестнадцать лучших глобально» дало бы [0…15] — другой ответ.
+    const five = markedPopulation(
+      nichesBy(size, (slot) => (slot < 16 ? 4 : slot < 28 ? 0 : slot < 40 ? 1 : slot < 52 ? 2 : 3)),
+    );
+    expect(Array.from(select(five, fitness, five.niches, nicheBudget(5)))).toEqual([
+      0, 1, 2, 3, 16, 17, 18, 28, 29, 30, 40, 41, 42, 52, 53, 54,
+    ]);
+  });
+
+  it('k отбора — budget.nicheCount, а не число НАСЕЛЁННЫХ ниш: пустая ниша не поднимает perNiche (D209)', () => {
+    const size = 64;
+    const fitness = fitnessList(descendingValues(size));
+    // Ниша 3 ряда `0…k−1` пуста — ровно схлопнувшийся кластер, которым D209 и объясняет запрет
+    // выводить k из разметки. При k = 4 квота `perNiche = floor(16 / 4)` = 4: три населённые ниши
+    // берут по четыре, и ЧЕТЫРЕ места уходят глобальному добору. Вывели бы k из разметки — вышло
+    // бы 3, `perNiche` = 5 и другая элита, то есть давление на разнообразие ослабло бы ровно в тот
+    // момент, когда популяция его теряет.
+    //
+    // Остальные фикстуры этого блока населяют все ниши ряда, и на них подмена k неотличима;
+    // проверка через отказ (id вне ряда `0…k−1`) ловит только грубую форму `k = max(niches) + 1`.
+    const pop = markedPopulation(nichesBy(size, (slot) => (slot < 22 ? 0 : slot < 43 ? 1 : 2)));
+    expect(Array.from(select(pop, fitness, pop.niches, nicheBudget(4)))).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 22, 23, 24, 25, 43, 44, 45, 46,
+    ]);
+  });
+
+  it('недобор ниши добирается лучшими глобально среди невыбранных, а не внутри ниш (§8.7)', () => {
+    const size = 64;
+    const fitness = fitnessList(descendingValues(size));
+    // Ниша 2 — из одного слота 63, и он худший в популяции. Квота даёт 4 + 4 + 1 + 4 = 13 мест,
+    // недостающие три — лучшие невыбранные глобально (слоты 4, 5, 6), а не пятые своих ниш.
+    const pop = markedPopulation(nichesBy(size, (slot) => (slot === 63 ? 2 : slot < 21 ? 0 : slot < 42 ? 1 : 3)));
+    expect(Array.from(select(pop, fitness, pop.niches, nicheBudget(4)))).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 21, 22, 23, 24, 42, 43, 44, 45, 63,
+    ]);
+  });
+
+  it('элита возвращается по убыванию приспособленности: слот 0–15 = ранг (D31)', () => {
+    const pop = markedPopulation(nichesBy(64, concentratedNiche));
+    const fitness = fitnessList(descendingValues(pop.size));
+    const elite = select(pop, fitness, pop.niches, testBudget());
+
+    // Квоты дают элиту, сгруппированную по нишам; порядок задаёт последняя сортировка.
+    for (let i = 1; i < elite.length; i++) {
+      expect(fitness[elite[i]].value).toBeLessThanOrEqual(fitness[elite[i - 1]].value);
+    }
+    expect(elite[0]).toBe(0);
+
+    // ⚠ И то же самое на ОБРАТНЫХ оценках, без которых проверка выше не проверяет ничего: при
+    // убывающих оценках «ранг» и «номер слота» — один и тот же порядок, поэтому выдача по
+    // возрастанию слота (самое естественное прочтение «квоты → шестнадцать индексов») проходит её
+    // насквозь. Здесь лучший геном сидит в слоте 63, и ответ развёрнут целиком.
+    //
+    // Эталон посчитан по §8.7 вручную: k = 4, `perNiche = 4`, остаток 0; лучшие четвёрки ниш —
+    // 31…28 (ниша 0, слоты 16–31), 47…44 (ниша 1), 63…60 (ниша 2), 15…12 (ниша 3), — а выдаёт их
+    // §8.7 в общем порядке убывания оценки, то есть начиная с 63.
+    const reversed = fitnessList(ascendingValues(pop.size));
+    expect(Array.from(select(pop, reversed, pop.niches, nicheBudget(4)))).toEqual([
+      63, 62, 61, 60, 47, 46, 45, 44, 31, 30, 29, 28, 15, 14, 13, 12,
+    ]);
+  });
+
+  it('при равных оценках состав и порядок элиты решает номер слота, а не алгоритм сортировки (D89)', () => {
+    // Ровно случай стартовой популяции: шестнадцать диких типов дают одинаковую приспособленность.
+    //
+    // ⚠ Что этот тест ловит, а что нет. `Array.prototype.sort` устойчив по стандарту с ES2019, и на
+    // возрастающем исходном порядке отсутствие второго ключа дало бы тот же ответ — то есть
+    // пропажу ключа тест не видит; её держит сам конфиг (`no-restricted-*` не про это) и разбор в
+    // шапке `select`. Ловит он ключ ПЕРЕВЁРНУТЫЙ (`b − a` вместо `a − b`) и любую выдачу, где при
+    // равенстве оценок вперёд выходит больший слот, — а это и есть форма ошибки D27, на которую
+    // ссылается D89.
+    const size = 64;
+    const pop = markedPopulation(nichesBy(size, (slot) => slot % 4));
+    const fitness = fitnessList(new Array<number>(size).fill(5000));
+    const elite = select(pop, fitness, pop.niches, nicheBudget(4));
+    expect(Array.from(elite)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  });
+
+  it('select отвергает id ниши вне ряда 0…k−1 и список приспособленностей не той длины', () => {
+    const size = 64;
+    const fitness = fitnessList(descendingValues(size));
+    const pop = markedPopulation(nichesBy(size, (slot) => (slot === 7 ? 4 : slot % 4)));
+    expect(() => select(pop, fitness, pop.niches, nicheBudget(4))).toThrow(/ниш/);
+
+    const good = markedPopulation(nichesBy(size, (slot) => slot % 4));
+    expect(() => select(good, fitness.slice(0, 10), good.niches, nicheBudget(4))).toThrow(/приспособленност/);
+  });
+
+  it('нишу получает только элита: потомку evolve её не назначает (§8.17 дословно)', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+
+    // Псевдокод §8.17 пишет `next.niches` в ОДНОМ месте — в цикле элиты; у потомков строки нет
+    // вовсе. Разметку слотов 16–63 выдаёт k-means шага 2 следующего поколения, и до него читателей
+    // у неё нет: число ниш берётся из `budget.nicheCount`, а самая малая ниша — по распределению
+    // всей оценённой популяции ДО отбора (D209); `composeWave` выбирает из слотов 0 … μ−1 (C6).
+    const untouched = emptyPopulation(pop.generation + 1);
+    for (let i = 0; i < pop.eliteCount; i++) expect(next.population.niches[i]).toBe(pop.niches[elite[i]]);
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      expect(next.population.niches[slot]).toBe(untouched.niches[slot]);
+    }
+    // Правило «ниша потомка = ниша родителя» — состояние сущности, а не раскладка кода: в §8.17,
+    // C6 и решениях D201–D217 его нет, и вопрос возвращён владельцу, а не решён здесь. Пока ответа
+    // нет, у потомков стоит то, чем `emptyPopulation` заполнила массив, — и тест держит именно это.
+  });
+
+  it('потомки рождаются по возрастанию слота: свой блок розыгрышей — своему слоту (§17.2, D79)', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const limits = testLimits();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, limits, evoRng(), emptyDiversity());
+
+    // ⚠ Что здесь держится и почему этого нет ни в одном тесте выше. Порядок слотов — это порядок
+    // обращений к `rng.evo` (§17.2, D79), поэтому перестановка вложенности циклов и разворот цикла
+    // родителей раскладку слотов НЕ меняют (`slot = μ + p × 3 + c` остаётся тем же), `parentIndex`
+    // не меняют и число розыгрышей не меняют — меняется только то, какой блок розыгрышей достался
+    // какому слоту. Ни `parentIndex`, ни счётчик розыгрышей, ни конвейерные тесты (они гоняют тот
+    // же `evolve` и сдвигаются вместе с ним) этого не видят. Видит независимый эталон.
+    //
+    // Эталон — тот же порядок §8.17, выписанный здесь руками: элита в слоты 0–15, затем родители по
+    // возрастанию, у каждого — потомки по возрастанию. Поток свежий и того же сида; `mutateInto` —
+    // штатный оператор, то есть общий с `evolve` чёрный ящик, а порядок его вызовов — теста.
+    const reference = emptyPopulation(pop.generation + 1);
+    for (let i = 0; i < pop.eliteCount; i++) copyGenome(pop, elite[i], reference, i);
+    const rng = evoRng();
+    const perParent = Math.trunc((pop.size - pop.eliteCount) / pop.eliteCount);
+    for (let parent = 0; parent < pop.eliteCount; parent++) {
+      for (let child = 0; child < perParent; child++) {
+        const slot = pop.eliteCount + parent * perParent + child;
+        const mutated = mutateInto(testContent, reference, slot, parent, budget.genes, budget, limits, rng);
+        reference.mutatedGenes.set(mutated, slot * MUTATED_STRIDE);
+      }
+    }
+
+    expect(Array.from(next.population.genomes)).toEqual(Array.from(reference.genomes));
+    expect(Array.from(next.population.mutatedGenes)).toEqual(Array.from(reference.mutatedGenes));
+    // И эталон не тавтология: те же розыгрыши, розданные слотам в другом порядке, дают другие
+    // геномы — иначе проверка выше не отличала бы порядок от его отсутствия.
+    const shuffled = emptyPopulation(pop.generation + 1);
+    for (let i = 0; i < pop.eliteCount; i++) copyGenome(pop, elite[i], shuffled, i);
+    const other = evoRng();
+    for (let child = 0; child < perParent; child++) {
+      for (let parent = 0; parent < pop.eliteCount; parent++) {
+        const slot = pop.eliteCount + parent * perParent + child;
+        mutateInto(testContent, shuffled, slot, parent, budget.genes, budget, limits, other);
+      }
+    }
+    expect(Array.from(shuffled.genomes)).not.toEqual(Array.from(reference.genomes));
+  });
+
+  it('каждая запись «не оценён» своя, с массивами по расстановке и биому (D208)', () => {
+    const layout = testLayout();
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size), layout);
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+
+    const sample = emptyTelemetry(layout, testBiome);
+    expect(next.fitness[16].telemetry).not.toBe(next.fitness[17].telemetry);
+    expect(next.fitness[16].telemetry.deathsByTower.length).toBe(sample.deathsByTower.length);
+    expect(next.fitness[16].telemetry.deathsByTower.length).toBe(layout.towers.length);
+    expect(next.fitness[16].telemetry.chokeWaitTicksByLandmark.length).toBe(testBiome.landmarks.length);
+    expect(next.fitness[16].telemetry).toEqual(sample);
+  });
+
+  it('evolve тратит 1 + 2k + c розыгрышей rng.evo на потомка и ни одного сверх (D79)', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const counted = countingRng(evoRng());
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), counted.rng, emptyDiversity());
+
+    let sumK = 0;
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) sumK += mutatedCount(next.population, slot);
+    const lambda = pop.size - pop.eliteCount;
+    // (1) по одному `int(genes)` на потомка, (2) ровно `k` вызовов `int()` внутри `pickDistinct` и
+    // (3) ещё `k` — `signedPermille`, который по D79 тоже тянет `int(2001)`, а не `permille()`.
+    expect(counted.counts.int).toBe(lambda + 2 * sumK);
+    expect(counted.counts.permille).toBe(0);
+    // (4) `c` — знак единицы у целочисленных генов, чья дельта обнулилась; зависит от данных, но
+    // больше одного на выбранный ген не бывает.
+    expect(counted.counts.chance).toBeLessThanOrEqual(sumK);
+  });
+
+  it('потомок отличается от родителя только записанными в журнал генами (§8.8, атрибуция P-A)', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      const parent = next.population.parentIndex[slot];
+      const row = mutatedRow(next.population, slot);
+      const child = genomeWords(next.population, slot);
+      const source = genomeWords(next.population, parent);
+      for (let gene = 0; gene < GENE_COUNT; gene++) {
+        if (row.indexOf(gene) < 0) expect(child[gene]).toBe(source[gene]);
+      }
+    }
+  });
+
+  it('пустое состояние разнообразия выключает мягкие меры: ни иммигрантов, ни третьего гена (§8.10)', () => {
+    const empty = emptyDiversity();
+    expect(empty).toEqual({
+      belowThresholdGenerations: 0,
+      softPressure: false,
+      degenerateGenerations: 0,
+      armedFromGeneration: 0,
+    });
+    // И НОВЫЙ объект на каждый вызов (D208), как записи `Fitness` рядом. `toEqual` структурный и на
+    // общий модульный экземпляр не среагировал бы, а меры дня 8 (T-0.8.3) в это состояние ПИШУТ:
+    // один экземпляр на модуль связал бы два параллельных забега `sim-cli` в один и разошёлся бы с
+    // реплеем, который обязан начинать поколение с чистого листа. Сегодня тела мер пусты, и
+    // всплыло бы это на дне 8 невоспроизводимостью — в самом дорогом месте.
+    expect(emptyDiversity()).not.toBe(emptyDiversity());
+
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const elite = select(pop, fitness, pop.niches, budget);
+    const next = evolve(testContent, pop, fitness, elite, budget, testLimits(), evoRng(), empty);
+
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) {
+      // Мера (в) дала бы иммигранта с `parentIndex = −1`, мера (б) — третий ген малой нише.
+      expect(next.population.parentIndex[slot]).toBeGreaterThanOrEqual(0);
+      expect(mutatedCount(next.population, slot)).toBeLessThanOrEqual(budget.genes);
+    }
+  });
+
+  it('evolve отвергает элиту не той длины и слот элиты вне популяции', () => {
+    const pop = concentratedPopulation();
+    const fitness = fitnessList(descendingValues(pop.size));
+    const budget = testBudget();
+    const layout = testLayout();
+    const short = Int16Array.from([0, 1, 2]);
+    expect(() => evolve(testContent, pop, fitness, short, budget, testLimits(), evoRng(), emptyDiversity())).toThrow(
+      /элит/,
+    );
+    const outside = select(pop, fitness, pop.niches, budget);
+    outside[0] = pop.size;
+    expect(() => evolve(testContent, pop, fitness, outside, budget, testLimits(), evoRng(), emptyDiversity())).toThrow(
+      /слот/,
+    );
+  });
+
+  it('ограничения нормализации: потолок от ЗАВЕРШЁННОЙ волны, предел стоимости от ЦЕЛЕВОЙ (D202)', () => {
+    const tuning = testContent.tuning;
+    const target = COSTLY_WAVE + 1;
+
+    // Волна выбрана так, что обе величины у завершённой и целевой РАЗЛИЧАЮТСЯ: 1750 против 1900 и
+    // 34 против 40. На волне 1 фикстуры дня предел стоимости совпадает (минимум D30), и подмена
+    // одного номера волны другим прошла бы мимо любой проверки.
+    expect(ceiling(tuning, COSTLY_WAVE)).not.toBe(ceiling(tuning, target));
+    expect(evalMaxCost(tuning, COSTLY_WAVE)).not.toBe(evalMaxCost(tuning, target));
+
+    // Вся арифметика волны D202 одним выражением — и проверяется она поимённо, а не числом: числа
+    // живут в `tuning.json` (§18.5), а держать надо то, ОТ КАКОЙ волны считается каждая величина.
+    expect(generationLimits(tuning, COSTLY_WAVE)).toEqual({
+      ceilingPermille: ceiling(tuning, COSTLY_WAVE),
+      maxCost: evalMaxCost(tuning, target),
+    });
+
+    // ⚠ Потолок адаптации на пути мутации сегодня мёртв: правило 8 стоит в порядке ПОЛНОЙ
+    // нормализации, а в `normalizeMutation` его подключает T-0.8.2 (день 8). Поэтому `ceilingPermille`
+    // держится этой проверкой, а не поведением `evolve`: поведением его станет видно только на дне 8.
+    expect(generationLimits(tuning, COSTLY_WAVE).ceilingPermille).not.toBe(ceiling(tuning, target));
+  });
+
+  it('stepGeneration доводит предел стоимости целевой волны до нормализации мутации (D202)', () => {
+    const tuning = testContent.tuning;
+    const target = COSTLY_WAVE + 1;
+    const pop = costlyPopulation();
+
+    // Фикстура обязана различать два предела, иначе тест слеп: родители дешевле предела завершённой
+    // волны — значит правило 7 их не трогает, — а потомок вправе его перешагнуть.
+    for (let slot = 0; slot < pop.size; slot++) {
+      expect(creatureCost(testContent, genomeAt(pop, slot))).toBeLessThan(evalMaxCost(tuning, COSTLY_WAVE));
+    }
+
+    const result = stepGeneration(
+      testContent,
+      testLayout(),
+      pop,
+      null,
+      COSTLY_WAVE,
+      testBudget(),
+      testEvalBudget(pop, 1, target),
+      evoRng(),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    const max = maxOffspringCost(result.population);
+    // Предел ЦЕЛЕВОЙ волны действует: ни один потомок его не перешагнул. Без предела — или с
+    // перевёрнутой парой, где на месте стоимости оказывается потолок в промилле, — перешагнул бы.
+    expect(max).toBeLessThanOrEqual(evalMaxCost(tuning, target));
+    // И это именно он: с пределом завершённой волны потомки упёрлись бы в 34.
+    expect(max).toBeGreaterThan(evalMaxCost(tuning, COSTLY_WAVE));
+  });
+
+  it('оценка в конвейере идёт против ЦЕЛЕВОЙ волны, а не завершённой (D202, §8.6)', () => {
+    // Номер волны попадает в `evaluate` ОДНИМ аргументом: `EvalBudget` везёт только `runs`, `seeds`
+    // и `only`. Этот аргумент задаёт `B_eval`, то есть размер однородной группы оценки, — значит
+    // подмена целевой волны завершённой меняет приспособленность всей популяции, а через неё состав
+    // элиты и всё поколение.
+    //
+    // Тест обязан идти на волне, где бюджеты двух волн РАЗЛИЧАЮТСЯ: до пятой минимум D30 зажимает
+    // `B_eval` в 60 на обеих сразу, и подмена проходит молча. Ровно эта слепота и осталась у
+    // остальных тестов конвейера — все они стоят на `COMPLETED_WAVE = 1`.
+    const tuning = testContent.tuning;
+    const target = COSTLY_WAVE + 1;
+    expect(evalBiomass(tuning, COSTLY_WAVE)).not.toBe(evalBiomass(tuning, target));
+
+    // Популяция взята дешёвая, а не `costlyPopulation`: размер группы — `trunc(B_eval / cost)`, и у
+    // генома за 31 биомассу и 68, и 80 дают по два существа, то есть разные бюджеты СОВПАДАЮТ в
+    // наблюдаемом. У дикого типа за 10 выходит 6 против 8 — вот здесь подмена и видна.
+    const layout = testLayout();
+    const pop = testPopulation();
+    const evalBudget = testEvalBudget(pop, 1, target);
+    const result = stepGeneration(
+      testContent,
+      layout,
+      pop,
+      null,
+      COSTLY_WAVE,
+      testBudget(),
+      evalBudget,
+      evoRng(),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    // Два прочтения дают разные оценки — иначе сравнение ниже ничего не значило бы.
+    const onTarget = evaluate(testContent, testPopulation(), layout, target, evalBudget);
+    const onCompleted = evaluate(testContent, testPopulation(), layout, COSTLY_WAVE, evalBudget);
+    expect(flatFitness(onTarget)).not.toEqual(flatFitness(onCompleted));
+
+    // В элиту уехала оценка ЦЕЛЕВОЙ волны, запись в запись: `fitness[i]` слота `i` — это оценка
+    // генома `elite[i]` (§8.7, §8.17).
+    for (let i = 0; i < result.elite.length; i++) {
+      expect(result.fitness[i]).toEqual(onTarget[result.elite[i]]);
+    }
+  });
+
+  it('конвейер поколения идёт шагами §8.2 в фиксированном порядке, шаги 4 и 6 пока пусты', () => {
+    const layout = testLayout();
+    const budget = testBudget();
+    const pipeline = testPopulation();
+    const evalBudget = testEvalBudget(pipeline, 1);
+    const result = stepGeneration(
+      testContent,
+      layout,
+      pipeline,
+      null,
+      COMPLETED_WAVE,
+      budget,
+      evalBudget,
+      evoRng(),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    // Те же пять шагов руками, на своей копии популяции и своём свежем потоке того же сида.
+    const manual = testPopulation();
+    const rng = evoRng();
+    const fitness = evaluate(testContent, manual, layout, TARGET_WAVE, testEvalBudget(manual, 1));
+    const { centroids } = assignNiches(testContent, manual, null, budget, rng);
+    const elite = select(manual, fitness, manual.niches, budget);
+    const evolved = evolve(testContent, manual, fitness, elite, budget, testLimits(), rng, emptyDiversity());
+
+    expect(Array.from(result.elite)).toEqual(Array.from(elite));
+    expect(Array.from(result.centroids)).toEqual(Array.from(centroids));
+    expect(Array.from(result.population.genomes)).toEqual(Array.from(evolved.population.genomes));
+    expect(Array.from(result.population.niches)).toEqual(Array.from(evolved.population.niches));
+    expect(Array.from(result.population.parentIndex)).toEqual(Array.from(evolved.population.parentIndex));
+    expect(flatFitness(result.fitness)).toEqual(flatFitness(evolved.fitness));
+
+    // Шаг 4 — T-0.4.4, шаг 6 — T-0.3.7: карты пусты, состав волны ещё не строится.
+    expect(result.cards).toEqual([]);
+    expect(result.waveSpec).toBeNull();
+  });
+
+  it('шаги 2 и 5 идут по одному потоку rng.evo, и порядок между ними виден в геномах (§8.2, D79)', () => {
+    const layout = testLayout();
+    const budget = testBudget();
+    const pipeline = testPopulation();
+    const result = stepGeneration(
+      testContent,
+      layout,
+      pipeline,
+      null,
+      COMPLETED_WAVE,
+      budget,
+      testEvalBudget(pipeline, 1),
+      evoRng(),
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    // `evolve` со СВЕЖЕГО потока — то есть без `k` розыгрышей k-means впереди — даёт другую
+    // популяцию. Порядок шагов конвейера держится этим, а не комментарием.
+    const same = testPopulation();
+    const fitness = evaluate(testContent, same, layout, TARGET_WAVE, testEvalBudget(same, 1));
+    assignNiches(testContent, same, null, budget, evoRng());
+    const elite = select(same, fitness, same.niches, budget);
+    const wrong = evolve(testContent, same, fitness, elite, budget, testLimits(), evoRng(), emptyDiversity());
+    expect(Array.from(wrong.population.genomes)).not.toEqual(Array.from(result.population.genomes));
+  });
+
+  it('stepGeneration не добавляет своих розыгрышей: k на ниши и 1 + 2k + c на потомка (D79)', () => {
+    const layout = testLayout();
+    const budget = testBudget();
+    const pop = testPopulation();
+    const counted = countingRng(evoRng());
+    const result = stepGeneration(
+      testContent,
+      layout,
+      pop,
+      null,
+      COMPLETED_WAVE,
+      budget,
+      testEvalBudget(pop, 1),
+      counted.rng,
+      MASTER_SEED,
+      GENERATION,
+      emptyDiversity(),
+    );
+
+    let sumK = 0;
+    for (let slot = pop.eliteCount; slot < pop.size; slot++) sumK += mutatedCount(result.population, slot);
+    const lambda = pop.size - pop.eliteCount;
+    // `k` розыгрышей шага 2 (k-means++) плюс `1 + 2k` на потомка у шага 5 — и ни одного своего.
+    expect(counted.counts.int).toBe(budget.nicheCount + lambda + 2 * sumK);
+    expect(counted.counts.permille).toBe(0);
+    expect(counted.counts.chance).toBeLessThanOrEqual(sumK);
+  });
+
+  it('сиды оценки обязаны быть сидами ЦЕЛЕВОЙ волны этого поколения: скрытый ±1 отвергается (D202)', () => {
+    const layout = testLayout();
+    const budget = testBudget();
+    const pop = testPopulation();
+    // Сиды завершённой волны вместо целевой — ровно тот ±1, который дал бы не ошибку, а другую
+    // популяцию: оценка шла бы против бюджета уже сыгранной волны.
+    const stale = testEvalBudget(pop, 1, COMPLETED_WAVE);
+    expect(() =>
+      stepGeneration(
+        testContent,
+        layout,
+        pop,
+        null,
+        COMPLETED_WAVE,
+        budget,
+        stale,
+        evoRng(),
+        MASTER_SEED,
+        GENERATION,
+        emptyDiversity(),
+      ),
+    ).toThrow(/сид/);
+  });
+
+  it('номер поколения обязан совпадать с поколением популяции (D202)', () => {
+    const pop = testPopulation();
+    expect(() =>
+      stepGeneration(
+        testContent,
+        testLayout(),
+        pop,
+        null,
+        COMPLETED_WAVE,
+        testBudget(),
+        testEvalBudget(pop, 1),
+        evoRng(),
+        MASTER_SEED,
+        GENERATION + 1,
+        emptyDiversity(),
+      ),
+    ).toThrow(/поколени/);
   });
 });

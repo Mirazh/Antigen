@@ -1,0 +1,192 @@
+/**
+ * Конвейер одного поколения: шесть шагов §8.2 в единственном месте (GDD §8.2, §8.17, канон C6
+ * «Конвейер одного поколения», D202, D208, D210, D214).
+ *
+ * **Почему файл вообще есть.** Порядок шагов — `evaluate → kmeans → select → explain → evolve →
+ * composeWave` — фиксирован, и от него зависит хэш: шаги 2 и 5 идут по ОДНОМУ потоку `rng.evo`,
+ * поэтому перестановка меняет не только удобство чтения, а всю популяцию. Вызывающих у порядка
+ * трое — тест дня 3, `sim-cli` и Worker дня 6, — и три копии разошлись бы молча. GDD §17.1
+ * перечисляет каталоги, а не файлы, так что дерево этим файлом не нарушено (оговорка карточки
+ * «файл сверх дерева §17.1» снимается правкой документа).
+ *
+ * **Что здесь важнее кода — смысл номера волны (D202).** Параметр `wave` — это ЗАВЕРШЁННАЯ волна
+ * `w`. От неё считается потолок адаптации; оценка и состав волны получают `w + 1`, а предел
+ * стоимости генома — бюджет оценки той же `w + 1`. Скрытый ±1 внутри конвейера даёт не ошибку, а
+ * другую популяцию с первого же поколения: потолок съезжает на 0,15 нормированной единицы, и
+ * скорость адаптации, по которой день 3 сдаёт критерий, перестаёт воспроизводиться. Поэтому
+ * арифметика волны живёт ЗДЕСЬ, одним местом, а `evolve` и `normalizeMutation` получают готовые
+ * числа.
+ *
+ * **`GenerationResult` — он же снимок `E(g−1)` контрольной ветки (D214):** геномы и ниши лежат в
+ * `population`, а массив приспособленности, которым пользуется взвешенная выборка, — в `fitness`.
+ * Отдельной структуры хранения для него не заводится: любая вторая форма того же снимка разошлась
+ * бы с этой при первой же правке.
+ *
+ * **Чисел игры в файле нет** (§18.5): всё приходит ручками через `tuning`, `MutationBudget` и
+ * `EvalBudget`. Розыгрышей конвейер своих не делает — все обращения к `rng.evo` принадлежат шагам 2
+ * и 5 (D79).
+ */
+
+import { ceiling } from '../genome/normalize';
+import type { GenomeLimits } from '../genome/normalize';
+import type { ContentIndex, Tuning } from '../content/index';
+import type { Rng } from '../rng/sfc32';
+import type { Layout } from '../sim/layout';
+import type { MutationCard, WaveSpec } from '../sim/wave-spec';
+
+import type { DiversityState } from './diversity';
+import type { EvalBudget } from './evaluate';
+import { evalMaxCost, evalSeeds, evaluate } from './evaluate';
+import { evolve } from './evolve';
+import type { Fitness } from './fitness';
+import { assignNiches } from './kmeans';
+import type { MutationBudget, Population } from './population';
+import { select } from './select';
+
+/**
+ * Итог одного поколения — то, что конвейер отдаёт вызывающей стороне и протокол Worker шлёт в
+ * главный поток сообщением `evolved` (§17.7).
+ *
+ * Поля объявлены все сразу, включая `waveSpec` шестого шага: дописывать поле задним числом значило
+ * бы менять форму сообщения Worker и снимка `E(g−1)` (D214) после того, как на них уже сослались.
+ */
+export interface GenerationResult {
+  /** Популяция следующего поколения: элита в слотах 0–15, потомки в 16–63 (§8.7). */
+  population: Population;
+  /** Переупорядоченная приспособленность: 0–15 — оценки элиты, 16–63 — «не оценён» (§8.17). */
+  fitness: Fitness[];
+  /** Шестнадцать индексов элиты в ПРОШЛОЙ популяции, по убыванию оценки (D31). */
+  elite: Int16Array;
+  /** Центроиды ниш по стабильным id — вход `prevCentroids` следующего поколения (§8.9, D209). */
+  centroids: Int32Array;
+  /** Карты мутаций; до T-0.4.4 список пуст (шаг 4 конвейера). */
+  cards: MutationCard[];
+  /**
+   * Состав следующей волны; до T-0.3.7 — `null` (шаг 6 конвейера).
+   *
+   * Тип оставлен с `null` намеренно: `composeWave` ещё не написана, а поле обязано существовать уже
+   * сейчас. T-0.3.7 заполняет его вызовом и сужает тип до `WaveSpec` — сужение результата
+   * вызывающих не ломает, в отличие от дописанного параметра.
+   */
+  waveSpec: WaveSpec | null;
+}
+
+/**
+ * Одно поколение целиком — шесть шагов §8.2 в фиксированном порядке.
+ *
+ * Шаги и их номера стоят комментариями в теле. Два из шести на дне 3 пусты и обе дыры названы: шаг
+ * 4 (`explain`) — T-0.4.4, шаг 6 (`composeWave`) — T-0.3.7. Пустота не меняет порядка: план
+ * замещения иммигрантами вычисляется ДО объяснения (D210), а объяснение — до `evolve`, потому что
+ * замещение переписывает до четырёх слотов 0–15 (D27) и карта, хранящая `eliteIndex`, иначе
+ * указывала бы на слот, где уже сидит иммигрант.
+ *
+ * **Потоки ГСЧ.** `rng` — это `rng.evo` поколения, `stream(masterSeed, 'evo', pop.generation)`; им
+ * идут шаги 2 и 5. Поток `rng.compose` = `stream(masterSeed, 'compose', wave + 1)` создаёт шаг 6,
+ * то есть T-0.3.7: заводить его раньше первого розыгрыша незачем, а смешивать состав волны с
+ * `rng.evo` нельзя — на разделении потоков стоит свойство «смена расстановки меняет результаты
+ * `evaluate`, но не последовательность `rng.evo` того же поколения» (§17.3).
+ *
+ * @param pop популяция поколения `g`; шаг 2 пишет в её `niches` (§8.9)
+ * @param prevCentroids центроиды прошлого поколения по стабильным id или `null` на первом; берутся
+ *                      только из `GenerationResult.centroids` прошлого вызова (D209)
+ * @param wave ЗАВЕРШЁННАЯ волна `w` (D202); целевая — `w + 1`
+ * @param generation номер поколения; обязан совпадать с `pop.generation` — два источника истины о
+ *                   номере поколения разошлись бы сидами оценки
+ */
+export function stepGeneration(
+  content: ContentIndex,
+  layout: Layout,
+  pop: Population,
+  prevCentroids: Int32Array | null,
+  wave: number,
+  budget: MutationBudget,
+  evalBudget: EvalBudget,
+  rng: Rng,
+  masterSeed: number,
+  generation: number,
+  diversity: DiversityState,
+): GenerationResult {
+  if (generation !== pop.generation) {
+    throw new RangeError(
+      `stepGeneration: поколение ${generation} при pop.generation = ${pop.generation} — номер поколения один (C6)`,
+    );
+  }
+  const targetWave = wave + 1;
+  checkSeeds(evalBudget, masterSeed, targetWave, generation);
+
+  // (1) Оценка против ТЕКУЩЕЙ расстановки и бюджета ЦЕЛЕВОЙ волны (§8.6, D202).
+  const fitness = evaluate(content, pop, layout, targetWave, evalBudget);
+
+  // (2) Ниши: k-means++ по фенотипу и стабильные id (§8.9); тратит ровно k розыгрышей `rng.evo`.
+  const { centroids } = assignNiches(content, pop, prevCentroids, budget, rng);
+
+  // (3) Отбор μ+λ по квотам ниш (§8.7). `diversity` сюда не идёт: C6, §8.17 и контракт T-0.8.3
+  // объявляют `select` без него — разбор в шапке `select`.
+  const elite = select(pop, fitness, pop.niches, budget);
+
+  // (3а) План замещения иммигрантами — ДО шага объяснения (D210): карты формируются только для тех
+  // элит, которые переживут замещение. В фазе дня 3 мягкое давление выключено и план пуст (T-0.8.3),
+  // но место у него здесь, иначе день 8 пришёл бы к перестановке шагов конвейера.
+
+  // (4) Объяснение: карты мутаций — T-0.4.4. До неё список пуст, и волна собирается без обещаний.
+  const cards: MutationCard[] = [];
+
+  // (5) Новое поколение. Ограничения нормализации считаются ЗДЕСЬ и готовыми числами (D202).
+  const evolved = evolve(content, pop, fitness, elite, budget, generationLimits(content.tuning, wave), rng, diversity);
+
+  // (6) Состав следующей волны — T-0.3.7: `composeWave(content, evolved.population, evolved.fitness,
+  // cards, targetWave, biome, biomassDiff(tuning, targetWave, difficulty), stream(masterSeed,
+  // 'compose', targetWave))`. Пока шага нет, поле пусто.
+  const waveSpec: WaveSpec | null = null;
+
+  return {
+    population: evolved.population,
+    fitness: evolved.fitness,
+    elite,
+    centroids,
+    cards,
+    waveSpec,
+  };
+}
+
+/**
+ * Ограничения нормализации одного поколения — вся арифметика волны D202 одним выражением.
+ *
+ * Отдельная функция, а не литерал внутри `stepGeneration`, ровно потому, что это и есть
+ * спецификация карточки: «потолок — от ЗАВЕРШЁННОЙ волны, предел стоимости — от бюджета оценки
+ * СЛЕДУЮЩЕЙ». Скрытый ±1 здесь даёт не ошибку, а другую популяцию с первого же поколения, а
+ * увидеть его через `evolve` сегодня нельзя вовсе: правило 8 в `normalizeMutation` подключает
+ * T-0.8.2 (день 8), то есть `ceilingPermille` на путь мутации пока не влияет. Пока правила 8 нет,
+ * эту пару держит прямая проверка обеих формул — а держать её можно только там, где формулы
+ * названы по имени.
+ *
+ * @param completedWave ЗАВЕРШЁННАЯ волна `w` (D202); целевая — `w + 1`
+ */
+export function generationLimits(tuning: Tuning, completedWave: number): GenomeLimits {
+  return {
+    ceilingPermille: ceiling(tuning, completedWave),
+    maxCost: evalMaxCost(tuning, completedWave + 1),
+  };
+}
+
+/**
+ * Сиды оценки обязаны быть сидами ЦЕЛЕВОЙ волны этого поколения: `hash(masterSeed, "sim", w+1, g,
+ * j)` (§8.6, §8.13, D202).
+ *
+ * Проверка стоит тут, а не подразумевается, ровно по причине D202: собранный вызывающей стороной
+ * `EvalBudget` — единственное место, где номер волны попадает в оценку числом, и ошибка на единицу
+ * дала бы не отказ, а другую популяцию и невоспроизводимый реплей (та же пара «сиды и ступень»
+ * едет в чекпоинт, §17.6). Деградация D93 режет число сидов, но не их формулу: список любой длины —
+ * это префикс того же ряда `j = 0 …`, поэтому проверка работает на всех ступенях.
+ */
+function checkSeeds(budget: EvalBudget, masterSeed: number, targetWave: number, generation: number): void {
+  const expected = evalSeeds(masterSeed, targetWave, generation, budget.seeds.length);
+  for (let j = 0; j < expected.length; j++) {
+    if (budget.seeds[j] !== expected[j]) {
+      throw new RangeError(
+        `stepGeneration: сид оценки ${j} равен ${budget.seeds[j]}, а формула §8.6 для волны ${targetWave} и ` +
+          `поколения ${generation} даёт ${expected[j]} (D202)`,
+      );
+    }
+  }
+}
