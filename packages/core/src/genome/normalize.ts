@@ -58,14 +58,8 @@ import { GENE_COUNT } from '../content/biome';
 import type { ContentIndex, Tuning } from '../content/index';
 import { clamp } from '../math/int';
 
-import { GENE, type Genome, genomeAt, toStorage, wildTypeGenome } from './genome';
+import { GENE, type Genome, HP_SIZE_MAX, genomeAt, toStorage, wildTypeGenome } from './genome';
 import { creatureCost, effectiveGeneValue } from './phenotype';
-
-/**
- * Потолок произведения `hp × size` (C5, правило 3: `≤ 6.0`) в единицах хранения генома: оба гена
- * непрерывные, то есть в промилле, и произведение измеряется в промилле².
- */
-const HP_SIZE_MAX = 6_000_000;
 
 /**
  * Ограничения, которые нормализатор получает УЖЕ ВЫЧИСЛЕННЫМИ (D202).

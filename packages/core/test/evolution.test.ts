@@ -66,14 +66,17 @@ import {
 } from '../src/evolve/evaluate';
 import type { Fitness } from '../src/evolve/fitness';
 import { fitnessScale, scoreFitness } from '../src/evolve/fitness';
+import { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationFeatures } from '../src/evolve/kmeans';
 import type { MutationBudget, Population } from '../src/evolve/population';
 import { budgetFromTuning, emptyPopulation, initialPopulation } from '../src/evolve/population';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, toStorage, wildTypeGenome } from '../src/genome/genome';
 import type { GenomeLimits } from '../src/genome/normalize';
-import { ceiling } from '../src/genome/normalize';
+import { ceiling, normalizeFull } from '../src/genome/normalize';
 import { creatureCost } from '../src/genome/phenotype';
+import { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual } from '../src/genome/quantize';
 import { hash64lite } from '../src/hash/fnv';
+import { weightedPick } from '../src/rng/helpers';
 import type { Rng } from '../src/rng/sfc32';
 import { Sfc32, splitmix32, stream, streamSeed } from '../src/rng/sfc32';
 import type { BarrierInstance, Layout } from '../src/sim/layout';
@@ -1129,3 +1132,655 @@ function seedRng(seed: number): Sfc32 {
   const sm = splitmix32(seed);
   return new Sfc32(sm(), sm(), sm(), sm());
 }
+
+/**
+ * T-0.3.5 · ниши: признаки фенотипа, k-means++ и стабильные id линий.
+ *
+ * Первыми стоят два теста критерия карточки — оба названы её формулировкой дословно («ниши
+ * детерминированы»), чтобы фильтр `-t` находил их обоих: побитовое равенство двух прогонов одного
+ * сида и два непустых кластера у популяции из двух явно разных штаммов.
+ *
+ * Остальное закрывает то, чего критерий не видит, — решения владельца от 2026-09-10 и «грабли»
+ * карточки:
+ *
+ * - **D212 — нормировка на полный диапазон гена, без весов.** Якоря решения выписаны числами:
+ *   стойкость 400 → 500 ‰ и 800 → 1000 ‰ (сырое значение дало бы 400 и 800, то есть неявный вес
+ *   0,64 у четырёх признаков, несущих почти всю дисперсию фазы 0), `speed` по D95 (600 → 0,
+ *   1000 → 285, 2000 → 1000), делители §8.9 у `armor_shell`, `regen`, `split` и `latency`;
+ * - **D165 — какой ген «лишний».** Лишнего нет: признаков 17 при 18 генах с `phenotypeFeature`,
+ *   потому что `hp` и `size` дают ОДИН составной признак. Тест считает гены по контенту, а не
+ *   повторяет число;
+ * - **D95 — граница корзины.** `min(7, …)` проверяется ровно на `x_n = 1000`, где без неё корзина
+ *   была бы восьмой в ряду из восьми;
+ * - **D36 — квантований два.** Ключи разной длины (17 против 22) и разного смысла;
+ * - **D79 — число розыгрышей.** `assignNiches` тратит ровно `k` обращений к потоку: один `int(n)` и
+ *   `k − 1` внутри `weightedPick`. Считается обёрткой над `Rng`, а не читается глазами;
+ * - **D209 (1) — глобальный жадный выбор пар.** Пример подобран так, что последовательный обход
+ *   новых кластеров даёт ДРУГОЙ ответ: это разные алгоритмы, а не разная запись одного;
+ * - **D209 (2) — пустой кластер получает членство.** Полностью одинаковая популяция: все четыре
+ *   ниши непусты, и три донорские точки — разные;
+ * - **D209 (3) — итерация заканчивается пересчётом центроидов.** На этом стоит вся схема хранения:
+ *   тест восстанавливает центроиды из `genomes` и `niches` и сверяет их с возвращёнными;
+ * - **D209 (4) — строгое сравнение в `weightedPick`.** Нулевой вес не выбирается ни на левой
+ *   границе, ни в середине ряда;
+ * - **D209 (5) — число ниш из `budget.nicheCount`.** Одна и та же популяция при 3 и 5 даёт разное
+ *   число кластеров;
+ * - **стабильность id** — второе поколение с переставленными местами штаммами сохраняет за каждым
+ *   штаммом его прежний id, а «новых линий» не заводит.
+ *
+ * Эталоны посчитаны по документам вручную и выписаны числами (режим ядра §17.2 действует и на
+ * `test/**`): диапазоны генов — из `genes.json` (`speed` 0,6–2,0, стойкости 0–0,8, `armor_shell`
+ * 0–30, `regen` 0–4, `split_on_death` 0–3, `latency` 0–5), число итераций — ручка
+ * `evolution.kmeansIterations`, число ниш «Вспышки» — `difficulty.outbreak.niches`.
+ */
+describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, стабильные id', () => {
+  /** Бюджет мутаций с явно заданным числом ниш: k — ручка сложности (D201), а не число теста. */
+  function nicheBudget(k: number): MutationBudget {
+    return { ...testBudget(), nicheCount: k };
+  }
+
+  /** Поток `rng.evo` поколения — тот же, от которого k-means++ разыгрывает центроиды (§8.9). */
+  function evoRng(generation: number = GENERATION): Rng {
+    return stream(MASTER_SEED, 'evo', generation);
+  }
+
+  /** Популяция из 64 одинаковых геномов: вырожденный случай, который D209 требует проверить особо. */
+  function clonePopulation(genome: Genome): Population {
+    const pop = emptyPopulation(GENERATION);
+    for (let slot = 0; slot < pop.size; slot++) pop.genomes.set(genome, slot * GENE_COUNT);
+    return pop;
+  }
+
+  /** «Бегун»: скорость на верхней границе диапазона, остальное — дикий тип. */
+  function runnerGenome(): Genome {
+    const g = wildTypeGenome(testContent);
+    g[GENE.speed] = toStorage(2, 1000);
+    return g;
+  }
+
+  /** «Панцирный»: HP и кинетическая стойкость на верхней границе. */
+  function toughGenome(): Genome {
+    const g = wildTypeGenome(testContent);
+    g[GENE.hp] = toStorage(4, 1000);
+    g[GENE.resist_kinetic] = toStorage(0.8, 1000);
+    return g;
+  }
+
+  /** Популяция из двух явно разных штаммов: `first` в слотах 0–31, `second` в 32–63. */
+  function twoStrains(first: Genome, second: Genome): Population {
+    const pop = emptyPopulation(GENERATION);
+    for (let slot = 0; slot < pop.size; slot++) {
+      pop.genomes.set(slot < pop.size / 2 ? first : second, slot * GENE_COUNT);
+    }
+    return pop;
+  }
+
+  /** Обёртка над `Rng`, считающая обращения к потоку: число розыгрышей — контракт D79, а не деталь. */
+  function countingRng(inner: Rng): { rng: Rng; counts: { int: number; permille: number; chance: number } } {
+    const counts = { int: 0, permille: 0, chance: 0 };
+    const rng: Rng = {
+      int: (n: number): number => {
+        counts.int++;
+        return inner.int(n);
+      },
+      permille: (): number => {
+        counts.permille++;
+        return inner.permille();
+      },
+      chance: (p: number): boolean => {
+        counts.chance++;
+        return inner.chance(p);
+      },
+    };
+    return { rng, counts };
+  }
+
+  /** Розыгрыш с наперёд заданным `int()`: граница взвешенной выборки проверяется точным числом. */
+  function intRng(value: number, seen: number[] = []): Rng {
+    return {
+      int: (n: number): number => {
+        seen.push(n);
+        return value;
+      },
+      permille: (): number => 0,
+      chance: (): boolean => false,
+    };
+  }
+
+  /** Строка центроида с единственным ненулевым признаком: расстояния считаются по одной оси. */
+  function centroidRows(values: readonly number[]): Int32Array {
+    const rows = new Int32Array(values.length * NICHE_FEATURE_COUNT);
+    for (let i = 0; i < values.length; i++) rows[i * NICHE_FEATURE_COUNT] = values[i];
+    return rows;
+  }
+
+  /**
+   * Плоский массив признаков из строк: `rows[i]` — начало вектора точки `i`, остальные признаки
+   * нули. Нужен там, где точки задаются руками, а не геномами: метрика и тай-брейк проверяются на
+   * числах, которые видно в самом тесте.
+   */
+  function featureRows(rows: readonly (readonly number[])[]): Int32Array {
+    const flat = new Int32Array(rows.length * NICHE_FEATURE_COUNT);
+    for (let i = 0; i < rows.length; i++) {
+      for (let f = 0; f < rows[i].length; f++) flat[i * NICHE_FEATURE_COUNT + f] = rows[i][f];
+    }
+    return flat;
+  }
+
+  /**
+   * Розыгрыш по заранее выписанному списку значений; `n` каждого обращения записывается в `seen`.
+   *
+   * Нужен там, где проверяется поведение АЛГОРИТМА, а не поток: зёрна k-means++ задаются числами,
+   * и заодно сверяется контракт D79 — сколько розыгрышей и по какому диапазону.
+   */
+  function scriptedRng(values: readonly number[], seen: number[] = []): Rng {
+    let at = 0;
+    return {
+      int: (n: number): number => {
+        seen.push(n);
+        if (at >= values.length) throw new RangeError(`scriptedRng: розыгрыш ${at + 1} сверх списка`);
+        return values[at++];
+      },
+      permille: (): number => 0,
+      chance: (): boolean => false,
+    };
+  }
+
+  it('ниши детерминированы: два прогона одного сида дают одинаковые niches и одинаковые центроиды', () => {
+    // Оба прогона идут по своей копии популяции и своему свежему потоку одного сида: разойтись они
+    // могут только внутри самого алгоритма — обходом `Map`, нестабильной сортировкой или лишним
+    // розыгрышем. Сравнение побитовое, а не «по кластерам»: id ниши едет в досье и на карты.
+    const budget = nicheBudget(4);
+    const first = testPopulation();
+    const second = testPopulation();
+    expect(Array.from(second.genomes)).toEqual(Array.from(first.genomes));
+
+    const a = assignNiches(testContent, first, null, budget, evoRng());
+    const b = assignNiches(testContent, second, null, budget, evoRng());
+
+    expect(Array.from(second.niches)).toEqual(Array.from(first.niches));
+    expect(Array.from(b.centroids)).toEqual(Array.from(a.centroids));
+    expect(b.newNiches).toEqual(a.newNiches);
+    // Разметка не вырождена: стартовая популяция мутирует по двум генам «Вспышки», и в ней есть
+    // больше одной линии — иначе тест был бы зелёным и на популяции клонов.
+    expect(nicheCount(first)).toBe(budget.nicheCount);
+  });
+
+  it('ниши детерминированы: популяция из двух явно разных штаммов даёт два непустых кластера', () => {
+    const pop = twoStrains(runnerGenome(), toughGenome());
+    const { centroids } = assignNiches(testContent, pop, null, nicheBudget(2), evoRng());
+
+    const runners = pop.niches[0];
+    const tough = pop.niches[pop.size / 2];
+    expect(runners).not.toBe(tough);
+    for (let slot = 0; slot < pop.size; slot++) {
+      expect(pop.niches[slot]).toBe(slot < pop.size / 2 ? runners : tough);
+    }
+    expect(nicheCount(pop)).toBe(2);
+
+    // Центроид «бегунов» стоит на верхней границе скорости, центроид «панцирных» — на дикой:
+    // кластеры не просто непусты, а собраны по тому признаку, которым штаммы и различаются.
+    expect(centroids[runners * NICHE_FEATURE_COUNT]).toBe(1000);
+    expect(centroids[tough * NICHE_FEATURE_COUNT]).toBe(285);
+  });
+
+  it('признаки нормируются на полный диапазон гена, а не остаются сырыми (D212)', () => {
+    const g = wildTypeGenome(testContent);
+    g[GENE.resist_kinetic] = toStorage(0.4, 1000);
+    g[GENE.resist_oxidative] = toStorage(0.8, 1000);
+    g[GENE.resist_signal] = toStorage(0.8, 1000);
+    g[GENE.tower_fear] = toStorage(1, 1000);
+    const f = nicheFeatures(testContent, g);
+
+    // Якоря D212 дословно: 0 → 0, 400 → 500, 800 → 1000 при диапазоне 0–0,8.
+    expect(f[2]).toBe(500);
+    expect(f[3]).toBe(1000);
+    expect(f[4]).toBe(0);
+    expect(f[7]).toBe(1000);
+    // Вес признака — единица у всех: стойкость на своём максимуме даёт ровно столько же, сколько
+    // `tower_fear` на своём. Сырое значение дало бы 800 против 1000, то есть вес 0,64.
+    expect(f[8]).toBe(f[3]);
+  });
+
+  it('speed нормируется формулой D95, а остальные делители берутся из диапазонов genes.json', () => {
+    const slow = wildTypeGenome(testContent);
+    slow[GENE.speed] = toStorage(0.6, 1000);
+    expect(nicheFeatures(testContent, slow)[0]).toBe(0);
+
+    const fast = wildTypeGenome(testContent);
+    fast[GENE.speed] = toStorage(2, 1000);
+    expect(nicheFeatures(testContent, fast)[0]).toBe(1000);
+
+    // Дикий тип: (1000 − 600) × 1000 / 1400 = 285 при единственном усечении в конце.
+    expect(nicheFeatures(testContent, wildTypeGenome(testContent))[0]).toBe(285);
+
+    const wide = wildTypeGenome(testContent);
+    wide[GENE.armor_shell] = 15; //                     диапазон 0–30, целочисленный ген
+    wide[GENE.regen] = toStorage(1, 1000); //           диапазон 0–4
+    wide[GENE.split_on_death] = 1; //                   диапазон 0–3
+    wide[GENE.latency] = toStorage(2.5, 1000); //       диапазон 0–5
+    const f = nicheFeatures(testContent, wide);
+    expect(f[5]).toBe(500);
+    expect(f[6]).toBe(250);
+    expect(f[12]).toBe(333);
+    expect(f[16]).toBe(500);
+  });
+
+  it('hp и size дают один составной признак: 17 признаков при 18 генах тела (D165, §8.9)', () => {
+    let bodyGenes = 0;
+    for (let i = 0; i < GENE_COUNT; i++) if (testContent.genes[i].phenotypeFeature) bodyGenes++;
+    expect(bodyGenes).toBe(NICHE_FEATURE_COUNT + 1);
+
+    const wild = wildTypeGenome(testContent);
+    expect(nicheFeatures(testContent, wild)).toHaveLength(NICHE_FEATURE_COUNT);
+    // `hp·size/6` у дикого типа: 1000 × 1000 / 6000 = 166.
+    expect(nicheFeatures(testContent, wild)[1]).toBe(166);
+
+    const heavy = wildTypeGenome(testContent);
+    heavy[GENE.hp] = toStorage(4, 1000);
+    expect(nicheFeatures(testContent, heavy)[1]).toBe(666);
+    // Второго признака у `size` нет: он живёт внутри первого и в одиночку вектор не двигает.
+    const big = wildTypeGenome(testContent);
+    big[GENE.size] = toStorage(2, 1000);
+    const changed = nicheFeatures(testContent, big);
+    const base = nicheFeatures(testContent, wild);
+    expect(changed[1]).toBe(333);
+    for (let i = 0; i < NICHE_FEATURE_COUNT; i++) if (i !== 1) expect(changed[i]).toBe(base[i]);
+  });
+
+  it('делитель составного признака — потолок правила 3, а на нём признак равен 1000 ‰ (§8.9, D212)', () => {
+    // Проверка ровно того прочтения, на котором стоит нормировка семнадцатого признака: шестёрка
+    // §8.9 — это не самостоятельное число формулы, а потолок правила 3 C5 (`hp × size ≤ 6,0`),
+    // то есть «свой максимум» признака по D212.
+    //
+    // Геном взят на верхних границах обоих генов: произведение 8,0 выше потолка, и полная
+    // нормализация уменьшает сначала `size` (C5, правило 3) — 6 000 000 / 4000 = 1500. Предел
+    // стоимости и потолок адаптации заданы заведомо недостижимыми: проверяется правило 3, а не они.
+    const heavy = wildTypeGenome(testContent);
+    heavy[GENE.hp] = toStorage(4, 1000);
+    heavy[GENE.size] = toStorage(2, 1000);
+    normalizeFull(testContent, heavy, { ceilingPermille: 1_000_000, maxCost: 1_000_000 });
+    expect(heavy[GENE.hp]).toBe(4000);
+    expect(heavy[GENE.size]).toBe(1500);
+
+    // Верх шкалы достигается и равен ровно 1000 ‰ — ось составного признака не длиннее осей
+    // остальных шестнадцати, то есть неявного веса масштабом координаты (D212) у него нет. Делитель
+    // 8 (произведение сырых диапазонов) дал бы здесь 750 ‰, нормировка с вычитанием минимума — 738.
+    expect(nicheFeatures(testContent, heavy)[1]).toBe(1000);
+
+    // Низ шкалы — 58 ‰, а не 0: нуля у составного признака нет, произведение не бывает меньше 0,35.
+    const light = wildTypeGenome(testContent);
+    light[GENE.hp] = toStorage(0.5, 1000);
+    light[GENE.size] = toStorage(0.7, 1000);
+    expect(nicheFeatures(testContent, light)[1]).toBe(58);
+  });
+
+  it('корзина ниши — min(7, trunc(x × 8 / 1000)): на 1000 ‰ седьмая, а не восьмая (D95)', () => {
+    const features = new Int32Array(NICHE_FEATURE_COUNT);
+    features[0] = 0;
+    features[1] = 124;
+    features[2] = 125;
+    features[3] = 875;
+    features[4] = 999;
+    features[5] = 1000;
+    const q = quantizeForNiche(features);
+    expect(Array.from(q.subarray(0, 6))).toEqual([0, 0, 1, 7, 7, 7]);
+    expect(q).toHaveLength(NICHE_FEATURE_COUNT);
+    expect(() => quantizeForNiche(new Int32Array(GENE_COUNT))).toThrow(/признак/);
+  });
+
+  it('квантований два, и они не взаимозаменяемы: 17 корзин ниши против 22 корзин внешности (D36)', () => {
+    const wild = wildTypeGenome(testContent);
+    expect(quantizeForNiche(nicheFeatures(testContent, wild))).toHaveLength(NICHE_FEATURE_COUNT);
+    expect(quantizeForVisual(wild)).toHaveLength(GENE_COUNT);
+  });
+
+  it('k-means++ тратит ровно k розыгрышей: int(n) на первый центроид и weightedPick на остальные (D79)', () => {
+    const pop = testPopulation();
+    const budget = nicheBudget(4);
+    const counted = countingRng(evoRng());
+    assignNiches(testContent, pop, null, budget, counted.rng);
+    expect(counted.counts).toEqual({ int: budget.nicheCount, permille: 0, chance: 0 });
+
+    // Число итераций на розыгрыши не влияет вовсе: тратит их только инициализация.
+    const other = countingRng(evoRng());
+    kmeans(populationFeatures(testContent, pop), 3, testContent.tuning.evolution.kmeansIterations * 2, other.rng);
+    expect(other.counts.int).toBe(3);
+  });
+
+  it('weightedPick тратит один int() и никогда не выбирает нулевой вес (D79, D209)', () => {
+    // Веса 0 / 5 / 0 / 4 — нулевой и на левой границе, и в середине ряда.
+    const cum = Int32Array.from([0, 5, 5, 9]);
+    const seen: number[] = [];
+    expect(weightedPick(intRng(0, seen), cum, 4)).toBe(1);
+    expect(weightedPick(intRng(4, seen), cum, 4)).toBe(1);
+    // Ровно на границе 5 нестрогое сравнение выбрало бы элемент 2 с нулевым весом.
+    expect(weightedPick(intRng(5, seen), cum, 4)).toBe(3);
+    expect(weightedPick(intRng(8, seen), cum, 4)).toBe(3);
+    expect(seen).toEqual([9, 9, 9, 9]);
+
+    // При нулевой сумме — равномерный `int(n)`, и розыгрыш всё равно ровно один (D79).
+    const zeros: number[] = [];
+    expect(weightedPick(intRng(2, zeros), Int32Array.from([0, 0, 0]), 3)).toBe(2);
+    expect(zeros).toEqual([3]);
+
+    // `n` — длина УЧАСТВУЮЩЕГО отрезка, а не всего ряда: сумма берётся из `cum[n − 1]`. Сегодня
+    // k-means++ всегда зовёт с `n === cum.length`, а T-0.3.7 (выборка из μ-элиты, §8.11) будет
+    // звать с более коротким `n`. Проверяется именно ДИАПАЗОН розыгрыша: сумма с конца всего ряда
+    // дала бы `int(900)` вместо `int(7)`, то есть другое обращение к потоку (D79).
+    const tail: number[] = [];
+    expect(weightedPick(intRng(6, tail), Int32Array.from([3, 7, 7, 900]), 2)).toBe(1);
+    expect(tail).toEqual([7]);
+  });
+
+  it('сопоставление ниш глобально жадное, а не последовательное по новым кластерам (D209)', () => {
+    // Прежние линии стоят в 0 и 100, новые кластеры — в 40 и 10. Расстояния: (N0,P0) = 1600,
+    // (N0,P1) = 3600, (N1,P0) = 100, (N1,P1) = 8100. Последовательный обход отдал бы N0 ближайший
+    // свободный P0, и N1 достался бы P1 — то есть [0, 1]. Глобальный выбор начинает с самой
+    // короткой пары (N1,P0) и даёт [1, 0].
+    const prev = centroidRows([0, 100]);
+    const next = centroidRows([40, 10]);
+    expect(Array.from(matchNiches(next, prev))).toEqual([1, 0]);
+
+    // Ничьих тай-брейк разрешает по ключу «прежний id, затем индекс нового кластера».
+    const tie = matchNiches(centroidRows([50, 50]), centroidRows([0, 100]));
+    expect(Array.from(tie)).toEqual([0, 1]);
+
+    // Первое поколение: прошлого нет, id раздаются по порядку кластеров.
+    expect(Array.from(matchNiches(centroidRows([7, 3, 9]), null))).toEqual([0, 1, 2]);
+  });
+
+  it('пустой кластер получает членство точки, а не только координаты (D209)', () => {
+    // Полностью одинаковая популяция — случай, который D209 требует проверить особо: все точки
+    // уходят в кластер 0 по тай-брейку «меньший индекс», остальные три кластера пусты.
+    const pop = clonePopulation(wildTypeGenome(testContent));
+    assignNiches(testContent, pop, null, nicheBudget(4), evoRng());
+
+    // Каждому пустому кластеру досталась СВОЯ точка — по одной, в порядке возрастания индекса
+    // (расстояния все нулевые, выигрывает меньший индекс). Точка меняет членство, поэтому ниша не
+    // схлопывается обратно на следующей итерации, и все четыре линии существуют.
+    expect(Array.from(pop.niches.subarray(0, 4))).toEqual([1, 2, 3, 0]);
+    expect(nicheCount(pop)).toBe(4);
+    let big = 0;
+    for (let slot = 0; slot < pop.size; slot++) if (pop.niches[slot] === 0) big++;
+    expect(big).toBe(pop.size - 3);
+  });
+
+  it('пустому кластеру достаётся самая ДАЛЁКАЯ от своего центроида точка, а не ближайшая (§8.9, D209)', () => {
+    // Правило §8.9 «пустой кластер получает точку с наибольшим расстоянием до своего центроида»
+    // на клонах не проверяется вовсе: там все расстояния нулевые, и обе ветки берут меньший индекс.
+    // Здесь пять точек по двум признакам, и правило решает исход.
+    //
+    // Зёрна заданы розыгрышами: c0 = точка 4 (1,1), c1 = точка 0 (0,0), c2 = точка 2 (0,2).
+    // Итерация 1: точка 1 (0,1) равноудалена от всех трёх (по 1) и по тай-брейку уходит в кластер 0,
+    // туда же точка 3 (1,0); разметка [1,0,2,0,0]. Центроид кластера 0 — усечённое среднее
+    // (2/3, 2/3) = (0,0) (§17.2), то есть СЛИВАЕТСЯ с центроидом кластера 1.
+    // Итерация 2: при равных расстояниях выигрывает меньший индекс, кластер 1 пустеет. Донорами
+    // могут быть четыре точки кластера 0, расстояния до (0,0): точка 0 — 0, точки 1 и 3 — по 1,
+    // точка 4 — 2. Канон отдаёт точку 4, и центроид кластера 1 становится (1,1) — линия снова
+    // отделена. Ближайшая точка (нулевое расстояние) оставила бы кластеру 1 центроид (0,0), слитый
+    // с нулевым, и на следующем поколении ниша схлопнулась бы обратно — то, ради чего принят D209.
+    const features = featureRows([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+      [1, 0],
+      [1, 1],
+    ]);
+    const seen: number[] = [];
+    const { assign, centroids } = kmeans(
+      features,
+      3,
+      testContent.tuning.evolution.kmeansIterations,
+      scriptedRng([4, 0, 1], seen),
+    );
+    expect(seen).toEqual([5, 6, 4]); // контракт D79: размер популяции, затем две кумулятивные суммы
+    // Правило «ближайшая» дало бы [1, 0, 2, 0, 0] и центроид кластера 1 в (0,0).
+    expect(Array.from(assign)).toEqual([0, 0, 2, 0, 1]);
+    expect(centroids[0 * NICHE_FEATURE_COUNT]).toBe(0);
+    expect(centroids[0 * NICHE_FEATURE_COUNT + 1]).toBe(0);
+    expect(centroids[1 * NICHE_FEATURE_COUNT]).toBe(1);
+    expect(centroids[1 * NICHE_FEATURE_COUNT + 1]).toBe(1);
+    expect(centroids[2 * NICHE_FEATURE_COUNT]).toBe(0);
+    expect(centroids[2 * NICHE_FEATURE_COUNT + 1]).toBe(2);
+  });
+
+  it('различных векторов меньше, чем кластеров: донор пустого кластера остаётся непустым (D209)', () => {
+    // Второй случай, который D209 требует проверить особо (первый — полностью одинаковая
+    // популяция): различных векторов два, кластеров три. Третьему зерну взяться неоткуда —
+    // кумулятивная сумма после двух центроидов равна нулю, и k-means++ переходит на равномерный
+    // розыгрыш, который выдаёт дубль координат.
+    //
+    // Зёрна: c0 = точка 0 [5], c1 = точка 1 [0], c2 = точка 2 [0] (дубль c1). Точки 1 и 2 уходят в
+    // кластер 1 по тай-брейку, кластер 2 пуст. Донор обязан содержать больше одной точки, поэтому
+    // единственный кандидат — кластер 1, и из двух его точек (обе на расстоянии 0) выигрывает
+    // меньший индекс. Итог — три непустых кластера.
+    //
+    // Без условия «донор обязан остаться непустым» пустой кластер забрал бы единственную точку
+    // кластера 0 и опустошил бы его: `centroidsOf` выдал бы кластеру 0 нулевую строку, ниша исчезла
+    // бы, а стабильный id линии на следующем поколении переехал.
+    const seen: number[] = [];
+    const { assign, centroids } = kmeans(
+      featureRows([[5], [0], [0]]),
+      3,
+      testContent.tuning.evolution.kmeansIterations,
+      scriptedRng([0, 0, 2], seen),
+    );
+    expect(seen).toEqual([3, 50, 3]); // третий розыгрыш — равномерный по числу точек: сумма нулевая
+    expect(Array.from(assign)).toEqual([0, 2, 1]);
+    expect([0, 1, 2].map((c) => centroids[c * NICHE_FEATURE_COUNT])).toEqual([5, 0, 0]);
+  });
+
+  it('кумулятивная сумма k-means++ набирается по возрастанию слота (§17.2, D79)', () => {
+    // Порядок обхода точек — не деталь цикла: он решает, КАКАЯ точка станет очередным центроидом,
+    // а с ней едут разметка ниш, стабильные id линий, квоты §8.7 и доли состава §8.11. Счётчиком
+    // розыгрышей это не ловится — диапазоны обращений к потоку у обоих порядков одинаковы.
+    //
+    // Три точки по одной оси: 0, 10, 1000. Первый центроид — точка 0. Квадраты расстояний 0, 100,
+    // 1 000 000; кумулятивная сумма по возрастанию слота — [0, 100, 1000100], и розыгрыш 50 берёт
+    // первый индекс со строго большей суммой, то есть точку 1. Обход по убыванию дал бы
+    // [1000000, 1000100, 1000100] и на том же розыгрыше — точку 2, а с ней разметку [0, 0, 1] и
+    // центроиды 5 и 1000.
+    //
+    // Итерация здесь одна намеренно: на восьми обе разметки сходятся к одной, и перестановка
+    // перестаёт быть видимой — а поколение она всё равно разводит, потому что центроиды поколения
+    // едут в следующее (грабля карточки).
+    const seen: number[] = [];
+    const { assign, centroids } = kmeans(featureRows([[0], [10], [1000]]), 2, 1, scriptedRng([0, 50], seen));
+    expect(seen).toEqual([3, 1000100]);
+    expect(Array.from(assign)).toEqual([0, 1, 1]);
+    expect([0, 1].map((c) => centroids[c * NICHE_FEATURE_COUNT])).toEqual([0, 505]);
+  });
+
+  it('центроиды прошлого поколения восстанавливаются из genomes и niches без нового поля (D209)', () => {
+    // Грабля карточки: центроидов не хранит ни `Population`, ни формат реплея. Работает это ровно
+    // потому, что цикл k-means заканчивается пересчётом центроидов — иначе возвращённые центроиды
+    // отвечали бы разметке предыдущей итерации, и восстановленные разошлись бы с ними.
+    const pop = testPopulation();
+    const budget = nicheBudget(4);
+    const { centroids } = assignNiches(testContent, pop, null, budget, evoRng());
+
+    const restored = centroidsOf(populationFeatures(testContent, pop), pop.niches, budget.nicheCount);
+    expect(Array.from(restored)).toEqual(Array.from(centroids));
+
+    // Проверка выше сошедшуюся разметку не различает: после восьми итераций центроиды уже не
+    // двигаются, и пересчёт в начале итерации дал бы тот же ответ. Поэтому то же свойство
+    // проверяется на ОДНОЙ итерации, где разметка ещё не сошлась: вернуть она обязана центроиды
+    // своей же разметки, а не разыгранные k-means++ зёрна.
+    const features = populationFeatures(testContent, pop);
+    const single = kmeans(features, budget.nicheCount, 1, evoRng());
+    expect(Array.from(single.centroids)).toEqual(Array.from(centroidsOf(features, single.assign, budget.nicheCount)));
+  });
+
+  it('id ниши переживает поколение: штамм сохраняет прежний id при другом порядке слотов (§8.9)', () => {
+    const budget = nicheBudget(2);
+    const first = twoStrains(runnerGenome(), toughGenome());
+    const gen1 = assignNiches(testContent, first, null, budget, evoRng());
+    const runnerId = first.niches[0];
+    const toughId = first.niches[first.size / 2];
+    expect(gen1.newNiches).toEqual([0, 1]);
+
+    // Второе поколение: те же два штамма, но переставленные местами, — номера кластеров k-means
+    // зависят от порядка точек и розыгрыша, а стабильный id обязан следовать за штаммом.
+    const second = twoStrains(toughGenome(), runnerGenome());
+    const gen2 = assignNiches(testContent, second, gen1.centroids, budget, evoRng(GENERATION + 1));
+    expect(second.niches[0]).toBe(toughId);
+    expect(second.niches[second.size / 2]).toBe(runnerId);
+    // Новых линий нет: оба кластера сопоставлены с прошлым поколением.
+    expect(gen2.newNiches).toEqual([]);
+    // Возвращённые центроиды снова индексированы стабильным id, поэтому их можно передать дальше.
+    expect(gen2.centroids[runnerId * NICHE_FEATURE_COUNT]).toBe(1000);
+    expect(gen2.centroids[toughId * NICHE_FEATURE_COUNT]).toBe(285);
+  });
+
+  it('число ниш берётся из budget.nicheCount, а не из разметки (D209)', () => {
+    for (const k of [3, 4, 5]) {
+      const pop = testPopulation();
+      const { centroids } = assignNiches(testContent, pop, null, nicheBudget(k), evoRng());
+      expect(centroids).toHaveLength(k * NICHE_FEATURE_COUNT);
+      expect(nicheCount(pop)).toBe(k);
+      for (let slot = 0; slot < pop.size; slot++) expect(pop.niches[slot]).toBeLessThan(k);
+    }
+  });
+
+  it('прошлые центроиды другого числа ниш отвергаются, а не режутся молча (D209)', () => {
+    const pop = testPopulation();
+    const prev = assignNiches(testContent, pop, null, nicheBudget(4), evoRng()).centroids;
+    expect(() => assignNiches(testContent, testPopulation(), prev, nicheBudget(3), evoRng())).toThrow(/nicheCount/);
+    expect(() => kmeans(populationFeatures(testContent, pop), pop.size + 1, 8, evoRng())).toThrow(/k =/);
+    expect(() => kmeans(populationFeatures(testContent, pop), 4, 0, evoRng())).toThrow(/итерац/);
+  });
+
+  it('nicheCount считает различные id разметки и не заменяет собой k отбора (D209)', () => {
+    const pop = emptyPopulation(GENERATION);
+    for (let slot = 0; slot < pop.size; slot++) pop.niches[slot] = slot < 10 ? 0 : 2;
+    expect(nicheCount(pop)).toBe(2);
+  });
+
+  it('порядок 17 признаков — порядок §8.9: каждый признак опознаётся своим значением', () => {
+    // Порядок вектора — часть контракта, и проверяется он единственным способом, который ловит
+    // перестановку: каждому признаку задано СВОЁ различимое значение. Прежняя проверка сравнивала
+    // признаки друг с другом на диком типе, где шесть из них равны нулю, а два — тысяче, и
+    // перестановка `decoy` с `swarm` или `resist_signal` с `tower_fear` проходила мимо неё.
+    // Цена перестановки — не арифметика: D115 берёт имя линии по ИНДЕКСУ признака с максимальным
+    // отклонением, то есть тихая перестановка переименовала бы линии.
+    const g = wildTypeGenome(testContent);
+    g[GENE.speed] = toStorage(0.74, 1000); //            (740 − 600) × 1000 / 1400 = 100
+    g[GENE.hp] = toStorage(1.5, 1000); //                1500 × 1200 / 6000 = 300
+    g[GENE.size] = toStorage(1.2, 1000);
+    g[GENE.resist_kinetic] = toStorage(0.32, 1000); //   × 1000 / 800 = 400
+    g[GENE.resist_oxidative] = toStorage(0.4, 1000); //  × 1000 / 800 = 500
+    g[GENE.resist_enzymatic] = toStorage(0.48, 1000); // × 1000 / 800 = 600
+    g[GENE.armor_shell] = 21; //                        × 1000 / 30  = 700
+    g[GENE.regen] = toStorage(3.2, 1000); //            × 1000 / 4000 = 800
+    g[GENE.resist_signal] = toStorage(0.6, 1000); //    × 1000 / 800 = 750
+    g[GENE.tower_fear] = toStorage(0.65, 1000); //      диапазон 0–1
+    g[GENE.decoy] = toStorage(0.55, 1000);
+    g[GENE.swarm] = toStorage(0.45, 1000);
+    g[GENE.burrow] = toStorage(0.35, 1000);
+    g[GENE.split_on_death] = 1; //                      × 1000 / 3 = 333
+    g[GENE.camouflage] = toStorage(0.25, 1000);
+    g[GENE.spores] = toStorage(0.15, 1000);
+    g[GENE.toxin] = toStorage(0.05, 1000);
+    g[GENE.latency] = toStorage(4.5, 1000); //          × 1000 / 5000 = 900
+
+    // Семнадцать различных чисел: любая перестановка любых двух признаков красит тест.
+    expect(Array.from(nicheFeatures(testContent, g))).toEqual([
+      100, 300, 400, 500, 600, 700, 800, 750, 650, 550, 450, 350, 333, 250, 150, 50, 900,
+    ]);
+  });
+
+  it('расстояние — сумма КВАДРАТОВ разностей, а не сумма модулей (§8.9)', () => {
+    // Метрика — не косметика: от неё зависит само разбиение на ниши, а значит id линий, квоты
+    // отбора §8.7 и доли состава §8.11. Пример подобран так, что две метрики дают РАЗНЫЙ ответ:
+    // пара (N0,P0) — разности (60, 0): квадратов 3600, модулей 60;
+    // пара (N1,P0) — разности (40, 40): квадратов 3200, модулей 80.
+    // По квадратам первой разбирается (N1,P0), и N1 получает id 0; по модулям — (N0,P0).
+    const prev = featureRows([
+      [0, 0],
+      [1000, 1000],
+    ]);
+    const next = featureRows([
+      [60, 0],
+      [40, 40],
+    ]);
+    expect(Array.from(matchNiches(next, prev))).toEqual([1, 0]);
+  });
+
+  it('у признаков нет весов, и в расстояние входят все семнадцать (D212, §8.9)', () => {
+    // Семнадцать новых кластеров, у каждого отклонение 100 ‰ по СВОЕМУ признаку, и один прежний
+    // центроид в нуле. При равном весе всех признаков расстояния равны, и жадный выбор пар
+    // разрешает ничью тай-брейком «меньший индекс кластера» — id 0 достаётся кластеру 0, остальные
+    // получают свободные id по порядку.
+    //
+    // Тест ловит сразу два запрета. (1) Вектор весов D212 запрещает: с весами расстояния перестают
+    // быть равными, и id 0 уезжает к признаку с наименьшим весом. (2) Выпадение любого признака из
+    // цикла: у его кластера расстояние стало бы нулевым, и id 0 достался бы ему — в частности,
+    // семнадцатый признак `latency` из суммы выбросить нельзя.
+    const rows: number[][] = [];
+    for (let f = 0; f < NICHE_FEATURE_COUNT; f++) {
+      const row = new Array<number>(NICHE_FEATURE_COUNT).fill(0);
+      row[f] = 100;
+      rows.push(row);
+    }
+    const expected = Array.from({ length: NICHE_FEATURE_COUNT }, (_unused, i) => i);
+    const prevAtZero = featureRows([[0]]); // единственный прежний центроид — начало координат
+    expect(Array.from(matchNiches(featureRows(rows), prevAtZero))).toEqual(expected);
+  });
+
+  it('при равных расстояниях побеждает меньший индекс кластера, в том числе среди кластеров ≥ 1 (§8.9)', () => {
+    // Четыре точки по одной оси: 100 — ровно посередине между 0 и 200, и далёкая 5000. Зёрна
+    // k-means++ заданы розыгрышами явно, поэтому кластеры 1 и 2 встают в 0 и 200, а кластер 0 —
+    // в 5000: ничья, в которой кластер 0 НЕ участвует. Прежняя проверка ловила тай-брейк только
+    // на клонах, где в ничьей всегда был кластер 0, и обход по убыванию проходил мимо неё.
+    const features = featureRows([[100], [0], [200], [5000]]);
+    const seen: number[] = [];
+    const { assign } = kmeans(
+      features,
+      3,
+      testContent.tuning.evolution.kmeansIterations,
+      scriptedRng([3, 24010000, 10000], seen),
+    );
+    // Диапазоны розыгрышей — тот же контракт D79: размер популяции, затем две кумулятивные суммы.
+    expect(seen).toEqual([4, 72050000, 50000]);
+    // Точка 100 равноудалена от кластеров 1 и 2 (по 10000) и уходит в 1. Обход по убыванию отдал
+    // бы её кластеру 2 и дал бы [2, 1, 2, 0].
+    expect(Array.from(assign)).toEqual([1, 1, 2, 0]);
+  });
+
+  it('число итераций Ллойда берётся из ручки evolution.kmeansIterations, а не из литерала (§8.9, §18.5)', () => {
+    const budget = nicheBudget(4);
+    const features = populationFeatures(testContent, testPopulation());
+
+    const tuned = testPopulation();
+    assignNiches(testContent, tuned, null, budget, evoRng());
+    const iterations = testContent.tuning.evolution.kmeansIterations;
+    expect(Array.from(tuned.niches)).toEqual(
+      Array.from(kmeans(features, budget.nicheCount, iterations, evoRng()).assign),
+    );
+
+    // Сдвиг ручки двигает разметку: ручка действительно читается, а не подменена литералом. На
+    // первом поколении `matchNiches` раздаёт id по порядку кластеров, поэтому `niches` — это и
+    // есть `assign`, и сравнивать можно напрямую.
+    const oneIteration = contentWithTuning((t) => {
+      t.evolution.kmeansIterations = 1;
+    });
+    const single = testPopulation();
+    assignNiches(oneIteration, single, null, budget, evoRng());
+    expect(Array.from(single.niches)).toEqual(Array.from(kmeans(features, budget.nicheCount, 1, evoRng()).assign));
+    // …и одна итерация сходится не туда, куда восемь, — то есть закреплён и сам счётчик цикла.
+    expect(Array.from(single.niches)).not.toEqual(Array.from(tuned.niches));
+  });
+
+  it('центроид — усечённое среднее, и режим округления закреплён числом (§17.2)', () => {
+    // Две точки в одном кластере, признак 0 равен 0 и 5: среднее 2,5. Усечение даёт 2, округление
+    // «половина вверх» дало бы 3. Тест восстановления центроидов этой разницы не видит — обе его
+    // стороны считает одна и та же функция.
+    //
+    // ⚠ §8.9 режима округления для центроида не задаёт вовсе; здесь стоит `Math.trunc` правила
+    // §17.2 «деление только `Math.trunc(a / b)`», и это прочтение вынесено вопросом владельцу, а
+    // не выбрано молча. Ответ меняет одну строку `centroidsOf` и это число.
+    const centroids = centroidsOf(featureRows([[0], [5]]), Uint8Array.from([0, 0]), 1);
+    expect(centroids[0]).toBe(2);
+  });
+});

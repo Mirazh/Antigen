@@ -17,12 +17,13 @@ export {
   hashWaveEnd,
 } from './hash/fnv';
 
-// rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`. `streamSeed` и
+// rng — T-0.1.4. `weightedPick` дописала T-0.3.5 в тот же `rng/helpers`: весь контракт числа
+// розыгрышей D79 лежит в одном месте, и T-0.3.7 зовёт ту же функцию. `streamSeed` и
 // `seedStream` — две половины `stream()`, разведённые T-0.3.4: числовой сид потока считается в
 // одном месте (D207), а генератор из готового сида собирается в одном месте (D174).
 export type { Rng } from './rng/sfc32';
 export { Sfc32, seedStream, splitmix32, stream, streamSeed } from './rng/sfc32';
-export { pickDistinct, signedPermille } from './rng/helpers';
+export { pickDistinct, signedPermille, weightedPick } from './rng/helpers';
 
 // math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
@@ -96,7 +97,8 @@ export {
 } from './content/index';
 
 // genome — T-0.2.2; нормализацию дописала T-0.3.2, квантование ниш (`nicheFeatures`,
-// `quantizeForNiche`) допишет T-0.3.5 в тот же `quantize.ts`.
+// `quantizeForNiche`) дописала T-0.3.5 в тот же `quantize.ts` (D36: два квантования с разными
+// именами, потому что одно имя на две функции разошлось бы по хэшу).
 export type { GeneName, GeneTables, Genome } from './genome/genome';
 // `GENE_RANGE` и `GENE_INT` отдельными именами не экспортируются: это поля `ContentIndex`
 // (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
@@ -110,7 +112,7 @@ export {
   genomeCost,
   leakDamage,
 } from './genome/phenotype';
-export { quantizeForVisual, visualKey } from './genome/quantize';
+export { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual, visualKey } from './genome/quantize';
 // genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
 // `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
 // вернулся шаг починки D131; правило 8 при этом действует только в `normalizeFull` (так его
@@ -128,6 +130,12 @@ export type { Fitness } from './evolve/fitness';
 export { UNEVALUATED, fitnessScale, scoreFitness } from './evolve/fitness';
 export type { MutationBudget, Population } from './evolve/population';
 export { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from './evolve/population';
+// evolve/kmeans — T-0.3.5: ниши, k-means++ и стабильные id линий. `populationFeatures` наружу
+// выведена ради граблей карточки: прошлые центроиды не хранит ни `Population`, ни реплей, и
+// восстанавливаются они как `centroidsOf(populationFeatures(content, prev), prev.niches, k)` —
+// второй такой цикл у вызывающей стороны был бы второй копией раскладки точки. `nicheCount` —
+// наблюдение о разметке: число ниш отбора берётся из `budget.nicheCount` (D209).
+export { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationFeatures } from './evolve/kmeans';
 // evolve/evaluate — T-0.3.4: оценка популяции симуляцией. `evalBiomass` и `evalMaxCost` наружу
 // выведены потому, что `B_eval` нужен и оценке, и пределу стоимости нормализации (D202), а второй
 // счёт того же числа разошёлся бы с первым. `restoreEvalBudget` (T-0.10.1) зовёт `evalSeeds`.
