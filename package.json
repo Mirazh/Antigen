@@ -12,6 +12,7 @@
     "lint:rules": "eslint --no-ignore tools/lint-fixtures/core-forbidden.ts",
     "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "test:slow": "vitest run --config vitest.slow.config.ts",
     "e2e": "playwright test",
     "sim-cli": "tsx packages/sim-cli/src/index.ts"
   },

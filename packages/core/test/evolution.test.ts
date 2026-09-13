@@ -80,10 +80,13 @@ import type { GenomeLimits } from '../src/genome/normalize';
 import { ceiling, normalizeFull } from '../src/genome/normalize';
 import { creatureCost } from '../src/genome/phenotype';
 import { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual } from '../src/genome/quantize';
+import { canPlace } from '../src/grid/can-place';
+import { CellType, makeGrid } from '../src/grid/grid';
 import { hash64lite } from '../src/hash/fnv';
 import { weightedPick } from '../src/rng/helpers';
 import type { Rng } from '../src/rng/sfc32';
 import { Sfc32, splitmix32, stream, streamSeed } from '../src/rng/sfc32';
+import { EVENT_STRIDE, EventType } from '../src/sim/events';
 import type { BarrierInstance, Layout } from '../src/sim/layout';
 import type { WaveResult } from '../src/sim/simulate';
 import { simulateWave, simulateWaveOnStream } from '../src/sim/simulate';
@@ -91,7 +94,32 @@ import type { GroupTelemetry } from '../src/sim/telemetry';
 import { emptyTelemetry, lifetimeNormTicks } from '../src/sim/telemetry';
 import type { MutationCard, WaveGroup, WaveSpec } from '../src/sim/wave-spec';
 
-import { testBiome, testContent, testLayout } from './fixtures/wave';
+import type { FrozenGeneration, Transition } from './fixtures/evolution-line';
+import {
+  CALIBRATION_STREAM,
+  CONTROL_RUNS,
+  CONTROL_STREAM,
+  FIRST_PIPELINE_GENERATION,
+  GENERATIONS,
+  HARNESS_SEED,
+  SEED_POPULATION_GENERATION,
+  calibrationSeeds,
+  checkFrozen,
+  controlSeeds,
+  freezeGeneration,
+  harnessSeed,
+  initialLinePopulation,
+  initialLinePopulationOnStream,
+  layoutSignature,
+  linePermille,
+  meanPaired,
+  median,
+  populationSignature,
+  positiveCount,
+  spread,
+  staticLayout,
+} from './fixtures/evolution-line';
+import { TEST_BIOME, testBiome, testContent, testLayout } from './fixtures/wave';
 
 /** Сид забега тестов: любое целое, лишь бы одно на весь файл — от него считаются оценочные сиды. */
 const MASTER_SEED = 20260910;
@@ -3795,5 +3823,217 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
 
     expect(result.waveSpec.biomassBudget).toBe(biomassDiff(tuning, TARGET_WAVE, difficulty));
     expect(result.waveSpec.biomassBudget).not.toBe(biomass(tuning, TARGET_WAVE));
+  });
+});
+
+/**
+ * T-0.3.9 · быстрая половина оснастки критерия дня 3 (D211, D214).
+ *
+ * Сам критерий — два теста в `packages/core/test/evolution-property.slow.ts`: тридцать два забега по
+ * двенадцать поколений, минуты работы, и в обычный `pnpm test` они не входят («Грабли» карточки).
+ * Здесь стоит то, что этими двумя тестами НЕ проверяется и потому проходило бы молча: оба их порога
+ * сравнивают число с числом и с огромным запасом (0 ‰ против 50 ‰ и ≈740 ‰ против 300 ‰), а значит
+ * всё, что не переворачивает знак этих неравенств, приёмка не замечает — подменённая единица
+ * утечки, подменённая медиана, подменённая деривация сидов, ослабленная на башню расстановка,
+ * стартовая популяция на потоке поколения 1 и «замороженный» снимок, который на самом деле ссылка.
+ *
+ * Все проверки блока быстрые: ни одна не гоняет ни одного поколения оценки. Самая дорогая из них —
+ * одна волна дикого типа на эталонной расстановке, чтобы сверить единицу утечки с той, которую
+ * ядро пишет в журнал событий.
+ */
+describe('T-0.3.9 · оснастка свойства эволюции', () => {
+  it('T-0.3.9 · утечка линии измеряется в промилле §18.2 — той же величиной, что ядро пишет в WAVE_END', () => {
+    // Волна с НЕНУЛЕВОЙ утечкой обязательна: при нулевой утечке любой делитель даёт ноль, и
+    // проверка была бы слепа ровно к тому, ради чего стоит.
+    const wave = 2;
+    const spec = wildTypeWave(
+      testContent,
+      testBiome,
+      biomassDiff(testContent.tuning, wave, 'outbreak'),
+      stream(MASTER_SEED, 'compose', wave),
+    );
+    const result = simulateWave(testContent, testLayout(), spec, 11);
+    expect(result.spawnedBiomass).toBe(150);
+    expect(result.leakedBiomass).toBe(100);
+
+    // Утечка записи `WAVE_END` (§17.5: поле `a` — «утечка в промилле») — это число самого ядра.
+    let written = -1;
+    for (let at = 0; at + EVENT_STRIDE <= result.events.length; at += EVENT_STRIDE) {
+      if (result.events[at + 1] === EventType.WAVE_END) written = result.events[at + 4];
+    }
+    expect(written).toBe(666);
+    expect(linePermille(result.leakedBiomass, result.spawnedBiomass)).toBe(written);
+
+    // Единица §18.2 поштучно: 1000 ‰ = 100 %, деление усечением (§17.2), пустая волна — ноль.
+    expect(linePermille(1, 2)).toBe(500);
+    expect(linePermille(2, 3)).toBe(666);
+    expect(linePermille(100, 100)).toBe(1000);
+    expect(linePermille(0, 100)).toBe(0);
+    expect(linePermille(7, 0)).toBe(0);
+    // Больше 100 % утечки не бывает: утёкшая биомасса — часть выпущенной.
+    expect(() => linePermille(2, 1)).toThrow(/вне 0…1000/);
+  });
+
+  it('T-0.3.9 · медиана линии — нижняя из двух средних, по числовому порядку и не среднее', () => {
+    // Нижняя из двух средних при чётной длине: верхняя даёт другое число приёмки.
+    expect(median([1, 2, 3, 4])).toBe(2);
+    expect(median([0, 10])).toBe(0);
+    // Не среднее арифметическое: у этой выборки среднее 25, медиана 0 (D211 требует медиану).
+    expect(median([0, 0, 0, 100])).toBe(0);
+    // Сравнение числовое, а не лексикографическое: сортировка по умолчанию дала бы 2 (§17.2).
+    expect(median([2, 10, 3])).toBe(3);
+    expect(median([-40, -5, 1])).toBe(-5);
+    expect(median([7])).toBe(7);
+    expect(() => median([])).toThrow();
+
+    expect(spread([3, -2, 7])).toEqual({ min: -2, max: 7 });
+    // Положительный эффект — СТРОГО больше нуля: ноль означает «эффекта нет», а не улучшение.
+    expect(positiveCount([-1, 0, 1])).toBe(1);
+    expect(positiveCount([0, 0, 0])).toBe(0);
+  });
+
+  it('T-0.3.9 · эффект забега — ПАРНАЯ разница по переходам, а не разность медиан веток (D214)', () => {
+    const transitions: Transition[] = [
+      { wave: 2, biomassBudget: 158, adaptivePermille: 10, controlPermille: 0, diffPermille: 10 },
+      { wave: 3, biomassBudget: 190, adaptivePermille: 0, controlPermille: 100, diffPermille: -100 },
+    ];
+    // Парная: trunc((10 + (−100)) / 2) = −45.
+    expect(meanPaired(transitions)).toBe(-45);
+    // Непарная разность медиан на той же паре даёт 0 — то есть «эффекта нет» там, где он −45 ‰.
+    const adaptive = transitions.map((t) => t.adaptivePermille);
+    const control = transitions.map((t) => t.controlPermille);
+    expect(median(adaptive) - median(control)).toBe(0);
+
+    expect(meanPaired([])).toBe(0);
+    // Разница обязана быть разницей своих же веток: иначе «парность» держалась бы на комментарии.
+    expect(() => meanPaired([{ ...transitions[0], diffPermille: 11 }])).toThrow(/парным/);
+  });
+
+  it('T-0.3.9 · сиды забегов заранее зафиксированы: чистая функция номера, наборы не пересекаются', () => {
+    const calibration = calibrationSeeds(CONTROL_RUNS);
+    const control = controlSeeds(CONTROL_RUNS);
+
+    // «Заранее зафиксированные сиды» D211 — это адресуемость по номеру: сид забега 17 называется, не
+    // разыграв предыдущие шестнадцать. Очередное значение общего генератора это свойство теряет.
+    for (let i = 0; i < CONTROL_RUNS; i++) {
+      expect(calibration[i]).toBe(harnessSeed(CALIBRATION_STREAM, i));
+      expect(control[i]).toBe(harnessSeed(CONTROL_STREAM, i));
+    }
+    expect(harnessSeed(CONTROL_STREAM, 0)).toBe(streamSeed(HARNESS_SEED, CONTROL_STREAM, 0));
+    // Размер набора сида не меняет.
+    expect(calibrationSeeds(4)).toEqual(calibration.slice(0, 4));
+    // Контроль — held-out: пересечения с набором калибровки нет ни в одном забеге (D211).
+    for (const seed of control) expect(calibration).not.toContain(seed);
+    // Корень заморожен вместе с калибровкой: его смена сменила бы оба набора разом.
+    expect(HARNESS_SEED).toBe(20260913);
+    // Объём и длина линии — из §17.9 («за 12 поколений») и D211 («тридцать два запуска»).
+    expect(GENERATIONS).toBe(12);
+    expect(CONTROL_RUNS).toBe(32);
+  });
+
+  it('T-0.3.9 · замороженная расстановка: восемь башен на 920 АТФ, все клетки проходят canPlace', () => {
+    const layout = staticLayout();
+    expect(layout.biome).toBe(TEST_BIOME);
+    expect(layout.barriers).toHaveLength(0);
+    expect(layout.zones).toHaveLength(0);
+
+    // Содержимое фикстуры выписано целиком: это главный артефакт D211, и ослабление её на одну
+    // башню проходит оба порога медленной приёмки незамеченным.
+    expect(layout.towers.map((t) => [t.id, t.type, t.x, t.y, t.priority, t.a, t.b])).toEqual([
+      [0, 'tower:macrophage', 7, 3, 'first', 0, 0],
+      [1, 'tower:complement', 15, 3, 'highest_hp', 0, 0],
+      [2, 'tower:macrophage', 7, 12, 'first', 0, 0],
+      [3, 'tower:complement', 15, 12, 'highest_hp', 0, 0],
+      [4, 'tower:macrophage', 19, 6, 'first', 0, 0],
+      [5, 'tower:macrophage', 19, 9, 'first', 0, 0],
+      [6, 'tower:neutrophil', 19, 3, 'most_grouped', 0, 0],
+      [7, 'tower:neutrophil', 9, 12, 'most_grouped', 0, 0],
+    ]);
+
+    // Расстановка выглядит так, как если бы игрок купил восемь башен и ничего не улучшал (§6.2, C8):
+    // 4 × 100 + 2 × 140 + 2 × 120 = 920 АТФ.
+    let cost = 0;
+    for (const tower of layout.towers) {
+      const data = testContent.towers[tower.type];
+      if (data === undefined) throw new Error(`башня «${tower.type}» не найдена в контенте`);
+      expect(tower.invested).toBe(data.cost);
+      expect(tower.hp).toBe(data.hp);
+      expect(tower.disabledTicks).toBe(0);
+      cost += tower.invested;
+    }
+    expect(cost).toBe(920);
+
+    // Все восемь клеток проходят `canPlace` (§5.2): фикстура, которую нельзя построить в игре, не
+    // мерила бы ничего. Клетка помечается сразу — восьмая проверяется на сетке с семью башнями.
+    const grid = makeGrid(testBiome);
+    for (const tower of layout.towers) {
+      const cell = tower.y * grid.width + tower.x;
+      expect(grid.cells[cell]).toBe(CellType.buildable);
+      expect(canPlace(grid, cell)).toBe(true);
+      grid.cells[cell] = CellType.tower;
+    }
+
+    // Свой экземпляр на вызов: `Layout` изменяем (D119), общий связал бы тридцать два забега.
+    const second = staticLayout();
+    expect(second).not.toBe(layout);
+    expect(second.towers[0]).not.toBe(layout.towers[0]);
+    expect(second).toEqual(layout);
+  });
+
+  it('T-0.3.9 · подпись расстановки различает ветки пары: башня, клетка и приоритет входят в неё', () => {
+    const layout = staticLayout();
+    expect(layoutSignature(staticLayout())).toBe(layoutSignature(layout));
+
+    const weaker = staticLayout();
+    weaker.towers.pop();
+    expect(layoutSignature(weaker)).not.toBe(layoutSignature(layout));
+
+    const moved = staticLayout();
+    moved.towers[0].x += 1;
+    expect(layoutSignature(moved)).not.toBe(layoutSignature(layout));
+
+    const reprioritised = staticLayout();
+    reprioritised.towers[0].priority = 'last';
+    expect(layoutSignature(reprioritised)).not.toBe(layoutSignature(layout));
+
+    const other = staticLayout();
+    other.towers[0].type = 'tower:neutrophil';
+    expect(layoutSignature(other)).not.toBe(layoutSignature(layout));
+  });
+
+  it('T-0.3.9 · снимок E(g−1) — копия, а не ссылка: k-means следующего поколения его не переразмечает', () => {
+    const live = initialLinePopulation(MASTER_SEED);
+    for (let slot = 0; slot < live.size; slot++) live.niches[slot] = slot % 4;
+
+    const frozen = freezeGeneration(live, []);
+    expect(frozen.generation).toBe(live.generation);
+
+    // Это и делает `assignNiches` следующего поколения: переписывает `niches` во всех 64 слотах.
+    for (let slot = 0; slot < live.size; slot++) live.niches[slot] = (slot + 1) % 4;
+    for (let slot = 0; slot < live.size; slot++) expect(frozen.population.niches[slot]).toBe(slot % 4);
+    expect(() => checkFrozen(frozen)).not.toThrow();
+
+    // Ссылка вместо копии — ровно та ошибка, ради которой стоит подпись: `composeWave` раздаёт
+    // бюджет волны по нишам (§8.11), и контроль собрался бы по нишам ТЕКУЩЕГО поколения.
+    const alias: FrozenGeneration = {
+      generation: live.generation,
+      population: live,
+      fitness: [],
+      signature: populationSignature(live),
+    };
+    live.niches[0] = (live.niches[0] + 1) % 4;
+    expect(() => checkFrozen(alias)).toThrow(/снимок поколения/);
+  });
+
+  it('T-0.3.9 · стартовая популяция линии не переигрывает поток поколения 1', () => {
+    expect(SEED_POPULATION_GENERATION).not.toBe(FIRST_PIPELINE_GENERATION);
+
+    const line = initialLinePopulation(MASTER_SEED);
+    const own = initialLinePopulationOnStream(stream(MASTER_SEED, 'evo', SEED_POPULATION_GENERATION));
+    const collision = initialLinePopulationOnStream(stream(MASTER_SEED, 'evo', FIRST_PIPELINE_GENERATION));
+
+    expect(Array.from(line.genomes)).toEqual(Array.from(own.genomes));
+    // Тот же поток, которым потом мутирует поколение 1, дал бы ту же последовательность (D79).
+    expect(Array.from(line.genomes)).not.toEqual(Array.from(collision.genomes));
   });
 });
