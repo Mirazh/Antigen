@@ -553,6 +553,8 @@ interface ComposeWitness {
   /** Числовой сид потока композиции (§17.3): у обеих веток он один. */
   /** Подпись СОСТОЯНИЯ потока композиции перед вызовом — наблюдение, а не пересчёт сида. */
   composeState: number;
+  /** Подпись числа розыгрышей ветки: закрывает класс «украденный розыгрыш», а не его позицию. */
+  draws: number;
 }
 
 /** Свидетель одной симуляции: расстановка и сид, на которых ветка гонялась (D214). */
@@ -644,7 +646,60 @@ function composeBranch(
   // веток расходятся, и пара падает вместо того, чтобы позеленеть (D79, D214).
   const rng = stream(seed, CONTROL_COMPOSE_STREAM, targetWave);
   const before = fnv1a32Words(Int32Array.from((rng as Sfc32).s));
-  const spec = composeWave(testContent, population, fitness, [], targetWave, testBiome, biomassBudget, budget, rng);
+
+  // Счёт розыгрышей — вторая половина охраны, и без неё первая закрывает только ПОЗИЦИЮ дефекта.
+  // Подпись состояния наблюдает поток в одной точке, а розыгрыш, украденный ПОСЛЕ неё, не виден
+  // вовсе: между снимком и вызовом всегда можно вставить строку. Счёт закрывает класс — он не
+  // зависит от того, где розыгрыш украден, потому что сверяется с инвариантом спеки.
+  let intDraws = 0;
+  let permilleDraws = 0;
+  const counted: Rng = {
+    int: (n: number): number => {
+      intDraws++;
+      return rng.int(n);
+    },
+    permille: (): number => {
+      permilleDraws++;
+      return rng.permille();
+    },
+    chance: (p: number): boolean => {
+      permilleDraws++;
+      return rng.chance(p);
+    },
+  };
+
+  const spec = composeWave(testContent, population, fitness, [], targetWave, testBiome, biomassBudget, budget, counted);
+
+  // Инвариант C5 (строка 6) и §8.6: вход группы разыгрывается ровно одним `permille()` на группу, и
+  // больше `composeWave` из промилле не тянет. Лишний розыгрыш — хоть до вызова, хоть между снимком
+  // и вызовом, хоть внутри — ломает равенство, и пара падает вместо того, чтобы позеленеть на
+  // одиннадцати промилле парного эффекта (D79). У биома с одним входом розыгрышей нет вовсе,
+  // поэтому сверка идёт только там, где входов хотя бы два.
+  if (testBiome.spawns.length > 1 && permilleDraws !== spec.groups.length) {
+    throw new Error(
+      `пара D214, волна ${targetWave}: composeWave потратил ${permilleDraws} промилле на ` +
+        `${spec.groups.length} групп — вход разыгрывается ровно один раз на группу (C5 строка 6, D79)`,
+    );
+  }
+
+  // А это закрывает класс целиком, и без него счётчик выше ловит только половину. Счётчик считает
+  // ВЫЗОВЫ через обёртку, поэтому розыгрыш, взятый у потока напрямую — мимо неё, — для него
+  // невидим, хотя поток он продвигает. Сверка идёт по продвижению: `int`, `permille` и `chance`
+  // тратят ровно одно слово (§17.3), значит состояние потока после вызова обязано совпасть с
+  // состоянием эталона, прокрученного столько же раз. Не совпало — поток тронул кто-то помимо
+  // `composeWave`, и где именно, уже неважно.
+  const replay = stream(seed, CONTROL_COMPOSE_STREAM, targetWave) as Sfc32;
+  for (let step = 0; step < intDraws + permilleDraws; step++) replay.next();
+  const after = fnv1a32Words(Int32Array.from((rng as Sfc32).s));
+  const expected = fnv1a32Words(Int32Array.from(replay.s));
+  if (after !== expected) {
+    throw new Error(
+      `пара D214, волна ${targetWave}: поток композиции продвинут мимо ${intDraws + permilleDraws} ` +
+        `розыгрышей composeWave (состояние ${after} против эталонного ${expected}) — у ветки отняли ` +
+        'или добавили розыгрыш (D79)',
+    );
+  }
+
   return {
     spec,
     witness: {
@@ -652,6 +707,7 @@ function composeBranch(
       biomassBudget,
       budget: fnv1a32Words(Int32Array.of(budget.genes, budget.amplitudePermille, budget.nicheCount)),
       composeState: before,
+      draws: fnv1a32Words(Int32Array.of(intDraws, permilleDraws)),
     },
   };
 }
