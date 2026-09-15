@@ -60,13 +60,15 @@ import { emptyTelemetry } from '../src/sim/telemetry';
 import { testBiome, testContent, testLayout } from './fixtures/wave';
 
 const content: ContentIndex = testContent;
+/** Амплитуда мутаций «Вспышки» в промилле (§24.3, D213) — третий вход ограничений по D223. */
+const OUTBREAK_AMPLITUDE = 250;
 
 /**
  * Ограничения, которые заведомо не мешают: потолок адаптации на максимуме §8.18 (6.0) и предел
  * стоимости выше любого генома фазы 0. Нужны там, где тест изолирует одно правило: с настоящими
  * ограничениями волны 1 «сумму стойкостей» первым же поправило бы правило 7.
  */
-const LOOSE: GenomeLimits = { ceilingPermille: 6000, maxCost: 1000 };
+const LOOSE: GenomeLimits = { ceilingPermille: 6000, maxCost: 1000, amplitudePermille: OUTBREAK_AMPLITUDE };
 
 /**
  * Предел стоимости по правилу 7 на минимальном бюджете оценки: `floor(B_eval / 2)` при
@@ -76,7 +78,11 @@ const LOOSE: GenomeLimits = { ceilingPermille: 6000, maxCost: 1000 };
 const MIN_EVAL_MAX_COST = Math.trunc(content.tuning.evolution.evalBudgetMin / 2);
 
 /** Ограничения волны 1: потолок адаптации от завершённой волны 0 и предел стоимости на `B_eval` 60. */
-const WAVE1: GenomeLimits = { ceilingPermille: ceiling(content.tuning, 0), maxCost: MIN_EVAL_MAX_COST };
+const WAVE1: GenomeLimits = {
+  ceilingPermille: ceiling(content.tuning, 0),
+  maxCost: MIN_EVAL_MAX_COST,
+  amplitudePermille: OUTBREAK_AMPLITUDE,
+};
 
 /** Геном с заданными значениями поверх дикого типа — вход обоих видов нормализации. */
 function genomeWith(edits: readonly (readonly [number, number])[]): Genome {
@@ -214,7 +220,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // Расстановка разводит два ранга: `speed` +0.1 — дельта 100, вклад 2 биомассы; `armor_shell`
     // +10 — дельта 10, вклад 6. Оба усугубляют одно нарушение правила 7, и отбор D203 их не
     // различает.
-    const COST_17: GenomeLimits = { ceilingPermille: 6000, maxCost: 17 };
+    const COST_17: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OUTBREAK_AMPLITUDE };
     const { pop, child, mutated } = mutation(wildTypeGenome(content), [
       [GENE.speed, 100],
       [GENE.armor_shell, 10],
@@ -262,7 +268,11 @@ describe('T-0.3.2 · нормализация генома', () => {
     // карточка отдаёт дню 8 вместе с тестом на 1 000 поколений — значит потомок обязан выйти из
     // нормализации нетронутым. Без этой проверки день 8 получил бы вакуумно-зелёный старт: правило
     // 8 можно было бы подключить сегодня, и ни один тест этого не заметил бы.
-    const NO_COST_LIMIT: GenomeLimits = { ceilingPermille: ceiling(content.tuning, 0), maxCost: 1000 };
+    const NO_COST_LIMIT: GenomeLimits = {
+      ceilingPermille: ceiling(content.tuning, 0),
+      maxCost: 1000,
+      amplitudePermille: OUTBREAK_AMPLITUDE,
+    };
     const { pop, child, mutated } = mutation(wildTypeGenome(content), [
       [GENE.speed, 1000],
       [GENE.hp, 3000],
@@ -292,7 +302,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // держит, потому что дикий тип не отклоняется ни по одному гену, и усечённый набор ведёт себя
     // на нём точно так же. Потолок 0 ‰ делает нарушением ЛЮБОЕ отклонение, поэтому каждый ген
     // обязан вернуться к умолчанию поодиночке: выпадет один индекс — покраснеет его итерация.
-    const ZERO_CEILING: GenomeLimits = { ceilingPermille: 0, maxCost: 1000 };
+    const ZERO_CEILING: GenomeLimits = { ceilingPermille: 0, maxCost: 1000, amplitudePermille: OUTBREAK_AMPLITUDE };
     const wild = wildTypeGenome(content);
     for (let i = 0; i < GENE_COUNT; i++) {
       const gene = content.genes[i];
@@ -308,7 +318,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     }
   });
 
-  it('флаговый ген не съезжает под порог: обнуление или отказ от мутации', () => {
+  it('флаговый ген не съезжает под порог: гасится в пределах потолка шага, иначе мутация отклоняется', () => {
     const wild = wildTypeGenome(content);
 
     // Родитель на нуле, мутация `+200` не дотянула до порога 300 → ген обнуляется (правило 9),
@@ -317,33 +327,36 @@ describe('T-0.3.2 · нормализация генома', () => {
     normalizeMutation(content, up.pop, 1, 0, up.mutated, WAVE1);
     expect(up.child[GENE.choke_pause]).toBe(0);
 
-    // Родитель выше порога, мутация `−150` роняет ген в полосу 0–300. Обнуление стоило бы дельты
-    // 400 при разрешённых 150, поэтому мутация отклоняется — потомок равен родителю (D204).
-    //
-    // ⚠ **Единственная строка файла, закрывающая НЕЗАКРЫТЫЙ вопрос про игру, и эталоном она не
-    // является.** Держится она на прочтении «разрешённая амплитуда = уже разыгранная дельта», а не
-    // на `cap = amplitude × range` из §8.17 (см. шапку `applyFlagThreshold`): при втором прочтении
-    // `400 ≤ cap 750`, и ген обязан обнулиться. Ответ владельца отдельным `D<next>` меняет эту
-    // строку на `toBe(0)`; до ответа снимать с этой ветки золотые фикстуры дня 10 нельзя (D215).
-    // Расходятся прочтения ровно здесь: родитель выше порога, но не выше `cap`, мутация роняет ген
-    // в полосу `(0, порог)`. Остальные случаи теста от выбора не зависят.
+    // Родитель выше порога, мутация `−150` роняет ген в полосу 0–300. Родительские 400 укладываются
+    // в предельный шаг за поколение (`trunc(250 × 3000 / 1000)` = 750), поэтому ген ГАСИТСЯ — D223.
+    // Прежнее прочтение мерило разрешённое уже разыгранной дельтой и здесь мутацию отклоняло,
+    // оставляя 400; из-за этого ген-выключатель залипал, а слот мутационного бюджета тратился
+    // вхолостую. Это и есть класс, на котором два прочтения расходятся: родитель выше порога, но не
+    // выше потолка шага, а мутация роняет ген в полосу `(0, порог)`.
     const parent = genomeWith([[GENE.choke_pause, 400]]);
+    expect(Math.trunc((OUTBREAK_AMPLITUDE * content.GENE_RANGE[GENE.choke_pause]) / 1000)).toBe(750);
     const down = mutation(parent, [[GENE.choke_pause, -150]]);
     normalizeMutation(content, down.pop, 1, 0, down.mutated, WAVE1);
-    expect(down.child[GENE.choke_pause]).toBe(400);
+    expect(down.child[GENE.choke_pause]).toBe(0);
 
-    // Граница нестрогого сравнения. Родитель 0.1 — сам в подпороговой полосе (нормализация его
-    // туда не заводит, но геном приходит и из импорта, и из реплея); мутация `+100` оставляет
-    // потомка на 200, тоже ниже порога. Обнуление стоит дельты 100 при разыгранных 100 — равенство,
-    // и превышения нет, поэтому переход РАЗРЕШЁН. Со строгим сравнением ген уехал бы в волну на
-    // 200: подпороговым, то есть с поведением даром, — ровно тем случаем, ради которого D204
-    // добавил порог в `derivePhenotype`.
+    // А вот выше потолка шага мутация по-прежнему отклоняется: родитель 900 при потолке 750 одним
+    // касанием не гасится, иначе прыжок вышел бы за объявленную амплитуду (P6).
+    const high = genomeWith([[GENE.choke_pause, 900]]);
+    const far = mutation(high, [[GENE.choke_pause, -650]]);
+    normalizeMutation(content, far.pop, 1, 0, far.mutated, WAVE1);
+    expect(far.child[GENE.choke_pause]).toBe(900);
+
+    // Родитель 0.1 — сам в подпороговой полосе (нормализация его туда не заводит, но геном приходит
+    // и из импорта, и из реплея); мутация `+100` оставляет потомка на 200, тоже ниже порога.
+    // Родительские 100 укладываются в потолок 750, поэтому ген гасится, а не уезжает в волну
+    // подпороговым — то есть с поведением даром, ровно тем случаем, ради которого D204 и добавил
+    // порог в `derivePhenotype`.
     const inBand = genomeWith([[GENE.choke_pause, 100]]);
     const equal = mutation(inBand, [[GENE.choke_pause, 100]]);
     normalizeMutation(content, equal.pop, 1, 0, equal.mutated, WAVE1);
     expect(equal.child[GENE.choke_pause]).toBe(0);
 
-    // Ровно в ноль — переход разрешён: дельта та же самая, что и запрошенная.
+    // Ровно в ноль — переход разрешён и при любом прочтении: ген и так приходит на ноль.
     const toZero = mutation(parent, [[GENE.choke_pause, -400]]);
     normalizeMutation(content, toZero.pop, 1, 0, toZero.mutated, WAVE1);
     expect(toZero.child[GENE.choke_pause]).toBe(0);
@@ -364,7 +377,11 @@ describe('T-0.3.2 · нормализация генома', () => {
     // 666 ‰, запас 90 → дельта садится до `trunc(2000 × 90 / 666)` = 270, то есть НИЖЕ порога 300.
     // Проверка порога после мутации это уже прошла, и без второй проверки ген уехал бы в волну с
     // поведением даром (D204).
-    const tight: GenomeLimits = { ceilingPermille: 90, maxCost: MIN_EVAL_MAX_COST };
+    const tight: GenomeLimits = {
+      ceilingPermille: 90,
+      maxCost: MIN_EVAL_MAX_COST,
+      amplitudePermille: OUTBREAK_AMPLITUDE,
+    };
     const imported = genomeWith([[GENE.choke_pause, 2000]]);
     normalizeFull(content, imported, tight);
     expect(imported[GENE.choke_pause]).toBe(0);
@@ -397,7 +414,11 @@ describe('T-0.3.2 · нормализация генома', () => {
     child[GENE.choke_pause] = 2000;
     const mutated = new Int8Array(3).fill(-1);
     mutated[0] = GENE.choke_pause;
-    normalizeMutation(linearContent, pop, 1, 0, mutated, { ceilingPermille: 6000, maxCost: 12 });
+    normalizeMutation(linearContent, pop, 1, 0, mutated, {
+      ceilingPermille: 6000,
+      maxCost: 12,
+      amplitudePermille: OUTBREAK_AMPLITUDE,
+    });
     expect(child[GENE.choke_pause]).toBe(0);
     expect(creatureCost(linearContent, child)).toBe(10);
   });
@@ -453,7 +474,11 @@ describe('T-0.3.2 · нормализация генома', () => {
     // Потолок адаптации здесь намеренно не связывает: правило 8 в форме мутации подключает
     // T-0.8.2, и связывающий потолок пришлось бы пересчитывать вместе с ним, а сам родитель
     // (две стойкости по 0.5 — это 1250 ‰) волне 1 не по карману. Предел стоимости — настоящий.
-    const costOnly: GenomeLimits = { ceilingPermille: LOOSE.ceilingPermille, maxCost: MIN_EVAL_MAX_COST };
+    const costOnly: GenomeLimits = {
+      ceilingPermille: LOOSE.ceilingPermille,
+      maxCost: MIN_EVAL_MAX_COST,
+      amplitudePermille: OUTBREAK_AMPLITUDE,
+    };
     normalizeMutation(content, many.pop, 1, 0, many.mutated, costOnly);
     expect(many.child[GENE.resist_enzymatic]).toBe(0);
     expect(many.child[GENE.hp]).toBe(1000);
@@ -544,7 +569,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // ⚠ Само число 87 держится на шаге уменьшения «пополам», который документами не задан
     // (дефект H19). Шаг выбран временно и вынесен владельцу вопросом; проверка «стоимость не выше
     // предела» строкой ниже от выбора шага не зависит, а эталон 87 — зависит.
-    const limits: GenomeLimits = { ceilingPermille: 6000, maxCost: 17 };
+    const limits: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OUTBREAK_AMPLITUDE };
     const genomes = new Int32Array(2 * GENE_COUNT);
     const parent = wildTypeGenome(steppedContent);
     genomes.set(parent, 0);

@@ -123,6 +123,8 @@ import { TEST_BIOME, testBiome, testContent, testLayout } from './fixtures/wave'
 
 /** Сид забега тестов: любое целое, лишь бы одно на весь файл — от него считаются оценочные сиды. */
 const MASTER_SEED = 20260910;
+/** Амплитуда мутаций «Вспышки» в промилле (§24.3, D213) — третий вход ограничений по D223. */
+const OUTBREAK_AMPLITUDE = 250;
 
 /** Завершённая волна конвейера поколения; целевая — следующая (D202). */
 const COMPLETED_WAVE = 1;
@@ -161,6 +163,7 @@ function testLimits(): GenomeLimits {
   return {
     ceilingPermille: ceiling(testContent.tuning, COMPLETED_WAVE),
     maxCost: evalMaxCost(testContent.tuning, TARGET_WAVE),
+    amplitudePermille: OUTBREAK_AMPLITUDE,
   };
 }
 
@@ -1448,7 +1451,11 @@ describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, с�
     const heavy = wildTypeGenome(testContent);
     heavy[GENE.hp] = toStorage(4, 1000);
     heavy[GENE.size] = toStorage(2, 1000);
-    normalizeFull(testContent, heavy, { ceilingPermille: 1_000_000, maxCost: 1_000_000 });
+    normalizeFull(testContent, heavy, {
+      ceilingPermille: 1_000_000,
+      maxCost: 1_000_000,
+      amplitudePermille: OUTBREAK_AMPLITUDE,
+    });
     expect(heavy[GENE.hp]).toBe(4000);
     expect(heavy[GENE.size]).toBe(1500);
 
@@ -2380,15 +2387,16 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
 
     // Вся арифметика волны D202 одним выражением — и проверяется она поимённо, а не числом: числа
     // живут в `tuning.json` (§18.5), а держать надо то, ОТ КАКОЙ волны считается каждая величина.
-    expect(generationLimits(tuning, COSTLY_WAVE)).toEqual({
+    expect(generationLimits(tuning, COSTLY_WAVE, testBudget())).toEqual({
       ceilingPermille: ceiling(tuning, COSTLY_WAVE),
       maxCost: evalMaxCost(tuning, target),
+      amplitudePermille: testBudget().amplitudePermille,
     });
 
     // ⚠ Потолок адаптации на пути мутации сегодня мёртв: правило 8 стоит в порядке ПОЛНОЙ
     // нормализации, а в `normalizeMutation` его подключает T-0.8.2 (день 8). Поэтому `ceilingPermille`
     // держится этой проверкой, а не поведением `evolve`: поведением его станет видно только на дне 8.
-    expect(generationLimits(tuning, COSTLY_WAVE).ceilingPermille).not.toBe(ceiling(tuning, target));
+    expect(generationLimits(tuning, COSTLY_WAVE, testBudget()).ceilingPermille).not.toBe(ceiling(tuning, target));
   });
 
   it('stepGeneration доводит предел стоимости целевой волны до нормализации мутации (D202)', () => {

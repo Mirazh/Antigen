@@ -151,7 +151,16 @@ export function stepGeneration(
   const cards: MutationCard[] = [];
 
   // (5) Новое поколение. Ограничения нормализации считаются ЗДЕСЬ и готовыми числами (D202).
-  const evolved = evolve(content, pop, fitness, elite, budget, generationLimits(content.tuning, wave), rng, diversity);
+  const evolved = evolve(
+    content,
+    pop,
+    fitness,
+    elite,
+    budget,
+    generationLimits(content.tuning, wave, budget),
+    rng,
+    diversity,
+  );
 
   // (6) Состав целевой волны. Бюджет — со множителем сложности (D202: «реальная волна получает
   // бюджет с множителем, а группа оценки — базовый `B_eval`»), поток свой: `rng.compose` целевой
@@ -203,12 +212,17 @@ function waveBiome(content: ContentIndex, layout: Layout): BiomeData {
  * эту пару держит прямая проверка обеих формул — а держать её можно только там, где формулы
  * названы по имени.
  *
+ * Третий вход — амплитуда мутаций (D223): правилу 9 нужен предельный шаг за поколение, чтобы
+ * решить, вправе ли мутация погасить флаговый ген. Берётся он из бюджета мутаций, а не из ручек
+ * напрямую, потому что бюджет и есть место, где сложность уже разобрана в числа (D213).
+ *
  * @param completedWave ЗАВЕРШЁННАЯ волна `w` (D202); целевая — `w + 1`
  */
-export function generationLimits(tuning: Tuning, completedWave: number): GenomeLimits {
+export function generationLimits(tuning: Tuning, completedWave: number, budget: MutationBudget): GenomeLimits {
   return {
     ceilingPermille: ceiling(tuning, completedWave),
     maxCost: evalMaxCost(tuning, completedWave + 1),
+    amplitudePermille: budget.amplitudePermille,
   };
 }
 

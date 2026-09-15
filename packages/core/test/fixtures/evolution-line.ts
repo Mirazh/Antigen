@@ -420,7 +420,12 @@ export function linePermille(leaked: number, spawned: number): number {
  * популяцию на `stream(seed, 'evo', 1)` и требует, чтобы она отличалась от рабочей.
  */
 export function initialLinePopulationOnStream(rng: Rng): Population {
-  return initialPopulation(testContent, lineBudget(), generationLimits(testContent.tuning, FIRST_COMPLETED_WAVE), rng);
+  return initialPopulation(
+    testContent,
+    lineBudget(),
+    generationLimits(testContent.tuning, FIRST_COMPLETED_WAVE, lineBudget()),
+    rng,
+  );
 }
 
 /**
