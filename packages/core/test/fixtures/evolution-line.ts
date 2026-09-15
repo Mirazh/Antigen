@@ -293,13 +293,30 @@ export function layoutSignature(layout: Layout): number {
   return fnv1a32Words(Int32Array.of(layout.towers.length, layout.barriers.length, layout.zones.length), h);
 }
 
-/** Подпись популяции: геномы, ниши и журнал — всё, что может переписать следующее поколение. */
-export function populationSignature(pop: Population): number {
+/**
+ * Подпись снимка: популяция целиком и приспособленность, по которой идёт взвешенная выборка.
+ *
+ * Приспособленность входит в подпись не для полноты. Контрольная ветка собирает волну
+ * `composeWave`, а та взвешивает выборку элиты по `fitness[slot].value` (§8.11) — то есть правка
+ * записи `Fitness` на месте сместила бы ветку ровно так же, как это делала живая ссылка на
+ * `niches`, ради которой подпись и заведена. Сегодня такой правки никто не делает (`evaluate`
+ * строит новую запись на слот), но охранять надо оба входа, а не тот, на котором уже обожглись.
+ *
+ * В подпись идут `value` и `penalty`: остальные поля записи в состав волны не входят, а телеметрия
+ * — это шестьдесят четыре массива, чей обход стоил бы дороже самой заморозки.
+ */
+export function populationSignature(pop: Population, fitness: readonly Fitness[]): number {
   let h = fnv1a32Words(Int32Array.of(pop.size, pop.eliteCount, pop.generation));
   h = fnv1a32Words(pop.genomes, h);
   h = fnv1a32Words(Int32Array.from(pop.niches), h);
   h = fnv1a32Words(Int32Array.from(pop.parentIndex), h);
-  return fnv1a32Words(Int32Array.from(pop.mutatedGenes), h);
+  h = fnv1a32Words(Int32Array.from(pop.mutatedGenes), h);
+  const scores = new Int32Array(fitness.length * 2);
+  for (let i = 0; i < fitness.length; i++) {
+    scores[i * 2] = fitness[i].value;
+    scores[i * 2 + 1] = fitness[i].penalty;
+  }
+  return fnv1a32Words(scores, h);
 }
 
 /**
@@ -308,7 +325,8 @@ export function populationSignature(pop: Population): number {
  * Копируются все четыре массива, а не одни ниши: сегодня следующее поколение переписывает только
  * `niches`, но снимок обязан быть снимком, а не наблюдением за живым объектом. Записи `Fitness` не
  * копируются поштучно: их никто не переписывает — `evolve` собирает новый массив, — а глубокая
- * копия телеметрии стоила бы шестидесяти четырёх аллокаций на поколение.
+ * копия телеметрии стоила бы шестидесяти четырёх аллокаций на поколение. Зато `value` и `penalty`
+ * входят в подпись, поэтому правка записи на месте будет поймана, а не пройдёт молча.
  */
 export function freezeGeneration(src: Population, fitness: readonly Fitness[]): FrozenGeneration {
   const population: Population = {
@@ -324,7 +342,7 @@ export function freezeGeneration(src: Population, fitness: readonly Fitness[]): 
     generation: src.generation,
     population,
     fitness: fitness.slice(),
-    signature: populationSignature(population),
+    signature: populationSignature(population, fitness),
   };
 }
 
@@ -336,7 +354,7 @@ export function freezeGeneration(src: Population, fitness: readonly Fitness[]): 
  * упадёт с внятным сообщением вместо того, чтобы молча измерить не то.
  */
 export function checkFrozen(frozen: FrozenGeneration): void {
-  const now = populationSignature(frozen.population);
+  const now = populationSignature(frozen.population, frozen.fitness);
   if (now !== frozen.signature) {
     throw new Error(
       `checkFrozen: снимок поколения ${frozen.generation} изменился после заморозки ` +

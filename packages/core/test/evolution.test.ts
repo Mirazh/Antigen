@@ -4019,10 +4019,36 @@ describe('T-0.3.9 · оснастка свойства эволюции', () => 
       generation: live.generation,
       population: live,
       fitness: [],
-      signature: populationSignature(live),
+      signature: populationSignature(live, []),
     };
     live.niches[0] = (live.niches[0] + 1) % 4;
     expect(() => checkFrozen(alias)).toThrow(/снимок поколения/);
+  });
+
+  it('T-0.3.9 · подпись снимка покрывает и приспособленность, а не одну популяцию', () => {
+    // Вторая половина того же контракта D214: контрольная ветка взвешивает выборку элиты по
+    // `fitness[slot].value` (§8.11), поэтому правка записи НА МЕСТЕ сместила бы её ровно так же,
+    // как живая ссылка на `niches`. Массив копируется поверхностно — значит охранять должна подпись.
+    const live = emptyPopulation(GENERATION);
+    const scores: Fitness[] = [];
+    for (let slot = 0; slot < live.size; slot++) {
+      scores.push({
+        value: slot * 10,
+        coreDamage: 0,
+        progress: 0,
+        lifetime: 0,
+        absorbed: 0,
+        penalty: 0,
+        telemetry: emptyTelemetry(testLayout(), testBiome),
+      });
+    }
+
+    const frozen = freezeGeneration(live, scores);
+    expect(() => checkFrozen(frozen)).not.toThrow();
+
+    // Запись правится на месте — ни один массив популяции при этом не тронут.
+    frozen.fitness[0].value = 9999;
+    expect(() => checkFrozen(frozen)).toThrow(/снимок поколения/);
   });
 
   it('T-0.3.9 · стартовая популяция линии не переигрывает поток поколения 1', () => {
