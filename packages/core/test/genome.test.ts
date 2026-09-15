@@ -754,6 +754,9 @@ const UNLOCKED_COUNT = 8;
 /** Сид потока `rng.evo` в тестах карточки; поколение стартовой популяции — первое (§8.4, §8.6). */
 const EVO_SEED = 20260910;
 
+/** Номер потока `rng.evo` стартовой популяции (D218): шаги поколения нумеруются с единицы. */
+const SEED_GENERATION = 0;
+
 /** Бюджет мутаций прототипа: `outbreak` (D213) плюс замороженные гены фаз 1–2. */
 function protoBudget(): MutationBudget {
   return budgetFromTuning(content.tuning, 'outbreak', prototypeLockedGenes());
@@ -858,7 +861,7 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
     const budget = protoBudget();
     expect(budget.genes).toBe(2);
 
-    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
     expect(pop.size).toBe(64);
     expect(pop.eliteCount).toBe(16);
 
@@ -1044,7 +1047,7 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
 
   it('дельта не выходит за amplitude × range, а изменчивость ускоряет внутри бюджета', () => {
     const budget = protoBudget();
-    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
 
     // По всей стартовой популяции: `|delta_i| ≤ amplitude × range_i × 1.0` (§8.8, шаг 3).
     for (let slot = pop.eliteCount; slot < pop.size; slot++) {
@@ -1291,7 +1294,7 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
 
   it('стартовая популяция — 16 диких типов и 48 потомков от них', () => {
     const budget = protoBudget();
-    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    const pop = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
 
     // Поколение первое: «Поколение 1 → 2» — после первого `evaluate` (§8.4), а `generation = 0`
     // зарезервирован сидами боевой волны (§8.6, таблица потоков §17.3).
@@ -1313,13 +1316,14 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
 
   it('стартовая популяция детерминирована по сиду потока', () => {
     const budget = protoBudget();
-    const first = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
-    const again = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
+    const first = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
+    const again = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
     expect([...again.genomes]).toEqual([...first.genomes]);
     expect([...again.mutatedGenes]).toEqual([...first.mutatedGenes]);
 
-    // Другой номер поколения — другой поток и другая популяция (§17.3).
-    const other = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 2));
+    // Другой номер — другой поток и другая популяция (§17.3). Единица здесь не случайна: это
+    // поток ШАГА поколения 1, и он обязан давать не ту же последовательность, что стартовый (D218).
+    const other = initialPopulation(content, budget, WAVE1, stream(EVO_SEED, 'evo', 1));
     expect([...other.genomes]).not.toEqual([...first.genomes]);
   });
 
@@ -1329,31 +1333,38 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
     // генов, другой порядок дельт — всё это даёт другую популяцию, и без эталона она проходит.
     // Поэтому выход эволюционного потока выписан числами: два хэша 64-lite по `genomes` и по
     // журналу мутаций плюс горсть слов россыпью, чтобы эталон читался, а не только сходился.
-    const pop = initialPopulation(content, protoBudget(), WAVE1, stream(EVO_SEED, 'evo', 1));
-    expect(hash64lite(pop.genomes)).toBe('3aa8572f8c8ad60a');
-    expect(hash64lite(Int32Array.from(pop.mutatedGenes))).toBe('02320599dfbc690c');
+    //
+    // ⚠ Эталон СМЕНИЛСЯ решением D218, и это ожидаемое срабатывание, а не поломка. Стартовая
+    // популяция переехала с потока `evo/1` на `evo/0`: прежний индекс совпадал с потоком шага
+    // поколения 1, и одна последовательность прокручивалась дважды. Числа ниже выведены вручную
+    // репликацией порядка вызовов §8.8 и сошлись с популяцией до значения — прежние получены тем
+    // же способом на прежнем потоке (D215: обновлять только затронутое и с названной причиной).
+    const pop = initialPopulation(content, protoBudget(), WAVE1, stream(EVO_SEED, 'evo', SEED_GENERATION));
+    expect(hash64lite(pop.genomes)).toBe('cc1d620ca455f131');
+    expect(hash64lite(Int32Array.from(pop.mutatedGenes))).toBe('1d4e15a545c563bc');
 
-    // Первый потомок: мутировала скорость. Розыгрыш `int(2001)` = 739, то есть `−261` ‰;
-    // `cap = trunc(250 × 1400 / 1000) = 350`, `delta = trunc(−261 × 350 / 1000) = −91` → 0.909.
-    expect(journalOf(pop, 16)).toEqual([GENE.speed]);
-    expect(genomeAt(pop, 16)[GENE.speed]).toBe(909);
-    // Второй: два гена за один розыгрыш. `choke_pause` — `+880` ‰ при `cap` 750 → 0.660 (выше
-    // порога 0.3, правило 9 не обнуляет); `group_size` — `+679` ‰ при `cap` 1, округление даёт
-    // `+1` без всякого знакового розыгрыша: 2 → 3.
-    expect(journalOf(pop, 17)).toEqual([GENE.choke_pause, GENE.group_size]);
-    expect(genomeAt(pop, 17)[GENE.choke_pause]).toBe(660);
-    expect(genomeAt(pop, 17)[GENE.group_size]).toBe(3);
-    // Слот 22: журнал не пуст, а геном равен родителю — `choke_pause` получил `−33`, и правило 1
-    // вернуло ген на нижнюю границу 0 (тот самый законный исход, из-за которого критерий карточки
-    // нестрогий).
-    expect(journalOf(pop, 22)).toEqual([GENE.choke_pause]);
-    expect([...genomeAt(pop, 22)]).toEqual([...wildTypeGenome(content)]);
-    // Последний потомок — единственная в эталоне ветка «минимума ±1» со знаком от `chance(500)`:
-    // `group_size`, розыгрыш `int(2001)` = 1199, то есть `+199` ‰; `roundHalfUp(199) = 0`, знак
-    // берёт следующий тик потока — `chance(500)` вернул «плюс», и 2 → 3. Убрать этот розыгрыш —
-    // сдвинуть весь хвост поколения, и оба хэша выше это увидят.
-    expect(journalOf(pop, 63)).toEqual([GENE.group_size]);
-    expect(genomeAt(pop, 63)[GENE.group_size]).toBe(3);
+    // Первый потомок: два гена за один розыгрыш, оба непрерывные. `path_preference` — розыгрыш
+    // `int(2001)` = 108, то есть `−892` ‰ при `cap = trunc(250 × 2000 / 1000) = 500` → `−446`.
+    // `choke_pause` — `+935` ‰ при `cap` 750 → `+701`, и это выше порога 0.3, поэтому правило 9
+    // ген не обнуляет.
+    expect(journalOf(pop, 16)).toEqual([GENE.path_preference, GENE.choke_pause]);
+    expect(genomeAt(pop, 16)[GENE.path_preference]).toBe(-446);
+    expect(genomeAt(pop, 16)[GENE.choke_pause]).toBe(701);
+
+    // Второй потомок — единственная в эталоне ветка «минимума ±1» и заодно клампинг правила 1.
+    // `group_size`: `−148` ‰ при `cap` 1, округление даёт ноль, знак берёт следующий тик потока —
+    // `chance(500)` вернул 532, то есть «минус», и 2 → 1. `choke_pause`: `−577` ‰ → `−432`, а ген
+    // не может уйти ниже нуля, поэтому правило 1 возвращает его на границу, и от дикого типа он не
+    // отличается. Журнал при этом помнит оба гена — атрибуция считает розыгрыш, а не результат.
+    expect(journalOf(pop, 17)).toEqual([GENE.group_size, GENE.choke_pause]);
+    expect(genomeAt(pop, 17)[GENE.group_size]).toBe(1);
+    expect(genomeAt(pop, 17)[GENE.choke_pause]).toBe(0);
+
+    // Слот 63: журнал не пуст, а геном равен родителю целиком — обе дельты съедены границами
+    // диапазона. Тот самый законный исход, из-за которого критерий карточки нестрогий («не более
+    // чем `budget.genes` генами», а не «ровно столько»).
+    expect(journalOf(pop, 63).length).toBe(2);
+    expect([...genomeAt(pop, 63)]).toEqual([...wildTypeGenome(content)]);
   });
 
   it('бюджет мутаций читается только из ветки difficulty', () => {
