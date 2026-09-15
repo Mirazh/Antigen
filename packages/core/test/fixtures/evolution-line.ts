@@ -59,7 +59,7 @@ import { budgetFromTuning, initialPopulation } from '../../src/evolve/population
 import { fnv1a32Str, fnv1a32Words } from '../../src/hash/fnv';
 import { EVENT_STRIDE, EventType } from '../../src/sim/events';
 import type { Rng } from '../../src/rng/sfc32';
-import { stream, streamSeed } from '../../src/rng/sfc32';
+import { Sfc32, stream, streamSeed } from '../../src/rng/sfc32';
 import type { Layout, Lvl, TargetPriority } from '../../src/sim/layout';
 import { TARGET_PRIORITIES, targetPriorityCode } from '../../src/sim/layout';
 import { simulateWave } from '../../src/sim/simulate';
@@ -551,7 +551,8 @@ interface ComposeWitness {
   /** Число ниш и амплитуда бюджета мутаций: доли §8.11 считаются по ним. */
   budget: number;
   /** Числовой сид потока композиции (§17.3): у обеих веток он один. */
-  composeSeed: number;
+  /** Подпись СОСТОЯНИЯ потока композиции перед вызовом — наблюдение, а не пересчёт сида. */
+  composeState: number;
 }
 
 /** Свидетель одной симуляции: расстановка и сид, на которых ветка гонялась (D214). */
@@ -636,28 +637,21 @@ function composeBranch(
   budget: MutationBudget,
   seed: number,
 ): ComposeBranch {
-  // Поток строится ВНУТРИ вызова, а не переменной рядом с ним, и это не косметика: именованный
-  // экземпляр даёт место, где у одной ветки можно отнять розыгрыш, а пара после этого перестаёт
-  // быть парой по входам групп (D79). Инлайн такого места не оставляет — поток приходит в
-  // `composeWave` ровно нетронутым, — а свидетель фиксирует, что сид у веток один.
-  const spec = composeWave(
-    testContent,
-    population,
-    fitness,
-    [],
-    targetWave,
-    testBiome,
-    biomassBudget,
-    budget,
-    stream(seed, CONTROL_COMPOSE_STREAM, targetWave),
-  );
+  // Поток даётся ветке СВОЙ и нетронутым. Свидетель снимает его СОСТОЯНИЕ прямо перед вызовом, а
+  // не пересчитывает сид тем же выражением: пересчёт — тавтология, он повторяет вход вызова вместо
+  // того, чтобы его наблюдать, и молча пропускает ровно тот дефект, ради которого свидетель
+  // заведён, — украденный у одной ветки розыгрыш. Отнятый `permille()` сдвигает `rng.s`, подписи
+  // веток расходятся, и пара падает вместо того, чтобы позеленеть (D79, D214).
+  const rng = stream(seed, CONTROL_COMPOSE_STREAM, targetWave);
+  const before = fnv1a32Words(Int32Array.from((rng as Sfc32).s));
+  const spec = composeWave(testContent, population, fitness, [], targetWave, testBiome, biomassBudget, budget, rng);
   return {
     spec,
     witness: {
       wave: targetWave,
       biomassBudget,
       budget: fnv1a32Words(Int32Array.of(budget.genes, budget.amplitudePermille, budget.nicheCount)),
-      composeSeed: streamSeed(seed, CONTROL_COMPOSE_STREAM, targetWave),
+      composeState: before,
     },
   };
 }
@@ -676,10 +670,10 @@ function requireSameCompose(adaptive: ComposeWitness, control: ComposeWitness): 
   if (adaptive.budget !== control.budget) {
     throw new Error(`пара D214, волна ${adaptive.wave}: разные бюджеты мутаций у веток`);
   }
-  if (adaptive.composeSeed !== control.composeSeed) {
+  if (adaptive.composeState !== control.composeState) {
     throw new Error(
-      `пара D214, волна ${adaptive.wave}: сиды композиции веток ${adaptive.composeSeed} и ` +
-        `${control.composeSeed} — пара гоняется на ОДНОМ сиде композиции`,
+      `пара D214, волна ${adaptive.wave}: потоки композиции веток разошлись (${adaptive.composeState} и ` +
+        `${control.composeState}) — у ветки отняли розыгрыш, пара перестала быть парой (D79)`,
     );
   }
 }

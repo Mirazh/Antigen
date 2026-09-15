@@ -87,7 +87,7 @@ import { weightedPick } from '../src/rng/helpers';
 import type { Rng } from '../src/rng/sfc32';
 import { Sfc32, splitmix32, stream, streamSeed } from '../src/rng/sfc32';
 import { EVENT_STRIDE, EventType } from '../src/sim/events';
-import type { BarrierInstance, Layout } from '../src/sim/layout';
+import type { BarrierInstance, Layout, Lvl, TowerInstance } from '../src/sim/layout';
 import type { WaveResult } from '../src/sim/simulate';
 import { simulateWave, simulateWaveOnStream } from '../src/sim/simulate';
 import type { GroupTelemetry } from '../src/sim/telemetry';
@@ -3999,6 +3999,26 @@ describe('T-0.3.9 · оснастка свойства эволюции', () => 
     const other = staticLayout();
     other.towers[0].type = 'tower:neutrophil';
     expect(layoutSignature(other)).not.toBe(layoutSignature(layout));
+
+    // Остальные шесть полей `TowerInstance` — тем же перебором, а не на выбор. Подпись охраняет
+    // равенство расстановок у веток пары D214, и «разная оборона» — это в том числе разный уровень
+    // улучшения: пара, чьи ветки различаются одной веткой A, обязана падать, а не зеленеть.
+    const fields: readonly (readonly [string, (t: TowerInstance) => void])[] = [
+      ['id', (t): void => void (t.id += 1)],
+      ['y', (t): void => void (t.y += 1)],
+      ['a', (t): void => void (t.a = ((t.a + 1) % 3) as Lvl)],
+      ['b', (t): void => void (t.b = ((t.b + 1) % 3) as Lvl)],
+      ['hp', (t): void => void (t.hp -= 1)],
+      ['disabledTicks', (t): void => void (t.disabledTicks += 1)],
+      ['invested', (t): void => void (t.invested += 1)],
+    ];
+    for (const [name, touch] of fields) {
+      const changed = staticLayout();
+      touch(changed.towers[0]);
+      expect(layoutSignature(changed), `поле ${name} не входит в подпись расстановки`).not.toBe(
+        layoutSignature(layout),
+      );
+    }
   });
 
   it('T-0.3.9 · снимок E(g−1) — копия, а не ссылка: k-means следующего поколения его не переразмечает', () => {
@@ -4049,6 +4069,31 @@ describe('T-0.3.9 · оснастка свойства эволюции', () => 
     // Запись правится на месте — ни один массив популяции при этом не тронут.
     frozen.fitness[0].value = 9999;
     expect(() => checkFrozen(frozen)).toThrow(/снимок поколения/);
+  });
+
+  it('T-0.3.9 · подпись снимка покрывает геномы и журнал происхождения, а не одни ниши', () => {
+    // Ниши и приспособленность закреплены соседними тестами, а геномы — главное содержимое снимка:
+    // контрольная ветка собирает из них волну. Каждое поле шевелится отдельно, чтобы выпадение
+    // любого из подписи было названо по имени, а не поймано случайно.
+    const base = initialLinePopulation(MASTER_SEED);
+    const reference = populationSignature(base, []);
+
+    const genome = initialLinePopulation(MASTER_SEED);
+    genome.genomes[0] += 1;
+    expect(populationSignature(genome, []), 'геномы не входят в подпись снимка').not.toBe(reference);
+
+    const eliteCount = base.eliteCount;
+    const parent = initialLinePopulation(MASTER_SEED);
+    parent.parentIndex[eliteCount] = (parent.parentIndex[eliteCount] + 1) % eliteCount;
+    expect(populationSignature(parent, []), 'parentIndex не входит в подпись снимка').not.toBe(reference);
+
+    const mutated = initialLinePopulation(MASTER_SEED);
+    mutated.mutatedGenes[base.eliteCount * 3] = 21;
+    expect(populationSignature(mutated, []), 'mutatedGenes не входит в подпись снимка').not.toBe(reference);
+
+    const niche = initialLinePopulation(MASTER_SEED);
+    niche.niches[0] = (niche.niches[0] + 1) % 4;
+    expect(populationSignature(niche, []), 'niches не входят в подпись снимка').not.toBe(reference);
   });
 
   it('T-0.3.9 · стартовая популяция линии не переигрывает поток поколения 1', () => {
