@@ -1156,7 +1156,7 @@ penalty      = 3000 при «застрял» (нет прогресса 200 т�
 
 Столп P-B: каждая мутация объявлена картой с причиной и ответом (Атлас, §1, P4; §6, день 4). Фаза 0, день 4. Ядро возвращает `{ template, params }`, текст собирается в `apps/game/src/i18n` (см. §14).
 
-**Кандидаты** — потомки в `elite` (`parentIndex ≥ 0`): `Δgenes` — из `mutatedGenes` (побочных изменений нормализации нет по построению); `gain = fitness(child) − fitness(parent)` на тех же сидах (родитель — слот 0–15 той же популяции, переоценённый в том же `evaluate`); телеметрия потомка и родителя — `GroupTelemetry` (`deathsByTower`, `leakByRoute`, `zoneTicksByTower`, `hitsByTower`, `hitByTowerSurvived`, `shotsAtDecoyByTower`, `retargetsByTower`, `cloakedTicksByTower`, `chokeWaitTicksByLandmark`, `undergroundTicks`, `idleTicks`; полный список — см. §17). Карта несёт `gene`, `delta`, `template`, `params`, `attribution {tower, route, share}`, `counterHints[]` и `eliteIndex` (D26). **Атрибуция:** `score = gain × nicheShare × (1 + 0.5·isBehavior)`, `nicheShare = p_c` — доля ниши после отбора (промилле). **Правило трёх карт:** сортировать по `score`; не более одной карты на ген; не более одной на нишу; поведенческий ген с `gain > 300` обязан войти; если кандидатов < 3 — добить «закреплением» (лучший ген элиты без изменения). Карты детерминированы: те же сид и действия — те же карты.
+**Кандидаты** — потомки в `elite` (`parentIndex ≥ 0`): `Δgenes` — из `mutatedGenes` (побочных изменений нормализации нет по построению); `gain = fitness(child) − fitness(parent)` на тех же сидах (родитель — слот 0–15 той же популяции, переоценённый в том же `evaluate`); телеметрия потомка и родителя — `GroupTelemetry` (`deathsByTower`, `leakByRoute`, `zoneTicksByTower`, `hitsByTower`, `hitByTowerSurvived`, `shotsAtDecoyByTower`, `retargetsByTower`, `cloakedTicksByTower`, `chokeWaitTicksByLandmark`, `undergroundTicks`, `idleTicks`; полный список — см. §17). Карта несёт `gene`, `delta`, `template`, `params`, `attribution {tower, route, share}`, `counterHints[]` и `eliteIndex` (D26). **Атрибуция:** `score = gain × nicheShare × (1 + 0.5·isBehavior)`, `nicheShare = p_c` — доля ниши после отбора (промилле). **Правило трёх карт:** сортировать по `score`; не более одной карты на ген; не более одной на нишу; поведенческий ген с `gain > 300` обязан войти; если кандидатов < 3 — добить «закреплением» (D125, уточнено D227): ген с максимальным `\|v − d\| / range` среди генов, которых нет в `usedGene`, у лучшего по `value` элита неиспользованной ниши; при равенстве — меньший индекс гена; ниша и ген дописываются каждый в свой набор; неиспользованных ниш не осталось — следующий по `value` элит той же ниши; не хватило и их — явная ошибка, а не меньше трёх карт. Карты детерминированы: те же сид и действия — те же карты.
 
 Шаблоны (RU; `{delta_signed}` всегда с явным знаком). Формат единый: заголовок «Поколение {gen} · линия „{niche_name}“», тело «что изменилось», причина, затем «Ответ: {counter}». Плейсхолдеры шаблонов — единый список: i18n-ключ `card.T_*` (см. §14.6) обязан содержать ровно те же плейсхолдеры, что и строка ниже, — это и проверяет Vitest-сравнение наборов ключей `ru`/`en`.
 
@@ -1205,7 +1205,7 @@ penalty      = 3000 при «застрял» (нет прогресса 200 т�
 
 ### 8.17 Сигнатуры и псевдокод ключевых функций
 
-Сигнатуры `packages/core` (типы — см. §17). Короткие формы `simulateWave(layout, wave, seed)`, `evaluate(population, layout, seeds)`, `evolve(population, fitness, budget, rng)`, `composeWave(population, biomassBudget, rng)`, `explain(prevPop, nextPop, results)` — те же функции: `content` передаётся явно, потому что `Layout` хранит только id биома, а `explain` работает по одной популяции с журналом `parentIndex`/`mutatedGenes` вместо пары «до/после».
+Сигнатуры `packages/core` (типы — см. §17). Короткие формы, встречающиеся в прозе разделов §4–§12 (`simulateWave(layout, wave, seed)`, `evaluate(population, layout, budget)`, `evolve(population, fitness, budget, rng)`, `composeWave(population, biomassBudget, rng)`, `explain(pop, fitness, elite)`), — те же функции с опущенными для краткости аргументами; нормативны подписи ниже и блок сигнатур канона C6: `content` передаётся явно, потому что `Layout` хранит только id биома, а `explain` работает по одной популяции с журналом `parentIndex`/`mutatedGenes` вместо пары «до/после».
 
 ```ts
 export function simulateWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number, actions?: Action[]): WaveResult;
@@ -1301,9 +1301,9 @@ export function evolve(population, fitness, elite, budget, wave, rng): { populat
 ```
 
 ```ts
-export function composeWave(content, population, fitness, cards, wave, biome, biomassBudget, rng): WaveSpec {
+export function composeWave(content, population, fitness, cards, wave, biome, biomassBudget, budget, rng): WaveSpec {
   if (wave === 1) return wildTypeWave(content, biome, biomassBudget, rng); // B(1) дикого типа группами по 2; входы и задержки — теми же assignEntrances/assignDelays (D210)
-  const k = nicheCount(population); const shares = content.tuning.evolution.nicheShares[k];   // 40/25/20/15
+  const k = budget.nicheCount; const shares = content.tuning.evolution.nicheShares[k];   // 40/25/20/15; из бюджета, не из разметки (D209)
   const elite = range(0, population.eliteCount).filter(i => fitness[i].value >= 0);
   const byNiche = groupBy(elite, i => population.niches[i]);
   const ranked = sortBy(Object.keys(byNiche), n => -meanFitness(byNiche[n], fitness));
@@ -1477,7 +1477,7 @@ export function explain(population, fitness, elite, content, layout, arsenal, wa
 ```ts
 export interface DossierEntry {
   nicheId: number; gene: number;
-  target?: { tower?: string; landmark?: string; route?: number }; // MutationCard.attribution
+  target?: { tower?: string; landmark?: string; route?: number }; // из MutationCard.attribution (tower, route) и params.landmark
   firstGen: number; lastConfirmedGen: number;   // подтверждение = ген остаётся в элите линии
   status: 'new' | 'established' | 'forgotten';  // new: 1 поколение; established: ≥3 подтверждений (⚠ допущение); forgotten: 3 без подтверждения
 }
@@ -2061,7 +2061,7 @@ interface StrainCodePayload {
 
 ### 14.6 Локализация RU/EN с первого дня (фаза 1 E1.5, полный EN-проход — фаза 3 E3.2)
 
-Файлы `packages/content/i18n/ru.json` (источник истины) и `en.json`; плоские ключи `namespace.entity.field` — через точки, не через двоеточие: D37 задаёт формат **внешних идентификаторов контента** (реплей, телеметрия, JSON, коды линий), а ключ локализации — путь, в котором `entity` совпадает с id без префикса пространства (`tower:macrophage` → `tower.macrophage.name`). Ядро языка не знает: карты и имена ниш выходят из `packages/core` как `{ template, params }`, текст собирается в `apps/game/src/i18n`. Пространства ключей (D128): `card.*`, `tower.*`, `upgrade.*`, `vaccine.*`, `zone.*`, `action.*`, `gene.*`, `damage.*`, `landmark.*`, `niche.*`, `behavior.*.name`, `behavior.*.hint`, `ui.*`; в `params` ядро передаёт только id с префиксом и числа, поэтому любая строка, которую видит игрок, приходит ключом, а не сборкой в коде.
+Файлы `packages/content/i18n/ru.json` (источник истины) и `en.json`; плоские ключи `namespace.entity.field` — через точки, не через двоеточие: D37 задаёт формат **внешних идентификаторов контента** (реплей, телеметрия, JSON, коды линий), а ключ локализации — путь, в котором `entity` совпадает с id без префикса пространства (`tower:macrophage` → `tower.macrophage.name`). Ядро языка не знает: карты и имена ниш выходят из `packages/core` как `{ template, params }`, текст собирается в `apps/game/src/i18n`. Пространства ключей: `card.*`, `tower.*`, `upgrade.*`, `vaccine.*`, `zone.*`, `action.*`, `gene.*`, `damage.*`, `ui.*`, `ach.*` (канон C18.5) плюс дополнения D128 — `landmark.*`, `niche.*`, `behavior.*.name`, `behavior.*.hint`; в `params` ядро передаёт только id с префиксом и числа, поэтому любая строка, которую видит игрок, приходит ключом, а не сборкой в коде.
 
 ```json
 {

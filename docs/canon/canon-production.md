@@ -78,7 +78,7 @@
 
 ### C18.5 Локализация RU/EN с первого дня
 
-- Файлы: `packages/content/i18n/ru.json` (источник истины), `packages/content/i18n/en.json`; плоские ключи `namespace.entity.field`: `tower.macrophage.name`, `tower.macrophage.upgrade.a1.name`, `gene.resist_oxidative.name`, `niche.fireproof.name`, `vaccine.antitoxin.desc`, `card.T_RESIST` (шаблоны из C6 с теми же плейсхолдерами `{gen}`, `{tower_name}`), `ui.hud.wave`, `ui.build.ready`, `ach.first_blood.title`.
+- Файлы: `packages/content/i18n/ru.json` (источник истины), `packages/content/i18n/en.json`; плоские ключи `namespace.entity.field`: `tower.macrophage.name`, `upgrade.macrophage.a1.name`, `gene.resist_oxidative.name`, `niche.fireproof.name`, `vaccine.antitoxin.desc`, `card.T_RESIST` (шаблоны из C6 с теми же плейсхолдерами `{gen}`, `{tower_name}`), `ui.hud.wave`, `ui.build.ready`, `ach.first_blood.title`.
 - Плюрализация: суффиксы `_one/_few/_many/_other`, форма выбирается через `Intl.PluralRules(locale).select(n)` (у RU — one/few/many/other, у EN — one/other); пример: `ui.report.killed_one: "{n} патоген убит"`, `_few: "{n} патогена убито"`, `_many: "{n} патогенов убито"`. Числа — `Intl.NumberFormat`. Запрещена конкатенация строк; порядок слов задаётся только шаблоном.
 - Идентификаторы контента, коды линий (`strain_code`), сиды и хэши не переводятся. Тест в Vitest сравнивает наборы ключей `ru`/`en` и плейсхолдеры (несовпадение — падение CI). Шрифты с кириллицей — см. C20 (Inter, IBM Plex, JetBrains Mono, Caveat, Press Start 2P покрывают кириллицу; Atkinson Hyperlegible и Space Grotesk — латиница, для RU включается fallback ⚠).
 - Строки карт и ниш генерируются в `packages/core` как `{ template, params }` (C6), а текст собирается в `apps/game/src/i18n` — ядро не знает языка.
