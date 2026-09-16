@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import type { BenchReport } from '../src/batch/bench';
+import type { BaselineWindow, BenchReport } from '../src/batch/bench';
 import { TICKS_PER_SEC_THRESHOLD } from '../src/batch/bench';
 import type { Command, Io } from '../src/index';
 import { COMMANDS, main, resolveCommand } from '../src/index';
@@ -123,20 +123,76 @@ describe('sim-cli bench', () => {
     // `contentHash` — один проход FNV-1a по канонизированным файлам (D159): 8 hex, а не 16 (§17.4).
     expect(report.contentHash).toMatch(/^[0-9a-f]{8}$/);
 
-    // Та же скорость против той же линии — в допуске.
+    // Отчёт прогона формата v1 читается как линия из одного наблюдения: ровно в таком виде линия
+    // лежит в кэше Actions с прежней схемы, и смена формата не должна требовать сброса кэша.
     const io2 = collectIo();
     expect(
       main(['bench', ...FAST, '--baseline', out, '--out', tmpFile('b2.json')], { io: io2, now: scriptedClock(1, 4) }),
     ).toBe(0);
+    expect(io2.lines.join('\n')).toContain('медиана окна из 1');
 
-    // Вдвое медленнее линии — за допуском, ненулевой код.
+    // Полоса предупреждения: вдвое медленнее линии печатается, но прогон не роняет. Ровно так
+    // выглядит штатный шум ubuntu-latest — 21 архивный отчёт CI дал разброс в 2,58 раза на
+    // неизменном коде, и прежний допуск 25 % красил на нём PR, не менявшие ни строки под packages/.
     const io3 = collectIo();
     const code = main(['bench', ...FAST, '--no-absolute', '--baseline', out, '--out', tmpFile('b3.json')], {
       io: io3,
       now: scriptedClock(2, 4),
     });
-    expect(code).toBe(1);
-    expect(io3.errors.join('\n')).toContain('базов');
+    expect(code).toBe(0);
+    expect(io3.lines.join('\n')).toContain('200.0 %');
+
+    // Полоса падения: втрое медленнее линии — ненулевой код.
+    const io4 = collectIo();
+    const failed = main(['bench', ...FAST, '--no-absolute', '--baseline', out, '--out', tmpFile('b4.json')], {
+      io: io4,
+      now: scriptedClock(3, 4),
+    });
+    expect(failed).toBe(1);
+    expect(io4.errors.join('\n')).toContain('базов');
+  });
+
+  it('--update-baseline дописывает замер в окно, а не затирает линию', () => {
+    // Прежняя схема клала на место линии отчёт последнего мержа в main — одно наблюдение, снятое
+    // случайной виртуалкой. Окно из нескольких замеров и есть починка гейта.
+    const line = tmpFile('window.json');
+    for (const ms of [1, 2, 3]) {
+      const io = collectIo();
+      expect(
+        main(
+          [
+            'bench',
+            ...FAST,
+            '--no-absolute',
+            '--update-baseline',
+            line,
+            '--baseline-window',
+            '2',
+            '--out',
+            tmpFile(`u${ms}.json`),
+          ],
+          {
+            io,
+            now: scriptedClock(ms, 4),
+          },
+        ),
+      ).toBe(0);
+    }
+
+    const window = JSON.parse(readFileSync(line, 'utf8')) as BaselineWindow;
+    expect(window.version).toBe(2);
+    expect(window.window).toBe(2);
+    expect(window.samples.map((s) => s.msPerRun)).toEqual([2, 3]);
+
+    // Линия теперь — медиана окна (2.5 мс), а не последний замер: замер 3 мс в допуске.
+    const io = collectIo();
+    expect(
+      main(['bench', ...FAST, '--no-absolute', '--baseline', line, '--out', tmpFile('cmp.json')], {
+        io,
+        now: scriptedClock(3, 4),
+      }),
+    ).toBe(0);
+    expect(io.lines.join('\n')).toContain('2.500 мс/прогон');
   });
 
   it('базовая линия без файла — ненулевой код, а не молчаливый пропуск', () => {

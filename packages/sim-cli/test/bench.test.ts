@@ -9,9 +9,26 @@
  * (D194), и её молчаливая правка обязана ронять тест, а не менять число в отчёте.
  */
 
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { BENCH_SEED_BASE, MIN_REPEATS, TICKS_PER_SEC_THRESHOLD, bench, meetsThreshold } from '../src/batch/bench';
+import type { BaselineVerdict, BaselineWindow, BenchReport } from '../src/batch/bench';
+import {
+  BENCH_SEED_BASE,
+  DEFAULT_BASELINE_WINDOW,
+  DEFAULT_TOLERANCE_PERCENT,
+  DEFAULT_WARN_TOLERANCE_PERCENT,
+  MIN_REPEATS,
+  TICKS_PER_SEC_THRESHOLD,
+  bench,
+  buildReport,
+  compareToBaseline,
+  meetsThreshold,
+  readBaselineWindow,
+  recordBaseline,
+} from '../src/batch/bench';
 import {
   BENCH_CREATURES,
   BENCH_GROUP_COUNT,
@@ -164,5 +181,101 @@ describe('метод замера', () => {
     expect(fast.ticksPerSec).toBe(591 * 1000);
     expect(fast.ticksPerSec).toBeGreaterThanOrEqual(TICKS_PER_SEC_THRESHOLD);
     expect(meetsThreshold(fast)).toBe(true);
+  });
+});
+
+describe('базовая линия — окно замеров', () => {
+  /** Отчёт с заданной скоростью: линия хранит `msPerRun`, всё остальное в ней — пояснение к числу. */
+  function reportAt(msPerRun: number, at: string): BenchReport {
+    const result = bench(content, {
+      runs: 1,
+      repeats: MIN_REPEATS,
+      now: scriptedClock([0, 1, 0, msPerRun, 0, msPerRun, 0, msPerRun]),
+    });
+    return buildReport(content, result, new Date(at), false);
+  }
+
+  function tmpFile(name: string): string {
+    return join(mkdtempSync(join(tmpdir(), 'antigen-baseline-')), name);
+  }
+
+  it('линия — медиана окна, а не последнее наблюдение', () => {
+    // Окно перекошено намеренно: последнее наблюдение 0.5 мс вдвое быстрее медианы 1 мс, и
+    // сравнение с ним объявило бы штатный замер 1 мс двукратной просадкой. Ровно это и валило PR.
+    const path = tmpFile('window.json');
+    let window: BaselineWindow | undefined;
+    for (const [i, ms] of [1.2, 0.9, 1.0, 1.4, 0.5].entries()) {
+      window = recordBaseline(path, reportAt(ms, `2026-09-1${i}T00:00:00.000Z`), DEFAULT_BASELINE_WINDOW);
+    }
+
+    expect(window?.samples).toHaveLength(5);
+    expect(window?.samples.map((s) => s.msPerRun)).toEqual([1.2, 0.9, 1.0, 1.4, 0.5]);
+
+    const verdict = compareToBaseline(
+      bench(content, { runs: 1, repeats: MIN_REPEATS, now: scriptedClock([0, 1, 0, 1, 0, 1, 0, 1]) }),
+      path,
+    );
+    expect(verdict.msPerRun).toBe(1.0);
+    expect(verdict.samples).toBe(5);
+    expect(verdict.spread).toEqual({ min: 0.5, max: 1.4 });
+    expect(verdict.ratioPercent).toBe(100);
+    expect(verdict.passed).toBe(true);
+    expect(verdict.warned).toBe(false);
+  });
+
+  it('окно вытесняет старые наблюдения с головы', () => {
+    const path = tmpFile('trim.json');
+    let window: BaselineWindow | undefined;
+    for (let i = 0; i < 5; i++) window = recordBaseline(path, reportAt(1 + i, `2026-09-0${i + 1}T00:00:00.000Z`), 3);
+
+    expect(window?.window).toBe(3);
+    expect(window?.samples.map((s) => s.msPerRun)).toEqual([3, 4, 5]);
+    expect(readBaselineWindow(path).samples).toHaveLength(3);
+  });
+
+  it('отчёт формата v1 читается как окно из одного наблюдения', () => {
+    // Без этого смена формата потребовала бы ронять кэш Actions руками: в нём лежит отчёт v1.
+    const path = tmpFile('v1.json');
+    writeFileSync(path, `${JSON.stringify(reportAt(2, '2026-09-01T00:00:00.000Z'))}\n`, 'utf8');
+
+    const window = readBaselineWindow(path);
+    expect(window.version).toBe(2);
+    expect(window.samples).toHaveLength(1);
+    expect(window.samples[0].msPerRun).toBe(2);
+  });
+
+  it('две полосы: предупреждение не роняет, падение роняет', () => {
+    const path = tmpFile('bands.json');
+    recordBaseline(path, reportAt(1, '2026-09-01T00:00:00.000Z'), DEFAULT_BASELINE_WINDOW);
+    const measure = (ms: number): BaselineVerdict =>
+      compareToBaseline(
+        bench(content, { runs: 1, repeats: MIN_REPEATS, now: scriptedClock([0, 1, 0, ms, 0, ms, 0, ms]) }),
+        path,
+      );
+
+    expect(DEFAULT_WARN_TOLERANCE_PERCENT).toBe(50);
+    expect(DEFAULT_TOLERANCE_PERCENT).toBe(100);
+
+    // Штатный разброс ubuntu-latest: 21 архивный отчёт CI дал отношение к медиане окна до 174 %.
+    const normal = measure(1.4);
+    expect(normal.warned).toBe(false);
+    expect(normal.passed).toBe(true);
+
+    const noisy = measure(1.74);
+    expect(noisy.warned).toBe(true);
+    expect(noisy.passed).toBe(true);
+
+    // Граница полосы падения принадлежит допуску: роняет то, что за ней.
+    expect(measure(2).passed).toBe(true);
+    const regressed = measure(3);
+    expect(regressed.ratioPercent).toBe(300);
+    expect(regressed.warned).toBe(true);
+    expect(regressed.passed).toBe(false);
+  });
+
+  it('повреждённое окно — отказ, а не пустая линия', () => {
+    const path = tmpFile('broken.json');
+    writeFileSync(path, '{"version":2,"window":9,"samples":[]}', 'utf8');
+    expect(() => readBaselineWindow(path)).toThrow(/базов/);
   });
 });
