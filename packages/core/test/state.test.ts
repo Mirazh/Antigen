@@ -599,9 +599,9 @@ describe('startWave', () => {
     applyLayout(grid, layout);
     bakeTowerField(grid, layout, content);
     const scratch = { dist: new Int32Array(CELLS), dir: new Int8Array(CELLS) };
-    buildFlowField(grid, flowFieldClass(wild), scratch);
+    buildFlowField(grid, flowFieldClass(content, wild), scratch);
     const wildDir = Array.from(scratch.dir);
-    buildFlowField(grid, flowFieldClass(burrower), scratch);
+    buildFlowField(grid, flowFieldClass(content, burrower), scratch);
     const burrowerDir = Array.from(scratch.dir);
 
     // Поля действительно разные: в клетку барьера дикому типу хода нет, а норный в неё входит.

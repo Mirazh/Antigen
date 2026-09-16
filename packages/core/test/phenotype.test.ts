@@ -339,24 +339,16 @@ describe('derivePhenotype', () => {
     expect(wild.towerFearPermille).toBe(0);
     expect(wild.latencyTicks).toBe(0);
 
-    // ⚠ Что именно закрыто этими строками, а что нет. У `choke_pause` и `latency` поле фенотипа
-    // читает шаг тика (`step.ts`: `dormant` держится `latencyTicks`, `waiting` — `chokePauseTicks`),
-    // поэтому для них «нет поля» и есть «нет поведения». У `tower_fear` читателя поля в симуляции
-    // нет вовсе: единственное его поведение — `fear_penalty` в цене клетки flow-field (C5 ген 12,
-    // C3), а геном туда попадает не фенотипом, а `flowFieldClass`, которая берёт ген СЫРЫМ.
-    //
-    // Отсюда следует прямое: на `tower_fear` правило 9 сегодня не действует НИГДЕ, и из трёх
-    // флаговых генов C5 оно фактически работает на двух. Строка ниже — не «так и задумано», а
-    // снимок открытого расхождения, который держит его на виду.
-    //
-    // D204 называет три места применения правила 9 — мутация, сокращение дельты, `derivePhenotype`,
-    // — и `flowFieldClass` среди них не названа. Расширение правила на неё двигает цену пути, а с
-    // ней маршрут и хэш волны на любой карте с выбором маршрута, то есть это решение ПРО ИГРУ и
-    // ответ владельца, а не правка исполнителя. До ответа расхождение закреплено здесь строкой, а
-    // не оставлено молчаливым: она покраснеет ровно в тот день, когда порог доберётся до второго
-    // читателя, — и до того же дня карточку нельзя докладывать как «D204 внесено целиком».
+    // Оба читателя `tower_fear`, а не один (D226). У `choke_pause` и `latency` поле фенотипа читает
+    // шаг тика (`step.ts`: `dormant` держится `latencyTicks`, `waiting` — `chokePauseTicks`), поэтому
+    // для них «нет поля» и есть «нет поведения». У `tower_fear` читателя поля в симуляции нет вовсе:
+    // единственное его поведение — `fear_penalty` в цене клетки flow-field (C5 ген 12, C3), а геном
+    // туда попадает не фенотипом, а `flowFieldClass`. Пока та брала ген СЫРЫМ, правило 9 на
+    // `tower_fear` не действовало нигде и из трёх флаговых генов работало фактически на двух.
     expect(derivePhenotype(wildWith(GENE.tower_fear, 99), content).towerFearPermille).toBe(0);
-    expect(flowFieldClass(wildWith(GENE.tower_fear, 99)).towerFearPermille).toBe(99);
+    expect(flowFieldClass(content, wildWith(GENE.tower_fear, 99)).towerFearPermille).toBe(0);
+    // Выше порога цена клетки видит ген как есть: правило трогает только подпороговую полосу.
+    expect(flowFieldClass(content, wildWith(GENE.tower_fear, 450)).towerFearPermille).toBe(450);
   });
 });
 
@@ -525,7 +517,7 @@ describe('genome', () => {
     // `expectedDamage`: сам геном (стойкости и оболочка для `dpsEffective`, §5.3) и скорость
     // класса (`crossTicks = 1024 / speedUnitsPerTick`). Скорость обязана совпадать с полем
     // фенотипа: выражение §7.6 у них общее.
-    expect(flowFieldClass(g)).toEqual({
+    expect(flowFieldClass(content, g)).toEqual({
       burrowPermille: 400,
       resistSignalPermille: 300,
       towerFearPermille: 200,
@@ -533,7 +525,7 @@ describe('genome', () => {
       genome: g,
       speedUnitsPerTick: 61,
     });
-    expect(flowFieldClass(g).speedUnitsPerTick).toBe(derivePhenotype(g, content).speedUnitsPerTick);
+    expect(flowFieldClass(content, g).speedUnitsPerTick).toBe(derivePhenotype(g, content).speedUnitsPerTick);
   });
 });
 

@@ -571,7 +571,7 @@ export function startWaveOnStream(content: ContentIndex, layout: Layout, wave: W
     // Оставить −1 нельзя: `flow[(−1 × 2 + variant) × cells + cell]` — чтение за левой границей
     // Int32Array, то есть `undefined` и NaN в хэшируемых колонках у T-0.2.4/T-0.2.5.
     phenotypes[k].flowFieldClass = k;
-    const params = flowFieldClass(genome);
+    const params = flowFieldClass(content, genome);
 
     buildFlowField(grid, params, scratch);
     const withBarrier = (k * FLOW_VARIANTS + FLOW_VARIANT.withBarrier) * cells;

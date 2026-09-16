@@ -1376,6 +1376,32 @@ describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, с�
     expect(centroids[tough * NICHE_FEATURE_COUNT]).toBe(285);
   });
 
+  it('подпороговый флаговый ген не даёт признака ниши: правило 9 действует и здесь (D226)', () => {
+    // §8.9 кластеризует ПО ФЕНОТИПУ, а фенотип — то самое место, где подпороговый флаговый ген
+    // считается нулём. Без этого два генома, различающиеся только подпороговым `tower_fear`, ведут
+    // себя, выглядят и стоят одинаково, но оказываются в разных точках пространства линий.
+    //
+    // Из трёх флаговых генов признаками ниш служат два: `tower_fear` и `latency`. `choke_pause`
+    // §8.9 исключает вместе с размером группы, предпочтением пути и изменчивостью как «не тело».
+    expect(testContent.genes[GENE.tower_fear].phenotypeFeature).toBe(true);
+    expect(testContent.genes[GENE.latency].phenotypeFeature).toBe(true);
+    expect(testContent.genes[GENE.choke_pause].phenotypeFeature).toBe(false);
+
+    const wild = wildTypeGenome(testContent);
+    const base = nicheFeatures(testContent, wild);
+
+    // Порог `tower_fear` — 0.1 диапазона, то есть 100 в единицах хранения; 99 ниже него.
+    const below = Int32Array.from(wild);
+    below[GENE.tower_fear] = 99;
+    below[GENE.latency] = 499;
+    expect(Array.from(nicheFeatures(testContent, below))).toEqual(Array.from(base));
+
+    // На границе и выше признак появляется: правило трогает только подпороговую полосу.
+    const at = Int32Array.from(wild);
+    at[GENE.tower_fear] = 100;
+    expect(Array.from(nicheFeatures(testContent, at))).not.toEqual(Array.from(base));
+  });
+
   it('признаки нормируются на полный диапазон гена, а не остаются сырыми (D212)', () => {
     const g = wildTypeGenome(testContent);
     g[GENE.resist_kinetic] = toStorage(0.4, 1000);

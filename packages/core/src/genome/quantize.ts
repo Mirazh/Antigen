@@ -48,6 +48,7 @@ import { fnv1a32Words } from '../hash/fnv';
 import { clamp, roundHalfUp } from '../math/int';
 
 import { GENE, type Genome, HP_SIZE_MAX, toStorage } from './genome';
+import { effectiveGeneValue } from './phenotype';
 
 /**
  * Номер корзины при интервалах, полуоткрытых снизу (`[lo, hi)`): корзина растёт, когда значение
@@ -243,7 +244,12 @@ const NICHE_BUCKETS = 8;
 function normalizedGene(content: ContentIndex, gene: number, g: Genome): number {
   const data = content.genes[gene];
   const lo = toStorage(data.min, data.scale);
-  return Math.trunc(((g[gene] - lo) * PERMILLE) / content.GENE_RANGE[gene]);
+  // Правило 9 действует и здесь (D226): §8.9 кластеризует ПО ФЕНОТИПУ, а фенотип — ровно то место,
+  // где подпороговый флаговый ген считается нулём. Без этого два генома, различающиеся только
+  // подпороговым `tower_fear`, ведут себя, выглядят и стоят одинаково, но оказываются в разных
+  // точках пространства линий — классификация по различию, которого в игре не существует.
+  // `effectiveGeneValue` — тот же источник сравнения, что у `derivePhenotype`: своей копии здесь нет.
+  return Math.trunc(((effectiveGeneValue(g, data) - lo) * PERMILLE) / content.GENE_RANGE[gene]);
 }
 
 /**
