@@ -82,11 +82,40 @@ const genes = genesJson as unknown as Record<string, GeneRow>;
 /**
  * `tuning.json` — единственный файл-объект, а не агрегат записей: ручки настройки существуют в
  * одном экземпляре (§18.5), поэтому схема применяется к файлу целиком, а не к его значениям.
- * В фазе 0 здесь один раздел — `run` (D179), остальные семь заводит T-0.3.1.
+ * Раздел `run` перенесён в день 2 (D179), остальные восемь заводит T-0.3.1 по листингам §24.3 в
+ * редакции D201.
+ *
+ * Перечислены поля, которые читают проверки ниже; полный перечень объявлен схемой и в ядре —
+ * `Tuning` (импортировать его пакету `content` нельзя, §17.1).
  */
 const tuning = tuningJson as unknown as {
   version: number;
-  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number };
+  economy: { killDivisor: number };
+  evolution: {
+    nicheShares: Record<string, number[]>;
+    evalBudgetMin: number;
+    seedsPerGenome: number;
+    kmeansIterations: number;
+    ceilingMaxPermille: number;
+    spawnInterval: { min: number; max: number; total: number };
+    phenoEntropyThreshold: number;
+    degenerateK: number;
+    degenerateArmGen: number;
+    degenerateHysteresisPermille: number;
+  };
+  difficulty: Record<string, { niches: number }>;
+  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number; scoreMultPermille: Record<string, number> };
+  timers: Record<string, unknown>;
+  fitnessWeights: {
+    coreDamage: number;
+    progress: number;
+    lifetime: number;
+    absorbed: number;
+    stuckPenalty: number;
+    capPenalty: number;
+    lifetimeNormTicks: Record<string, number>;
+  };
+  worker: { deadlineMs: number; stepBudgetMs: number };
 };
 
 /** Ключи агрегата в стабильном порядке: обход объекта в тесте не должен зависеть от порядка файла. */
@@ -274,4 +303,497 @@ it('counters каждой башни называют существующие �
     }
   }
   expect(dangling, dangling.join('; ')).toEqual([]);
+});
+
+// ── Ручки настройки: связи, а не только типы (T-0.3.1, D201) ─────────────────────────────────
+
+/**
+ * Проверки этого блока делят работу со схемой ровно так, как решено картой T-0.3.1: в
+ * `tuning.schema.json` живёт всё, что выразимо в JSON Schema draft-07 (обязательность ключей,
+ * закрытый перечень свойств, длина набора долей, положительные знаменатели, форма ключей по биому),
+ * а сюда и в загрузчик ядра вынесено то, что черновик 07 посчитать не умеет: сумма элементов
+ * массива, связь `difficulty[id].niches` с ключами `nicheShares` и сверка с другим файлом данных
+ * (`biomes.json`). Схема, принимающая контент, который алгоритм исполнить не может, бесполезна
+ * (D201) — поэтому обе половины проверяются, а не одна.
+ */
+describe('tuning.json', () => {
+  /** Глубокая копия файла ручек: проверки портят её намеренно, оригинал остаётся целым. */
+  function cloneTuning(): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(tuningJson)) as Record<string, unknown>;
+  }
+
+  /** Все пути к ключам объектов файла, сверху вниз; элементы массивов ключами не считаются. */
+  function keyPaths(value: unknown, prefix: readonly string[] = []): string[][] {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+    const out: string[][] = [];
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const path = [...prefix, key];
+      out.push(path);
+      out.push(...keyPaths((value as Record<string, unknown>)[key], path));
+    }
+    return out;
+  }
+
+  /** Узел копии файла по пути; индекс массива тоже путь, потому что в JS ключ массива — строка. */
+  function nodeAt(root: Record<string, unknown>, path: readonly string[]): Record<string, unknown> {
+    let node = root;
+    for (const key of path) node = node[key] as Record<string, unknown>;
+    return node;
+  }
+
+  /** Удалить ключ по пути. Возвращает изуродованную копию файла. */
+  function withoutKey(path: readonly string[]): Record<string, unknown> {
+    const root = cloneTuning();
+    delete nodeAt(root, path.slice(0, -1))[path[path.length - 1]];
+    return root;
+  }
+
+  /** Подставить значение по пути. */
+  function withValue(path: readonly string[], value: unknown): Record<string, unknown> {
+    const root = cloneTuning();
+    nodeAt(root, path.slice(0, -1))[path[path.length - 1]] = value;
+    return root;
+  }
+
+  /** Дописать ключ в узел-объект по пути; пустой путь — корень файла. */
+  function withExtraKey(path: readonly string[], key: string, value: unknown = 1): Record<string, unknown> {
+    const root = cloneTuning();
+    nodeAt(root, path)[key] = value;
+    return root;
+  }
+
+  /** Пути ко всем узлам-объектам файла, включая корень (пустой путь); массив узлом не считается. */
+  function objectPaths(value: unknown, prefix: readonly string[] = []): string[][] {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+    const out: string[][] = [[...prefix]];
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out.push(...objectPaths((value as Record<string, unknown>)[key], [...prefix, key]));
+    }
+    return out;
+  }
+
+  /** Пути ко всем числам файла, включая элементы массивов: элемент — такая же ручка, как поле. */
+  function numberPaths(value: unknown, prefix: readonly string[] = []): string[][] {
+    if (typeof value === 'number') return [[...prefix]];
+    if (value === null || typeof value !== 'object') return [];
+    const out: string[][] = [];
+    const keys = Array.isArray(value)
+      ? value.map((_, i) => String(i))
+      : Object.keys(value as Record<string, unknown>).sort();
+    for (const key of keys) {
+      out.push(...numberPaths((value as Record<string, unknown>)[key], [...prefix, key]));
+    }
+    return out;
+  }
+
+  /**
+   * Поля, где ноль — законное значение: множитель, вес или доля, а не счётчик и не знаменатель.
+   *
+   * Список ведётся руками, а перебираются все числа файла: новая ручка без нижней границы попадёт
+   * в отчёт проверки ниже, а не пройдёт молча. Обоснование каждой строки — в комментарии.
+   */
+  function zeroIsLegal(path: readonly string[]): boolean {
+    const key = path.join('.');
+    // Доля ниши 0 % — ниша, которую волна не набирает вовсе (§8.11).
+    if (key.startsWith('evolution.nicheShares.')) return true;
+    return [
+      // Экономика: капитал, коэффициенты дохода и доли возврата — ноль означает «нет выплаты».
+      'economy.startAtp',
+      'economy.incomeBase',
+      'economy.incomeSlope',
+      'economy.noLeakBase',
+      'economy.noLeakSlope',
+      'economy.sellRefundPermille',
+      'economy.relocateFeePermille',
+      // Бюджет волны: свободный член и коэффициенты полинома `B(w)` (§11.4) плюс множитель
+      // чемпиона — множитель, а не знаменатель; его ноль — вопрос баланса, а не схемы.
+      'biomass.b0',
+      'biomass.a',
+      'biomass.b',
+      'biomass.bossMultPermille',
+      // Пороги и веса: ноль выключает меру, и это законная настройка (§8.10, §8.18).
+      'evolution.entropyThresholdRel',
+      'evolution.phenoEntropyThreshold',
+      'evolution.immigrants',
+      'evolution.ceilingA',
+      'evolution.ceilingB',
+      'fitnessWeights.coreDamage',
+      'fitnessWeights.progress',
+      'fitnessWeights.lifetime',
+      'fitnessWeights.absorbed',
+      'fitnessWeights.stuckPenalty',
+      'fitnessWeights.capPenalty',
+      // Цель утечки 0 ‰ — «ни одной утечки», законная цель калибровки (§12.3).
+      'difficulty.carrier.leakTargetPermille',
+      'difficulty.outbreak.leakTargetPermille',
+      'difficulty.pandemic.leakTargetPermille',
+    ].includes(key);
+  }
+
+  it('схема требует каждый ключ стартового файла', () => {
+    // D201: «Поля, которые день 3 читает безусловно, объявляются ОБЯЗАТЕЛЬНЫМИ». Проверка идёт
+    // не по списку `required` схемы (его легко забыть дополнить), а по самому файлу: удаление
+    // любого его ключа обязано ронять валидацию. Необязательная ручка — это `undefined` посреди
+    // целочисленного ядра, то есть `NaN` в приспособленности вместо внятной ошибки загрузки.
+    const ajv = makeAjv();
+    const validate = ajv.compile(tuningSchema);
+    const paths = keyPaths(tuningJson);
+    expect(paths.length).toBeGreaterThan(50);
+    const optional: string[] = [];
+    for (const path of paths) {
+      if (validate(withoutKey(path))) optional.push(path.join('.'));
+    }
+    expect(optional, `схема принимает файл без ключей: ${optional.join(', ')}`).toEqual([]);
+  });
+
+  it('схема отвергает незнакомый ключ в любом узле файла', () => {
+    // `additionalProperties: false` — на каждом уровне, а не на двух из девяти: опечатка в имени
+    // ручки обязана быть отказом, а не молча незамеченной ручкой, которую никто не читает.
+    // Проверка идёт не по перечню разделов (его легко не дополнить), а обходом всех узлов файла.
+    const validate = makeAjv().compile(tuningSchema);
+    const accepted: string[] = [];
+    for (const path of objectPaths(tuningJson)) {
+      if (validate(withExtraKey(path, 'mysteryKnob'))) accepted.push(path.join('.') || '(корень)');
+    }
+    expect(accepted, `узлы, принявшие незнакомый ключ: ${accepted.join(', ')}`).toEqual([]);
+  });
+
+  it('схема отвергает дробь на месте любого числа файла', () => {
+    // §17.2: «арифметика целочисленная». Дробная ручка — это `Math.trunc` в неожиданном месте
+    // или расхождение хэша между машинами; поймать её обязана схема, а не тест дня 8.
+    const validate = makeAjv().compile(tuningSchema);
+    const source = tuningJson as unknown as Record<string, unknown>;
+    const accepted: string[] = [];
+    for (const path of numberPaths(tuningJson)) {
+      const value = nodeAt(source, path.slice(0, -1))[path[path.length - 1]] as number;
+      if (validate(withValue(path, value + 0.5))) accepted.push(path.join('.'));
+    }
+    expect(accepted, `поля, принявшие дробь: ${accepted.join(', ')}`).toEqual([]);
+  });
+
+  it('схема отвергает ноль в каждом счётчике и знаменателе', () => {
+    // D201: «знаменатели положительны». Перебираются ВСЕ числа файла, а руками ведётся список
+    // исключений (`zeroIsLegal`), а не список проверяемых полей: ручка, добавленная завтра без
+    // нижней границы, попадёт в отчёт этой проверки.
+    const validate = makeAjv().compile(tuningSchema);
+    const accepted: string[] = [];
+    for (const path of numberPaths(tuningJson)) {
+      if (zeroIsLegal(path)) continue;
+      if (validate(withValue(path, 0))) accepted.push(path.join('.'));
+    }
+    expect(accepted, `счётчики и знаменатели, принявшие ноль: ${accepted.join(', ')}`).toEqual([]);
+  });
+
+  it('схема держит длину набора долей по числу ниш', () => {
+    // D201: «длина набора долей равна числу ниш». Набор из трёх долей под ключом «4» — это
+    // четвёртая ниша, которой волна не досталась вовсе, то есть `undefined` в §8.17.
+    const validate = makeAjv().compile(tuningSchema);
+    for (const key of Object.keys(tuning.evolution.nicheShares).sort()) {
+      const set = tuning.evolution.nicheShares[key];
+      expect(validate(withValue(['evolution', 'nicheShares', key], set.slice(1))), `${key}: набор короче`).toBe(false);
+      expect(validate(withValue(['evolution', 'nicheShares', key], [...set, 0])), `${key}: набор длиннее`).toBe(false);
+    }
+  });
+
+  it('схема держит форму ключей, ключуемых биомом', () => {
+    // D201 и D37: «ключи, ключуемые биомом, несут полные идентификаторы `biome:*`». Ключ без
+    // префикса схема обязана отвергать, а новый биом с префиксом — принимать: закрытый перечень
+    // биомов здесь был бы третьим местом, где живёт их список.
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['fitnessWeights', 'lifetimeNormTicks'];
+    expect(validate(withExtraKey(path, 'bloodstream', 1200)), 'ключ без пространства').toBe(false);
+    expect(validate(withExtraKey(path, 'Biome:Gut', 1200)), 'пространство не в нижнем регистре').toBe(false);
+    expect(validate(withExtraKey(path, 'biome:gut', 1200)), 'новый биом с полным id').toBe(true);
+  });
+
+  it('схема отвергает каждый способ ослабить образец ключа, ключуемого биомом', () => {
+    // Проверка выше берёт две записи, которые не проходят даже через огрызок образца: ни в
+    // «bloodstream», ни в «Biome:Gut» подстроки `biome:` в нижнем регистре нет вовсе. То есть
+    // образец, ослабленный с любого конца или в середине, остаётся с ней зелёным, а принимать
+    // начинает ключи, каких не носит ни один `BiomeData.id` (D37).
+    //
+    // Здесь каждая проба нарушает ровно одну часть `^biome:[a-z][a-z0-9_]*$`, и цена пропуска у
+    // всех одна: `lifetimeNormTicks[biome.id] === undefined`, то есть NaN в знаменателе
+    // `lifetime_n` (§8.5), молча — `noUncheckedIndexedAccess` в проекте выключен.
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['fitnessWeights', 'lifetimeNormTicks'];
+    const weakened = [
+      { key: 'biome:', why: 'пустое тело: `[a-z]` требует хотя бы один символ' },
+      { key: 'biome:GUT', why: 'тело в верхнем регистре' },
+      { key: 'biome:9x', why: 'тело начинается с цифры, а не с буквы' },
+      { key: 'biome:gut!!', why: 'хвост после тела — якорь `$`' },
+      { key: 'my:biome:gut', why: 'приставка перед пространством — якорь `^`' },
+    ];
+    for (const one of weakened) {
+      expect(validate(withExtraKey(path, one.key, 1200)), `«${one.key}»: ${one.why}`).toBe(false);
+    }
+    // Обратная сторона: тело из букв, цифр и подчёркиваний — законный id, и его схема принимает.
+    // Без этой строки все пробы выше прошли бы и на схеме, отвергающей ветку целиком.
+    expect(validate(withExtraKey(path, 'biome:gut_2', 1200)), 'полный id с цифрой и подчёркиванием').toBe(true);
+  });
+
+  it('схема держит границы доли ниши: не меньше нуля и не больше ста', () => {
+    // Ни сумма набора, ни его длина этих границ не ловят: [-10, 40, 40, 30] даёт ровно 100 и длину
+    // 4, то есть проходит обе связи, которые считает загрузчик ядра. А доля вне 0…100 — это доля
+    // бюджета волны (§8.11, §8.17): отрицательная отнимает биомассу у остальных ниш, доля больше
+    // ста забирает больше целого бюджета, и обе дают состав волны, которого §8.17 не описывает.
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['evolution', 'nicheShares', '4'];
+    expect(validate(withValue(path, [-10, 40, 40, 30])), 'доля меньше нуля').toBe(false);
+    expect(validate(withValue(path, [101, 40, 40, 30])), 'доля больше ста').toBe(false);
+    // Обе границы включительны: 0 % — ниша, которую волна не набирает вовсе, 100 % — ниша, взявшая
+    // весь бюджет. Сумму набора схема не считает вовсе (её держат загрузчик и проверка ниже),
+    // поэтому обе пробы для неё законны.
+    expect(validate(withValue(path, [0, 40, 40, 30])), 'ровно ноль').toBe(true);
+    expect(validate(withValue(path, [100, 40, 40, 30])), 'ровно сто').toBe(true);
+  });
+
+  it('схема держит тип переключателя coreHpRestore', () => {
+    // D198: восстановление HP ядра между волнами — настоящее поле файла, а не подразумеваемая
+    // правда кода. Тип у него логический, и это не придирка: `1` и `"true"` — истина в JS, то есть
+    // переключатель, который никогда не выключается, выглядел бы исправным. Ту же границу держит
+    // загрузчик ядра (`tuningBool`) и по той же причине: `apps/game` грузит контент без `ajv`.
+    const validate = makeAjv().compile(tuningSchema);
+    expect(validate(withValue(['run', 'coreHpRestore'], 1)), 'число на месте логического').toBe(false);
+    expect(validate(withValue(['run', 'coreHpRestore'], 'true')), 'строка на месте логического').toBe(false);
+    // И выключенный переключатель — законное значение: без этой строки обе пробы выше прошли бы и
+    // на схеме, которая отвергает поле при любом значении.
+    expect(validate(withValue(['run', 'coreHpRestore'], false)), 'выключенный переключатель').toBe(true);
+  });
+
+  it('схема держит нижнюю границу обоих гистерезисов', () => {
+    // §8.10 и D18: гистерезис — МНОЖИТЕЛЬ порога (1.15 и 1.2), поэтому значение ниже 1000 ‰
+    // означало бы снятие меры ниже порога её постановки: давление включалось бы и снималось на
+    // одной и той же энтропии, то есть каждое поколение. Загрузчик ядра эту границу не держит и
+    // держать не должен — `tuningPositive` требует лишь ≥ 1, — значит она вся здесь.
+    const validate = makeAjv().compile(tuningSchema);
+    for (const key of ['degenerateHysteresisPermille', 'entropyHysteresisPermille']) {
+      expect(validate(withValue(['evolution', key], 999)), `${key}: ниже 1000 ‰`).toBe(false);
+      expect(validate(withValue(['evolution', key], 1000)), `${key}: ровно 1000 ‰`).toBe(true);
+    }
+  });
+
+  it('схема держит верхнюю границу долей в промилле', () => {
+    // §11.3: возврат при продаже (700 ‰) и штраф за перестановку (150 ‰) — доли ЦЕНЫ башни, а не
+    // множители. Возврат 1001 ‰ — это АТФ из воздуха: продал дороже, чем построил, и цикл
+    // «построил — продал» стал бы источником дохода. Верхней границы у долей загрузчик ядра не
+    // проверяет вовсе — обе разбираются через `tuningInt`.
+    const validate = makeAjv().compile(tuningSchema);
+    for (const key of ['sellRefundPermille', 'relocateFeePermille']) {
+      expect(validate(withValue(['economy', key], 1001)), `${key}: больше 1000 ‰`).toBe(false);
+      expect(validate(withValue(['economy', key], 1000)), `${key}: ровно 1000 ‰`).toBe(true);
+    }
+  });
+
+  it('схема держит диапазон числа ниш 3–5', () => {
+    // §8.18: `nicheCount` 4, диапазон 3–5. Ниш вне диапазона — набор долей, которого в файле нет
+    // (проверку связи с ним держат загрузчик ядра и проверка ниже), и k-means на двух кластерах.
+    const validate = makeAjv().compile(tuningSchema);
+    for (const id of Object.keys(tuning.difficulty).sort()) {
+      expect(validate(withValue(['difficulty', id, 'niches'], 2)), `${id}: ниш меньше трёх`).toBe(false);
+      expect(validate(withValue(['difficulty', id, 'niches'], 6)), `${id}: ниш больше пяти`).toBe(false);
+    }
+  });
+
+  it('доли ниш дают сто процентов и длину по числу ниш', () => {
+    // §8.11 — таблица долей по рангу ниши; D201 — объект по числу ниш и ПРОЦЕНТЫ, потому что
+    // §8.17 делит на 100. Сумму элементов массива JSON Schema draft-07 не считает, поэтому
+    // проверка живёт здесь и в загрузчике ядра.
+    const shares = tuning.evolution.nicheShares;
+    expect(Object.keys(shares).sort()).toEqual(['3', '4', '5']);
+    expect(shares['3']).toEqual([45, 33, 22]);
+    expect(shares['4']).toEqual([40, 25, 20, 15]);
+    expect(shares['5']).toEqual([35, 25, 18, 12, 10]);
+    for (const key of Object.keys(shares).sort()) {
+      const set = shares[key];
+      expect(set, `nicheShares[${key}]: длина по числу ниш`).toHaveLength(Number(key));
+      let sum = 0;
+      for (const share of set) sum += share;
+      expect(sum, `nicheShares[${key}]: сумма долей`).toBe(100);
+    }
+    // Связь с числом ниш сложности: у каждой сложности есть свой набор долей (D201, D213).
+    for (const id of Object.keys(tuning.difficulty).sort()) {
+      const niches = tuning.difficulty[id].niches;
+      expect(shares[String(niches)], `difficulty.${id}.niches = ${niches} без набора долей`).toBeDefined();
+    }
+  });
+
+  it('ветки, ключуемые биомом, несут полные идентификаторы biome:*', () => {
+    // D201 и D37: ключ ветки — это `BiomeData.id`, а он с префиксом пространства. Ключ без
+    // префикса дал бы `lifetimeNormTicks[biome.id] === undefined`, то есть NaN в знаменателе
+    // `lifetime_n` — молча, потому что `noUncheckedIndexedAccess` выключен.
+    const norms = tuning.fitnessWeights.lifetimeNormTicks;
+    for (const key of Object.keys(norms).sort()) {
+      expect(key, `lifetimeNormTicks: ключ «${key}»`).toMatch(/^biome:[a-z][a-z0-9_]*$/);
+    }
+  });
+
+  it('каждый биом data/biomes.json имеет свой набор параметров', () => {
+    // Связь между двумя файлами данных: ни одна JSON-схема её не видит, потому что валидирует
+    // один файл. Пропущенный биом — это NaN в приспособленности на нём и только на нём.
+    for (const id of sortedKeys(biomes as unknown as Record<string, unknown>)) {
+      expect(tuning.fitnessWeights.lifetimeNormTicks[id], `биом ${id} без lifetimeNormTicks`).toBeGreaterThan(0);
+    }
+  });
+
+  it('потолок длительности волны живёт только в biomes.json', () => {
+    // D201: «Потолок длительности волны — только `biomes[id].waveCapTicks`». Копия в `timers`
+    // валидировалась бы и входила в `contentHash`, но не читалась бы ни одной строкой: правка
+    // потолка через неё не меняла бы ничего, а калибровка дня 8 объясняла бы расхождение чем
+    // угодно. C14 и §18.5 держат в `timers` ровно две ручки.
+    expect(Object.keys(tuning.timers).sort()).toEqual(['buildBossTicks', 'buildTicks']);
+    for (const id of sortedKeys(biomes as unknown as Record<string, unknown>)) {
+      expect((biomes as unknown as Record<string, { waveCapTicks: number }>)[id].waveCapTicks).toBeGreaterThan(0);
+    }
+  });
+
+  it('знаменатели ручек положительны', () => {
+    // Каждое из этих чисел стоит знаменателем в целочисленном ядре: ноль даёт деление на ноль
+    // посреди волны, отрицательное — перевёрнутый смысл ручки (D201, «знаменатели положительны»).
+    expect(tuning.economy.killDivisor).toBeGreaterThan(0); // доход за убийство, §11.2
+    expect(tuning.run.leakDamageDivisor).toBeGreaterThan(0); // урон ядру при утечке, D199
+    expect(tuning.evolution.seedsPerGenome).toBeGreaterThan(0); // усреднение по сидам, D206
+    expect(tuning.evolution.evalBudgetMin).toBeGreaterThan(0); // минимум бюджета оценки, D30
+    expect(tuning.evolution.kmeansIterations).toBeGreaterThan(0); // итераций k-means, §8.9
+    expect(tuning.evolution.ceilingMaxPermille).toBeGreaterThan(0); // максимум потолка адаптации, §8.15
+    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 30), §8.11
+    expect(tuning.evolution.spawnInterval.max).toBeGreaterThanOrEqual(tuning.evolution.spawnInterval.min);
+    expect(tuning.evolution.spawnInterval.total).toBeGreaterThan(0);
+    for (const id of Object.keys(tuning.fitnessWeights.lifetimeNormTicks).sort()) {
+      expect(tuning.fitnessWeights.lifetimeNormTicks[id], `lifetimeNormTicks[${id}]`).toBeGreaterThan(0);
+    }
+  });
+
+  it('несёт числа §8.18, которых схема §24.3 не знала (дефект Y04)', () => {
+    // Штрафы «застрял» и «выжившие на потолке» (3000 / 3000), итерации k-means (8), интервал
+    // спавна (10 / 30 / 600 тиков) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
+    // день 3 писал бы литералы в ядре против §18.5.
+    expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
+    expect(tuning.fitnessWeights.capPenalty).toBe(3000);
+    expect(tuning.evolution.kmeansIterations).toBe(8);
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
+    // D201: множитель очков — объект по сложностям (§12.5), а не скаляр.
+    expect(tuning.run.scoreMultPermille).toEqual({ carrier: 800, outbreak: 1000, pandemic: 1300 });
+    // D201: бюджет среза главного потока — 4 мс, дедлайн — 5 с; пороги ступеней деградации живут
+    // отдельным ключом `evolution.degradeMs` и с бюджетом среза не путаются.
+    expect(tuning.worker.stepBudgetMs).toBe(4);
+    expect(tuning.worker.deadlineMs).toBe(5000);
+    // D201: параметры детектора вырождения (§8.10) получают места с явно названными единицами —
+    // все три, а не два из трёх. Гистерезис 1.2 снимает тревогу при `H_pheno ≥ 1800 ‰`.
+    expect(tuning.evolution.phenoEntropyThreshold).toBe(1500);
+    expect(tuning.evolution.degenerateK).toBe(4);
+    expect(tuning.evolution.degenerateArmGen).toBe(6);
+    expect(tuning.evolution.degenerateHysteresisPermille).toBe(1200);
+  });
+
+  it('держит суммы, названные документами: веса 10000 и доли 100', () => {
+    // §8.18: «веса `core / progress / lifetime / absorbed` | 4500 / 2500 / 1500 / 1500 | Σ = 10000».
+    // Инвариант парный к «Σ долей ниш = 100» и такой же немой при нарушении: сумма 9900 не роняет
+    // ни одного деления, она просто занижает всю приспособленность на процент — и калибровка дня 8
+    // объясняет это чем угодно. Штрафы в сумму не входят: у них своя строка таблицы.
+    const w = tuning.fitnessWeights;
+    expect(w.coreDamage + w.progress + w.lifetime + w.absorbed).toBe(10000);
+    for (const key of Object.keys(tuning.evolution.nicheShares).sort()) {
+      let sum = 0;
+      for (const share of tuning.evolution.nicheShares[key]) sum += share;
+      expect(sum, `nicheShares[${key}]`).toBe(100);
+    }
+  });
+
+  it('стартовый файл несёт ровно числа документов, ключ в ключ', () => {
+    // Замок на значения целиком, а не на два десятка из шести десятков: без него правка любой
+    // неназванной ручки — 256 прогонов вместо 64, ×2 к бюджету оценки, сдвиг единицы порога —
+    // проходит все три ворот молча. Числа двигает только T-0.8.7, и двигает вместе с этим
+    // эталоном; источник каждой ветки назван в комментарии.
+    expect(tuningJson).toEqual({
+      version: 1,
+      // §11.1 D9 (капитал 300), §11.2 D12 (доход 40 + 8w, убийства ÷8, бонус 15 + 2w),
+      // §11.3 D1/D59 (продажа 70 %) и D2 (перестановка 15 %).
+      economy: {
+        startAtp: 300,
+        incomeBase: 40,
+        incomeSlope: 8,
+        killDivisor: 8,
+        noLeakBase: 15,
+        noLeakSlope: 2,
+        sellRefundPermille: 700,
+        relocateFeePermille: 150,
+      },
+      // §11.4 D11: `B(w) = 100 + 25w + 2w²`; `B_eff = 1.5·B(w)` на босс-волнах 5/10/15/20.
+      biomass: { b0: 100, a: 25, b: 2, bossMultPermille: 1500, bossWaves: [5, 10, 15, 20] },
+      // §8.18 целиком: мю/лямбда 16/48, популяция 64, сиды 4, пороги и гистерезисы §8.10 (D18),
+      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201).
+      evolution: {
+        population: 64,
+        mu: 16,
+        lambda: 48,
+        runsPerGeneration: 256,
+        seedsPerGenome: 4,
+        entropyThresholdRel: 600,
+        entropyHysteresisPermille: 1150,
+        degenerateK: 4,
+        ceilingA: 1000,
+        ceilingB: 150,
+        ceilingMaxPermille: 6000,
+        kmeansIterations: 8,
+        spawnInterval: { min: 10, max: 30, total: 600 },
+        nicheShares: { 3: [45, 33, 22], 4: [40, 25, 20, 15], 5: [35, 25, 18, 12, 10] },
+        phenoEntropyThreshold: 1500,
+        degenerateArmGen: 6,
+        degenerateHysteresisPermille: 1200,
+        degradeMs: { full: 2500, half: 3000, lambda: 4000 },
+        immigrants: 4,
+        evalBudgetMin: 60,
+      },
+      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213).
+      difficulty: {
+        carrier: {
+          biomassMultPermille: 850,
+          mutationGenes: 1,
+          mutationAmplitudePermille: 150,
+          niches: 3,
+          leakTargetPermille: 100,
+        },
+        outbreak: {
+          biomassMultPermille: 1000,
+          mutationGenes: 2,
+          mutationAmplitudePermille: 250,
+          niches: 4,
+          leakTargetPermille: 250,
+        },
+        pandemic: {
+          biomassMultPermille: 1200,
+          mutationGenes: 3,
+          mutationAmplitudePermille: 350,
+          niches: 5,
+          leakTargetPermille: 450,
+        },
+      },
+      // D195 (667 HP и 15 волн в прототипе), D198 (восстановление), D199 (делитель утечки),
+      // §12.5 и D201 (множитель очков — объект по сложностям).
+      run: {
+        waves: 15,
+        coreHp: 667,
+        coreHpRestore: true,
+        leakDamageDivisor: 1,
+        scoreMultPermille: { carrier: 800, outbreak: 1000, pandemic: 1300 },
+      },
+      // D23: 60 с и 75 с перед боссом, 20 тиков в секунду (§17.2).
+      timers: { buildTicks: 1200, buildBossTicks: 1500 },
+      // §8.5 и §8.18: веса 4500/2500/1500/1500 при Σ = 10000, штрафы 3000/3000,
+      // `T_norm = waveCapTicks / 2` по каждому биому `biomes.json`.
+      fitnessWeights: {
+        coreDamage: 4500,
+        progress: 2500,
+        lifetime: 1500,
+        absorbed: 1500,
+        stuckPenalty: 3000,
+        capPenalty: 3000,
+        lifetimeNormTicks: { 'biome:bloodstream': 1200, 'biome:lymph_node': 1800, 'biome:mucosa': 1200 },
+      },
+      // C2 и §8.12: дедлайн 5 с от входа в `report`, срез главного потока 4 мс (D201).
+      worker: { deadlineMs: 5000, stepBudgetMs: 4 },
+    });
+  });
 });

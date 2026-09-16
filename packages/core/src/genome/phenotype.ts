@@ -27,13 +27,16 @@
  *   нет, и то же имя в §8.11 означает другое (интервал между группами входа). Интервал внутри
  *   группы принадлежит очереди спавна (T-0.2.3), и заводить под ним поле фенотипа значило бы
  *   свести два разных числа под одним именем.
- * - **Правило 9 нормализации** (флаговый ген ниже порога сбрасывается в 0). Это правило
- *   `normalizeGenome` (C5, T-0.3.2), а не вывода фенотипа: второе место, где ген «считается
- *   нулём», разошлось бы с первым.
+ * Правило 9 C5 (флаговый ген ниже порога сбрасывается в 0) действует **и здесь** — D204. Прежняя
+ * шапка отдавала его одной `normalizeGenome` (T-0.3.2); нормализацию не проходят ручной,
+ * импортированный и пришедший из реплея геном, и `choke_pause` в полосе 0,05–0,3 давал существу
+ * поведение даром: `chokePauseTicks` больше нуля без слагаемого `flat` в стоимости (D169) и без
+ * иконки. Общий источник обоих мест — `effectiveGeneValue` ниже: два независимых сравнения с
+ * порогом разошлись бы на первой же правке.
  */
 
 import { GENE_COUNT } from '../content/biome';
-import type { ContentIndex } from '../content/index';
+import type { ContentIndex, GeneData, Tuning } from '../content/index';
 import type { ClassParams } from '../flowfield/flowfield';
 import { SIZE_MUL_PERMILLE, clamp, roundHalfUp } from '../math/int';
 
@@ -118,6 +121,30 @@ function thousandths(value: number): number {
 }
 
 /**
+ * Значение гена после правила 9 C5: флаговый ген ниже своего порога читается нулём (D204).
+ *
+ * Флаговый ген — тот, у которого в данных есть `flagThreshold` («ниже — ген считается 0»); их три,
+ * и порог у каждого свой (0,3 с, 0,1 и 0,5 с). Число сюда не выписывается: оно живёт в
+ * `genes.json`, как и всякое число игры (§18.5). `flagThreshold` равен `cost.onlyAbove` — это
+ * пришпилено проверкой контента, — поэтому обнуление и бесплатность включаются на одном и том же
+ * значении и сравнение здесь такое же нестрогое, как в `genomeCost` (D163).
+ *
+ * Порог в данных записан в единицах игрока, а `Genome` хранит промилле у непрерывного гена и целое
+ * у целочисленного (`scale`), поэтому перевод — `roundHalfUp(threshold × scale × 1000)`: тот же
+ * приём, которым `quantize.ts` считает границу иконки, и то же единственное округление ядра (D81).
+ *
+ * Экспортируется, потому что мест применения три (D204): вывод фенотипа здесь, нормализация
+ * (T-0.3.2) и сокращение дельты мутации. Два независимых сравнения с порогом разошлись бы, и
+ * разошлись бы молча — ген просто перестал бы обнуляться в одном из мест.
+ */
+export function effectiveGeneValue(g: Genome, gene: GeneData): number {
+  const threshold = gene.flagThreshold;
+  if (threshold === undefined) return g[gene.index];
+  const value = g[gene.index];
+  return value >= roundHalfUp(threshold * gene.scale * 1000) ? value : 0;
+}
+
+/**
  * Множитель скорости от размера — `size^−0.35` из ряда §7.6 (`Math.pow` в ядре запрещён, §17.2).
  *
  * Индекс — `round((size − 0.7)/0.1)` (§7.6), и в промилле это `roundHalfUp((size − 700) × 10)`:
@@ -191,6 +218,26 @@ export function creatureCost(content: ContentIndex, g: Genome): number {
 }
 
 /**
+ * Фактический урон ядру от одного утёкшего существа — `trunc(biomassCost / run.leakDamageDivisor)`
+ * (D22, D199).
+ *
+ * Функция одна на два места, и это решение D206: тем же выражением считает урон шаг утечки
+ * (`sim/step.ts`) и знаменатель слагаемого `coreDamage_n` приспособленности (§8.5:
+ * «`leakDamage = biomassCost`»). Пока ручка равна единице, две копии выглядели бы одинаково — а
+ * при делителе больше единицы разошлись бы молча: числитель делился бы, знаменатель нет, и
+ * слагаемое весом 4500 уперлось бы в `1/d`, то есть эволюция перестала бы гнаться за утечкой.
+ *
+ * При делителе 1 деления нет вовсе — так записано D22 и так сохранены все хэши фазы 0.
+ *
+ * @param tuning ветка ручек: делитель живёт в разделе `run` (D199)
+ * @param biomassCost стоимость существа — `creatureCost` генома или `Phenotype.biomassCost`
+ */
+export function leakDamage(tuning: Tuning, biomassCost: number): number {
+  const divisor = tuning.run.leakDamageDivisor;
+  return divisor === 1 ? biomassCost : Math.trunc(biomassCost / divisor);
+}
+
+/**
  * Проекция генома на параметры цены клетки — вход `costK`, `passableFor` и `buildFlowField`
  * (§5.3, C3). Именно то, что шапка `flowfield.ts` дня 1 обещает под этим именем.
  *
@@ -199,12 +246,23 @@ export function creatureCost(content: ContentIndex, g: Genome): number {
  *
  * Одноимённое поле `Phenotype.flowFieldClass` — другое: там номер поля в волне, его выдаёт
  * `startWave`. Два имени разведены сознательно (§7.6 против §5.3).
+ *
+ * **Правило 9 действует и здесь** (D226): `tower_fear` уходит в цену клетки через
+ * `effectiveGeneValue`, а не сырым. Иначе подпороговый ген давал бы слагаемое `fear_penalty` (C3) —
+ * ровно то «поведение даром, без стоимости и без иконки», ради запрета которого правило и принято,
+ * — и правило 9 из трёх флаговых генов работало бы фактически на двух: `Phenotype.towerFearPermille`
+ * не читает никто, и цена клетки была единственным читателем гена в симуляции.
+ *
+ * D204 перечислял три места применения — после мутации, после каждого сокращения дельты и в
+ * `derivePhenotype`; `flowFieldClass` четвёртое, и D226 добавил его к перечню вместе с признаками
+ * ниш. Момент выбран не случайно: `tower_fear` — ген фазы 1 и в прототипе заперт, поэтому правка не
+ * сдвинула ни одного хэша; на фазе 1 она стоила бы новых фикстур реплея.
  */
-export function flowFieldClass(g: Genome): ClassParams {
+export function flowFieldClass(content: ContentIndex, g: Genome): ClassParams {
   return {
     burrowPermille: g[GENE.burrow],
     resistSignalPermille: g[GENE.resist_signal],
-    towerFearPermille: g[GENE.tower_fear],
+    towerFearPermille: effectiveGeneValue(g, content.genes[GENE.tower_fear]),
     pathPreferencePermille: g[GENE.path_preference],
     // Два поля ниже дописала T-0.2.4 вместе с `expectedDamage`: §5.3 считает ожидаемый урон как
     // `dpsEffective(tower, genome_k) × crossTicks / 20`, то есть цене клетки нужны и сам геном
@@ -236,6 +294,13 @@ function speedUnitsPerTick(g: Genome): number {
 export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
   const size = g[GENE.size];
   const burrow = g[GENE.burrow];
+
+  // Правило 9 C5 в редакции D204: три флаговых гена читаются через порог из данных, а не как есть.
+  // Перечислены поимённо, а не циклом по всем генам: полей `Phenotype` у них три штуки и каждое
+  // считается своей формулой §7.6. Что флаговых генов ровно три, держит `phenotype.test.ts`.
+  const chokePause = effectiveGeneValue(g, content.genes[GENE.choke_pause]);
+  const towerFear = effectiveGeneValue(g, content.genes[GENE.tower_fear]);
+  const latency = effectiveGeneValue(g, content.genes[GENE.latency]);
 
   // Имя локали отличается от имени поля намеренно: одноимённая функция `speedUnitsPerTick` — общий
   // источник этого выражения для фенотипа и для `ClassParams` (T-0.2.4).
@@ -279,9 +344,9 @@ export function derivePhenotype(g: Genome, content: ContentIndex): Phenotype {
     toxinDps: Math.trunc((TOXIN_DPS_PER_UNIT * g[GENE.toxin]) / 1000),
     decoyPermille: g[GENE.decoy],
     swarmPermille: g[GENE.swarm],
-    towerFearPermille: g[GENE.tower_fear],
-    chokePauseTicks: Math.trunc((TICKS_PER_SECOND * g[GENE.choke_pause]) / 1000),
-    latencyTicks: Math.trunc((TICKS_PER_SECOND * g[GENE.latency]) / 1000),
+    towerFearPermille: towerFear,
+    chokePauseTicks: Math.trunc((TICKS_PER_SECOND * chokePause) / 1000),
+    latencyTicks: Math.trunc((TICKS_PER_SECOND * latency) / 1000),
     groupSize: g[GENE.group_size],
     pathPreferencePermille: g[GENE.path_preference],
     flowFieldClass: -1,

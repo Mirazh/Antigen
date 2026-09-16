@@ -1,0 +1,103 @@
+{
+  "biome": "biome:bloodstream",
+  "towers": [
+    {
+      "id": 0,
+      "type": "tower:macrophage",
+      "x": 7,
+      "y": 3,
+      "a": 0,
+      "b": 0,
+      "priority": "first",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 100
+    },
+    {
+      "id": 1,
+      "type": "tower:complement",
+      "x": 15,
+      "y": 3,
+      "a": 0,
+      "b": 0,
+      "priority": "highest_hp",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 140
+    },
+    {
+      "id": 2,
+      "type": "tower:macrophage",
+      "x": 7,
+      "y": 12,
+      "a": 0,
+      "b": 0,
+      "priority": "first",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 100
+    },
+    {
+      "id": 3,
+      "type": "tower:complement",
+      "x": 15,
+      "y": 12,
+      "a": 0,
+      "b": 0,
+      "priority": "highest_hp",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 140
+    },
+    {
+      "id": 4,
+      "type": "tower:macrophage",
+      "x": 19,
+      "y": 6,
+      "a": 0,
+      "b": 0,
+      "priority": "first",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 100
+    },
+    {
+      "id": 5,
+      "type": "tower:macrophage",
+      "x": 19,
+      "y": 9,
+      "a": 0,
+      "b": 0,
+      "priority": "first",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 100
+    },
+    {
+      "id": 6,
+      "type": "tower:neutrophil",
+      "x": 19,
+      "y": 3,
+      "a": 0,
+      "b": 0,
+      "priority": "most_grouped",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 120
+    },
+    {
+      "id": 7,
+      "type": "tower:neutrophil",
+      "x": 9,
+      "y": 12,
+      "a": 0,
+      "b": 0,
+      "priority": "most_grouped",
+      "hp": 300,
+      "disabledTicks": 0,
+      "invested": 120
+    }
+  ],
+  "barriers": [],
+  "zones": []
+}

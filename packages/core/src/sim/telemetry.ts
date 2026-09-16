@@ -1,20 +1,22 @@
 /**
- * Телеметрия группы волны: единый тип из 25 полей и его накопление (канон C6, C13, D113, D173).
+ * Телеметрия группы волны: единый тип из 26 полей и его накопление (канон C6, C13, D113, D173, D216).
  *
  * Из неё день 3 считает приспособленность, а день 4 — «почему» карт мутаций: каждый плейсхолдер
  * атрибуции C13 — это дробь из полей ниже (`hitByTowerSurvived[t] / hitsByTower[t]`,
  * `idleTicks / (20 × count)` и так далее). Поэтому тип объявляется **один раз и здесь**: день 4 его
  * не переобъявляет и не дополняет, иначе два типа с одним именем разъедутся в `explain`.
  *
- * Почему 25 и почему в этом порядке. Объявление C6 даёт 22 поля (21 плюс `count`, добавленный
+ * Почему 26 и почему в этом порядке. Объявление C6 даёт 22 поля (21 плюс `count`, добавленный
  * D173), D76 добавил три — `damageTaken`, `sumActiveTicks`, `sumMaxPathFracPermille`, — и D113
- * называет сумму: 25. Вариант §17.5 не берётся: в нём нет `deathsByTower` и `leakByRoute`, а
- * `killed` и `leaked` объявлены дважды, то есть тип не компилируется; это дефект документа, он в
- * «Открытых вопросах».
+ * называет сумму: 25. Двадцать шестым дописан `sumLifetimeCappedTicks` (D205, D216): `lifetime_n`
+ * считается с ПОШТУЧНЫМ пределом `Σ min(activeTicks_i, T_norm)`, а такую сумму из сырого
+ * `sumActiveTicks` не восстановить. Вариант §17.5 не берётся: в нём нет `deathsByTower` и
+ * `leakByRoute`, а `killed` и `leaked` объявлены дважды, то есть тип не компилируется; это дефект
+ * документа, он в «Открытых вопросах».
  *
  * Порядок полей — проводной контракт, а не стиль: протокол Worker передаёт «64 записей
  * `GroupTelemetry` плоско, **в порядке полей C6**» (C13, §17.7), поэтому три поля D76 стоят в
- * конце, за `count`, а не в середине.
+ * конце, за `count`, а поштучно ограниченное время — за ними, последним (D216).
  *
  * Счётчики волны (`alive`, `spawned`, `killed`, `leaked`, `pendingGroups`) сюда не входят: это
  * поля `SimState` и `WaveResult` (D101, D175). Поля, зависящие от генов фаз 1–2 (`healedHp`,
@@ -28,6 +30,7 @@
 // поэтому цикл не даёт ни TDZ, ни `undefined` при любом порядке входа. Разорвать его можно было бы
 // только третьим модулем под колонки, а их место закреплено за `sim/state.ts` («Скелет репозитория»).
 import type { BiomeData } from '../content/biome';
+import type { ContentIndex } from '../content/index';
 import { DAMAGE_TYPES } from '../content/index';
 import type { Layout } from './layout';
 import type { SimState } from './state';
@@ -41,7 +44,51 @@ import type { WaveGroup } from './wave-spec';
 const ROUTE_TAG_COUNT = 4;
 
 /**
- * Телеметрия одной группы волны: 25 полей, все суммарные по группе.
+ * Предел поштучного времени жизни `T_norm` — ручка `fitnessWeights.lifetimeNormTicks[biome.id]`
+ * (C6, §8.5). В стартовом контенте она равна половине потолка волны биома: 1200 тиков у
+ * `bloodstream` и `mucosa`, 1800 у `lymph_node`.
+ *
+ * **Место чтения одно, и это принципиально.** `T_norm` входит в `lifetime_n` дважды: срезает
+ * числитель поштучно (`Σ min(activeTicks_i, T_norm)`, D205) и стоит в знаменателе `n × T_norm`
+ * у `scoreFitness`. Два источника разошлись бы ровно тогда, когда калибровка дня 8 (T-0.8.7)
+ * сдвинет ручку с тождества `waveCapTicks / 2`: числитель продолжил бы срезаться по старому
+ * пределу, `lifetime_n` перевалило бы за единицу, сумма слагаемых ушла бы выше шкалы, сработал бы
+ * детектор переполнения §8.15 — и ВСЕ 64 приспособленности обнулились бы без единого сообщения.
+ * Поэтому ручку читает только эта функция, а `evaluate` берёт знаменатель у неё же.
+ *
+ * Тождество ручки с `trunc(waveCapTicks / 2)` — свойство ДАННЫХ, а не кода: его держит проверка
+ * контента, и сдвинуть ручку калибровкой она не мешает.
+ *
+ * Промах по ключу — отказ, а не `undefined`: ключ берётся по полному id биома с пространством имён
+ * (D37, D201), а `undefined` в знаменателе дал бы NaN во всех 64 значениях, и воспроизводимый NaN
+ * прошёл бы тест детерминизма молча.
+ */
+export function lifetimeNormTicks(content: ContentIndex, biome: BiomeData): number {
+  const tNorm = content.tuning.fitnessWeights.lifetimeNormTicks[biome.id];
+  if (tNorm === undefined) {
+    throw new Error(`lifetimeNormTicks: в fitnessWeights.lifetimeNormTicks нет ключа «${biome.id}» (§8.5, D37)`);
+  }
+  return tNorm;
+}
+
+/**
+ * Свернуть поштучное активное время одного существа в `sumLifetimeCappedTicks` его группы —
+ * `min(activeTicks_i, T_norm)` слагаемого `lifetime_n` (D205).
+ *
+ * Точек свёртки три (D216): шаг смертей, шаг утечки и проход по живым на потолке волны в
+ * `collectTelemetry`. Сравнение с пределом стоит здесь одно на все три: два одинаковых выражения в
+ * трёх местах разъехались бы молча — одна из трёх судеб просто перестала бы срезаться, и заметить
+ * это можно было бы только по сдвигу приспособленности.
+ *
+ * Предел применяется к каждому существу, а не к сумме, — в этом вся разница D205: при пределе на
+ * сумме один долгожитель добирал бы за рано погибших сверх своей доли.
+ */
+export function foldLifetimeTicks(telemetry: GroupTelemetry, activeTicks: number, cap: number): void {
+  telemetry.sumLifetimeCappedTicks += Math.min(activeTicks, cap);
+}
+
+/**
+ * Телеметрия одной группы волны: 26 полей, все суммарные по группе.
  *
  * Индексы массивов (C6): башни — по `Layout.towers` (позиция в расстановке, **не** слот в
  * `SimState`), маршруты — `routeTag`, типы — `DamageType`, ориентиры — `landmarks` биома.
@@ -101,17 +148,53 @@ export interface GroupTelemetry {
   sumActiveTicks: number;
   /** Σ максимальной доли пути в промилле (D76) — слагаемое `progress`. */
   sumMaxPathFracPermille: number;
+  /**
+   * `Σ min(activeTicks_i, T_norm)` — поштучно ограниченное время жизни, числитель `lifetime_n`
+   * (D205). Двадцать шестое поле, дописанное в конец (D216).
+   *
+   * Отличается от `sumActiveTicks` тем, что предел стоит на каждом существе, а не на сумме: иначе
+   * один долгоживущий танк добирал бы за рано погибших сверх своей доли, и отбор награждал бы
+   * другое поведение. Сырую сумму D205 при этом сохраняет — она нужна атрибуции C13.
+   *
+   * Складывается тик за тиком не здесь: поштучные счётчики живут вне колонок (`SimState.activeTicks`)
+   * и сворачиваются в эту сумму в трёх точках — на шаге смертей, на шаге утечки и один раз в
+   * `collectTelemetry` по живым на потолке волны (D216).
+   */
+  sumLifetimeCappedTicks: number;
 }
 
 /**
- * Пустая телеметрия группы: все 25 полей нулевые, длины массивов — по расстановке и биому (D178).
+ * Пустая телеметрия группы: все 26 полей нулевые, длины массивов — по расстановке и биому (D178).
  *
  * Два аргумента, а не ноль: длины заданы каноном через число башен, маршрутов, типов урона и
  * ориентиров (C6), и на массивах нулевой длины проверка «все поля нулевые» не проверяла бы ничего.
  */
 export function emptyTelemetry(layout: Layout, biome: BiomeData): GroupTelemetry {
-  const towers = layout.towers.length;
-  const landmarks = biome.landmarks.length;
+  return emptyTelemetrySized(layout.towers.length, biome.landmarks.length);
+}
+
+/**
+ * Та же пустая запись, размеренная ПО ОБРАЗЦУ соседней — той, что уже лежит в этом же массиве
+ * телеметрии (D208: «каждая неоценённая запись создаётся своей, со значением −1 и правильно
+ * размеренными нулевыми массивами»).
+ *
+ * Нужна там, где расстановки на руках нет, а соседняя запись есть: `evolve` дописывает записи «не
+ * оценён» в тот же массив `Fitness`, из которого читает оценки элиты, и брать длины у соседа —
+ * значит гарантировать ровно то, что важно потребителю (кодек популяции D122 и `accumulate`
+ * обходят массив целиком и на разной длине отказывают). Параметр `Layout` в `evolve` ради одних
+ * только длин был бы пятым расхождением с сигнатурой C6, не покрытым ни одним решением.
+ */
+export function emptyTelemetryLike(sample: GroupTelemetry): GroupTelemetry {
+  return emptyTelemetrySized(sample.deathsByTower.length, sample.chokeWaitTicksByLandmark.length);
+}
+
+/**
+ * Единственное место, где перечислены все 26 полей пустой записи (D216).
+ *
+ * Обе формы выше зовут его, а не повторяют перечень: недостающее поле литерала TypeScript поймает,
+ * а массив, размеренный не тем числом, — нет, и разойтись две копии могли бы именно так.
+ */
+function emptyTelemetrySized(towers: number, landmarks: number): GroupTelemetry {
   return {
     deathsByTower: new Int32Array(towers),
     leakByRoute: new Int32Array(ROUTE_TAG_COUNT),
@@ -138,6 +221,7 @@ export function emptyTelemetry(layout: Layout, biome: BiomeData): GroupTelemetry
     damageTaken: 0,
     sumActiveTicks: 0,
     sumMaxPathFracPermille: 0,
+    sumLifetimeCappedTicks: 0,
   };
 }
 
@@ -169,6 +253,7 @@ function cloneTelemetry(src: GroupTelemetry): GroupTelemetry {
     damageTaken: src.damageTaken,
     sumActiveTicks: src.sumActiveTicks,
     sumMaxPathFracPermille: src.sumMaxPathFracPermille,
+    sumLifetimeCappedTicks: src.sumLifetimeCappedTicks,
   };
 }
 
@@ -184,7 +269,7 @@ function addArray(dst: Int32Array, src: Int32Array, what: string): void {
  * `dst += src` поле в поле — форма §8.17 (`accumulate(tel, r.total)`): оценка складывает сюда
  * телеметрию всех сидов одного генома. Источник не меняется.
  *
- * Все 25 полей складываются одинаково, включая `count`: доли атрибуции C13 — это дроби, у которых
+ * Все 26 полей складываются одинаково, включая `count`: доли атрибуции C13 — это дроби, у которых
  * и числитель, и знаменатель суммируются по прогонам, поэтому делить на число сидов не нужно.
  */
 export function accumulate(dst: GroupTelemetry, src: GroupTelemetry): void {
@@ -213,6 +298,7 @@ export function accumulate(dst: GroupTelemetry, src: GroupTelemetry): void {
   dst.damageTaken = (dst.damageTaken + src.damageTaken) | 0;
   dst.sumActiveTicks = (dst.sumActiveTicks + src.sumActiveTicks) | 0;
   dst.sumMaxPathFracPermille = (dst.sumMaxPathFracPermille + src.sumMaxPathFracPermille) | 0;
+  dst.sumLifetimeCappedTicks = (dst.sumLifetimeCappedTicks + src.sumLifetimeCappedTicks) | 0;
 }
 
 /**
@@ -234,13 +320,18 @@ export function sumTelemetry(list: readonly GroupTelemetry[]): GroupTelemetry {
 /**
  * Телеметрия волны по группам — форма §8.17 (`collectTelemetry(state, wave.groups)`).
  *
- * Что здесь считается, а что накоплено раньше. Все поля, кроме двух, тик накапливает по ходу волны
+ * Что здесь считается, а что накоплено раньше. Все поля, кроме трёх, тик накапливает по ходу волны
  * прямо в `state.telemetry[groupIndex]`. Здесь дописываются:
  *
  * 1. `count` — размер группы из `WaveSpec` (знаменатель формул C13, D173);
  * 2. `survivedAtCap` — живые на конец волны: они считаются одним проходом по слотам, потому что до
  *    последнего тика неизвестно, кто доживёт, а тик не должен тратить на это ни одного действия
- *    (§17.8 — 90 нс на существо-тик).
+ *    (§17.8 — 90 нс на существо-тик);
+ * 3. `sumLifetimeCappedTicks` **этих же живых** — третья и последняя точка свёртки поштучного
+ *    времени (D216). Первые две стоят на шагах смертей и утечки, где слот освобождается; доживший
+ *    до потолка не освобождается вовсе, и без этого прохода его вклад пропал бы — то есть занижены
+ *    оказались бы ровно те существа, которые прожили дольше всех, а `lifetime_n` ради них и
+ *    считается. Проход тот же самый, что у `survivedAtCap`: второго обхода слотов не заводится.
  *
  * Записи копируются: `WaveResult` переживает `SimState`, буферы которого переиспользуются между
  * волнами и уходят из Worker через `transfer` (§17.7).
@@ -256,6 +347,7 @@ export function collectTelemetry(state: SimState, groups: readonly WaveGroup[]):
 
   const stateCol = state.creatures.columns[CreatureColumn.state];
   const groupCol = state.creatures.columns[CreatureColumn.groupIndex];
+  const cap = lifetimeNormTicks(state.content, state.biome);
   // Обход по возрастанию слота, а не `id` (D75): тот же порядок, что у хэша и у всех шагов тика.
   // Дыры пропускаются по `occupied`, а не по колонкам: освобождённый слот обнулён целиком, и его
   // `state` равен нулю, то есть коду `dormant` — живому существу, дремлющему у входа (D176).
@@ -264,7 +356,10 @@ export function collectTelemetry(state: SimState, groups: readonly WaveGroup[]):
     const st = stateCol[slot];
     if (st === CreatureState.dead || st === CreatureState.leaked) continue;
     const group = groupCol[slot];
-    if (group >= 0 && group < out.length) out[group].survivedAtCap++;
+    if (group >= 0 && group < out.length) {
+      out[group].survivedAtCap++;
+      foldLifetimeTicks(out[group], state.activeTicks[slot], cap);
+    }
   }
   return out;
 }

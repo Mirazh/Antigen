@@ -1,17 +1,412 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "antigen://schema/tuning.schema.json",
-  "title": "Ручки настройки баланса (D96)",
+  "title": "Ручки настройки баланса (D96, редакция D201)",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "version",
-    "run"
+    "economy",
+    "biomass",
+    "evolution",
+    "difficulty",
+    "run",
+    "timers",
+    "fitnessWeights",
+    "worker"
   ],
   "properties": {
     "version": {
       "type": "integer",
       "minimum": 1
+    },
+    "economy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "startAtp",
+        "incomeBase",
+        "incomeSlope",
+        "killDivisor",
+        "noLeakBase",
+        "noLeakSlope",
+        "sellRefundPermille",
+        "relocateFeePermille"
+      ],
+      "properties": {
+        "startAtp": {
+          "type": "integer"
+        },
+        "incomeBase": {
+          "type": "integer"
+        },
+        "incomeSlope": {
+          "type": "integer"
+        },
+        "killDivisor": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "знаменатель дохода за убийство (§11.2): ноль — деление на ноль в отчёте волны"
+        },
+        "noLeakBase": {
+          "type": "integer"
+        },
+        "noLeakSlope": {
+          "type": "integer"
+        },
+        "sellRefundPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "relocateFeePermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    },
+    "fitnessWeights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coreDamage",
+        "progress",
+        "lifetime",
+        "absorbed",
+        "stuckPenalty",
+        "capPenalty",
+        "lifetimeNormTicks"
+      ],
+      "properties": {
+        "coreDamage": {
+          "type": "integer"
+        },
+        "progress": {
+          "type": "integer"
+        },
+        "lifetime": {
+          "type": "integer"
+        },
+        "absorbed": {
+          "type": "integer"
+        },
+        "stuckPenalty": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "штраф «застрял»: нет прогресса 200 тиков у ≥20 % существ (§8.5, §8.18)"
+        },
+        "capPenalty": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "штраф «выжившие на потолке волны» (§8.5, §8.18)"
+        },
+        "lifetimeNormTicks": {
+          "type": "object",
+          "description": "T_norm по биому, тики; ключ — полный id биома (D37, D201), знаменатель lifetime_n (§8.5)",
+          "propertyNames": { "pattern": "^biome:[a-z][a-z0-9_]*$" },
+          "required": ["biome:bloodstream", "biome:lymph_node", "biome:mucosa"],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deadlineMs",
+        "stepBudgetMs"
+      ],
+      "properties": {
+        "deadlineMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "дедлайн эволюции от входа в report, мс (§8.12, C2)"
+        },
+        "stepBudgetMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "бюджет среза главного потока без Worker, мс; пороги ступеней — evolution.degradeMs (D201)"
+        }
+      }
+    },
+    "biomass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "b0",
+        "a",
+        "b",
+        "bossMultPermille",
+        "bossWaves"
+      ],
+      "properties": {
+        "b0": {
+          "type": "integer"
+        },
+        "a": {
+          "type": "integer"
+        },
+        "b": {
+          "type": "integer"
+        },
+        "bossMultPermille": {
+          "type": "integer"
+        },
+        "bossWaves": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "evolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "population",
+        "mu",
+        "lambda",
+        "runsPerGeneration",
+        "seedsPerGenome",
+        "nicheShares",
+        "immigrants",
+        "evalBudgetMin",
+        "entropyThresholdRel",
+        "entropyHysteresisPermille",
+        "phenoEntropyThreshold",
+        "degenerateK",
+        "degenerateArmGen",
+        "degenerateHysteresisPermille",
+        "degradeMs",
+        "ceilingA",
+        "ceilingB",
+        "ceilingMaxPermille",
+        "kmeansIterations",
+        "spawnInterval"
+      ],
+      "properties": {
+        "population": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mu": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lambda": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "runsPerGeneration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seedsPerGenome": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "сидов на геном; знаменатель усреднения приспособленности (D206)"
+        },
+        "nicheShares": {
+          "type": "object",
+          "description": "доли состава волны по рангу ниши, ПРОЦЕНТЫ; ключ — число ниш; сумма каждого набора = 100 (§8.11, D201)",
+          "additionalProperties": false,
+          "required": ["3", "4", "5"],
+          "properties": {
+            "3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "integer", "minimum": 0, "maximum": 100 } },
+            "4": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "integer", "minimum": 0, "maximum": 100 } },
+            "5": { "type": "array", "minItems": 5, "maxItems": 5, "items": { "type": "integer", "minimum": 0, "maximum": 100 } }
+          }
+        },
+        "immigrants": { "type": "integer", "minimum": 0 },
+        "evalBudgetMin": { "type": "integer", "minimum": 1, "description": "минимум бюджета оценки, биомасса (§8.6, D30)" },
+        "phenoEntropyThreshold": {
+          "type": "integer",
+          "description": "порог энтропии распределения по квантованным фенотипам, промилле бит; максимум 6000 = log2(64) (§8.10, D18)"
+        },
+        "degenerateArmGen": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "поколений до повторного вооружения детектора после пересева (§8.10, D18: 6)"
+        },
+        "degenerateHysteresisPermille": {
+          "type": "integer",
+          "minimum": 1000,
+          "description": "гистерезис снятия тревоги вырождения, промилле: множитель порога, 1.2 → тревога снимается при H_pheno ≥ 1800 ‰ (§8.10, §8.18, D18). Меньше 1000 ‰ означало бы снятие тревоги ниже порога её постановки"
+        },
+        "degradeMs": {
+          "type": "object",
+          "description": "пороги выбора ступени деградации, мс (§8.12); НЕ путать с worker.stepBudgetMs — бюджетом среза, D201",
+          "additionalProperties": false,
+          "required": ["full", "half", "lambda"],
+          "properties": {
+            "full": { "type": "integer", "minimum": 1 },
+            "half": { "type": "integer", "minimum": 1 },
+            "lambda": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "entropyThresholdRel": {
+          "type": "integer",
+          "description": "порог кластерной энтропии, доля максимума в промилле (§8.10)"
+        },
+        "entropyHysteresisPermille": {
+          "type": "integer",
+          "minimum": 1000,
+          "description": "гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10, D18). Меньше 1000 ‰ означало бы снятие давления ниже порога его включения"
+        },
+        "degenerateK": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "поколений ПОДРЯД с признаком вырождения до fallback (§8.10, D18: K = 4); соседей ни у одного из двух признаков нет — считаются распределение по квантованным фенотипам и попарные дистанции центроидов"
+        },
+        "ceilingA": {
+          "type": "integer",
+          "description": "свободный член потолка адаптации, промилле (§8.15, D17)"
+        },
+        "ceilingB": {
+          "type": "integer",
+          "description": "прирост потолка адаптации за волну, промилле (§8.15, D17)"
+        },
+        "ceilingMaxPermille": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "максимум потолка адаптации, промилле (§8.15, §8.18: 6.0)"
+        },
+        "kmeansIterations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "итераций k-means по фенотипу (§8.9, §8.18: 8)"
+        },
+        "spawnInterval": {
+          "type": "object",
+          "description": "интервал между группами одного входа, тики: clamp(total / groupsOnEntrance, min, max) (§8.11, §8.18)",
+          "additionalProperties": false,
+          "required": ["min", "max", "total"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 1 },
+            "max": { "type": "integer", "minimum": 1 },
+            "total": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "difficulty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "carrier",
+        "outbreak",
+        "pandemic"
+      ],
+      "properties": {
+        "carrier": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationGenes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "niches": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 5,
+              "description": "число ниш k; набор долей — evolution.nicheShares[k] (§8.18, D201)"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        },
+        "outbreak": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationGenes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "niches": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 5,
+              "description": "число ниш k; набор долей — evolution.nicheShares[k] (§8.18, D201)"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        },
+        "pandemic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "biomassMultPermille",
+            "mutationGenes",
+            "mutationAmplitudePermille",
+            "niches",
+            "leakTargetPermille"
+          ],
+          "properties": {
+            "biomassMultPermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationGenes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mutationAmplitudePermille": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "niches": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 5,
+              "description": "число ниш k; набор долей — evolution.nicheShares[k] (§8.18, D201)"
+            },
+            "leakTargetPermille": {
+              "type": "integer"
+            }
+          }
+        }
+      }
     },
     "run": {
       "type": "object",
@@ -20,14 +415,17 @@
         "waves",
         "coreHp",
         "coreHpRestore",
-        "leakDamageDivisor"
+        "leakDamageDivisor",
+        "scoreMultPermille"
       ],
       "properties": {
         "waves": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "coreHp": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "coreHpRestore": {
           "type": "boolean"
@@ -37,7 +435,34 @@
           "minimum": 1
         },
         "scoreMultPermille": {
-          "type": "integer"
+          "type": "object",
+          "description": "множитель очков по сложностям, промилле (§12.5, D201)",
+          "additionalProperties": false,
+          "required": ["carrier", "outbreak", "pandemic"],
+          "properties": {
+            "carrier": { "type": "integer", "minimum": 1 },
+            "outbreak": { "type": "integer", "minimum": 1 },
+            "pandemic": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "timers": {
+      "type": "object",
+      "description": "длительность забега; потолок волны здесь НЕ живёт — только biomes[id].waveCapTicks (C14, §18.5, D201)",
+      "additionalProperties": false,
+      "required": [
+        "buildTicks",
+        "buildBossTicks"
+      ],
+      "properties": {
+        "buildTicks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "buildBossTicks": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

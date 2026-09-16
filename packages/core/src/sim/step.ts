@@ -43,6 +43,7 @@
  * куча дня 1). Один «лишний» розыгрыш сдвинул бы каждую последующую волну (D79).
  */
 
+import { leakDamage } from '../genome/phenotype';
 import { CellType, DIR_VECTORS, neighbor, walkable } from '../grid/grid';
 import { DAMAGE_TYPES } from '../content/index';
 import type { DamageType, TowerData } from '../content/index';
@@ -64,6 +65,7 @@ import {
   freeSlot,
 } from './state';
 import type { GroupTelemetry } from './telemetry';
+import { foldLifetimeTicks, lifetimeNormTicks } from './telemetry';
 import {
   PERIODIC_INTERVAL_TICKS,
   RETARGET_INTERVAL_TICKS,
@@ -489,6 +491,10 @@ function moveStep(state: SimState): void {
       }
       // D76: тики в `moving` и `underground` — слагаемое `lifetime` приспособленности.
       telemetry.sumActiveTicks++;
+      // Та же величина поштучно (D205): сумма по группе не даёт разложить себя обратно по
+      // существам, а предел `T_norm` стоит на каждом из них. Счётчик живёт вне колонок (D216),
+      // читается только свёрткой и в хэш не входит.
+      state.activeTicks[slot]++;
     } else {
       // C6, D76: `dormant` и `waiting` идут в `idleTicks`, а не в активные тики, — «ожидание не
       // приносит фитнес даром» (§7.4).
@@ -711,11 +717,15 @@ function periodicStep(state: SimState): void {
  *
  * Осколки `split_on_death` и бросок споры `spores` — фаза 2, их гены заперты («Не входит»
  * карточки); в порядке §7.4 они стоят здесь же, сразу после снятия тела.
+ *
+ * Здесь же первая из трёх точек свёртки поштучного времени жизни (D216): счётчик слота лежит вне
+ * колонок, `freeSlot` обнуляет слот целиком, и после него читать уже нечего.
  */
 function deathStep(state: SimState): void {
   const columns = state.creatures.columns;
   const hpColumn = columns[CreatureColumn.hp];
   const stateColumn = columns[CreatureColumn.state];
+  const lifetimeCap = lifetimeNormTicks(state.content, state.biome);
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -730,6 +740,7 @@ function deathStep(state: SimState): void {
 
     const telemetry = telemetryOf(state, slot);
     if (killer >= 0) telemetry.deathsByTower[killer]++;
+    foldLifetimeTicks(telemetry, state.activeTicks[slot], lifetimeCap);
     state.deathHeat[columns[CreatureColumn.cell][slot]]++;
     state.killed++;
     state.alive--;
@@ -763,10 +774,14 @@ function deathStep(state: SimState): void {
  * у `bloodstream` равен тегу центра, одинаковому для обоих входов, и разметка «север/юг» на нём
  * теряется. Вход же — это и есть маршрут, который выбрал `path_preference` (C5 ген 6, шаблон
  * `T_ROUTE`).
+ *
+ * Вторая точка свёртки поштучного времени жизни (D216) — по той же причине, что и на шаге смертей:
+ * утёкший слот освобождается, и счётчик вне колонок надо списать до `freeSlot`.
  */
 function leakStep(state: SimState): void {
   const columns = state.creatures.columns;
   const cellColumn = columns[CreatureColumn.cell];
+  const lifetimeCap = lifetimeNormTicks(state.content, state.biome);
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -774,10 +789,9 @@ function leakStep(state: SimState): void {
     if (state.grid.cells[cell] !== CellType.core_organ) continue;
 
     const biomass = phenotypeOf(state, slot).biomassCost;
-    const divisor = state.content.tuning.run.leakDamageDivisor;
-    // При делителе 1 деления нет вовсе — так записано D22 («делитель 1, без округления»), и так
-    // сохранены все хэши фазы 0; иначе делим целочисленно (§17.2).
-    const damage = divisor === 1 ? biomass : Math.trunc(biomass / divisor);
+    // Делитель применяет `leakDamage` — общая функция шага утечки и знаменателя приспособленности
+    // (D206): вторая копия этого выражения разошлась бы с первой при первом же повороте ручки.
+    const damage = leakDamage(state.content.tuning, biomass);
     columns[CreatureColumn.state][slot] = CreatureState.leaked;
     state.coreDamage += damage;
     state.coreHp = Math.max(0, state.coreHp - damage);
@@ -785,7 +799,9 @@ function leakStep(state: SimState): void {
     state.leakedCount++;
     state.alive--;
     state.leakHeat[cell]++;
-    telemetryOf(state, slot).leakByRoute[state.grid.routeTag[spawnCellOf(state, slot)]]++;
+    const telemetry = telemetryOf(state, slot);
+    telemetry.leakByRoute[state.grid.routeTag[spawnCellOf(state, slot)]]++;
+    foldLifetimeTicks(telemetry, state.activeTicks[slot], lifetimeCap);
     pushEvent(state, EventType.LEAK, columns[CreatureColumn.id][slot], 0, damage, state.coreHp);
     dropTarget(state, slot);
     freeSlot(state, slot);

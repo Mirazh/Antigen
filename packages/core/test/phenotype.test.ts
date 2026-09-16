@@ -39,7 +39,7 @@ import type { GeneJson, TowerJson, TuningJson } from '../src/content/index';
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, wildTypeGenome } from '../src/genome/genome';
-import { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from '../src/genome/phenotype';
+import { creatureCost, derivePhenotype, effectiveGeneValue, flowFieldClass, genomeCost } from '../src/genome/phenotype';
 import { CHOKE_PAUSE_EDGES, LATENCY_EDGES, quantizeForVisual, visualKey } from '../src/genome/quantize';
 import { fnv1a32Words } from '../src/hash/fnv';
 import { roundHalfUp } from '../src/math/int';
@@ -293,6 +293,110 @@ describe('derivePhenotype', () => {
     const g = armouredGenome();
     expect(derivePhenotype(g, content).visualKey).toBe(visualKey(g));
   });
+
+  it('флаговый ген ниже порога не даёт поведения', () => {
+    // Правило 9 C5 в редакции D204: третье место применения — сам вывод фенотипа. До него
+    // `choke_pause` в полосе 0,05–0,3 давал `chokePauseTicks` больше нуля, то есть поведение
+    // доставалось существу даром — без слагаемого `flat` в стоимости (D169) и без иконки.
+    const choke = content.genes[GENE.choke_pause];
+    const fear = content.genes[GENE.tower_fear];
+    const latency = content.genes[GENE.latency];
+
+    // Порог берётся из данных гена, а не из литерала в ядре. Флаговый ген — тот, у которого поле
+    // `flagThreshold` есть вовсе; их ровно три (C5), и четвёртый уронит эту строку первой.
+    const flagged: string[] = [];
+    for (let i = 0; i < GENE_COUNT; i++) {
+      if (content.genes[i].flagThreshold !== undefined) flagged.push(content.genes[i].id);
+    }
+    expect(flagged).toEqual(['gene:choke_pause', 'gene:tower_fear', 'gene:latency']);
+
+    // Порог в единицах хранения генома: 0,3 с → 300 ‰, 0,1 → 100 ‰, 0,5 с → 500 ‰ (C5).
+    expect(roundHalfUp((choke.flagThreshold ?? -1) * choke.scale * 1000)).toBe(300);
+    expect(roundHalfUp((fear.flagThreshold ?? -1) * fear.scale * 1000)).toBe(100);
+    expect(roundHalfUp((latency.flagThreshold ?? -1) * latency.scale * 1000)).toBe(500);
+
+    // Ниже границы: поведения нет вовсе, хотя формулы §7.6 дали бы 5 тиков, 99 ‰ и 9 тиков.
+    expect(derivePhenotype(wildWith(GENE.choke_pause, 299), content).chokePauseTicks).toBe(0);
+    expect(derivePhenotype(wildWith(GENE.tower_fear, 99), content).towerFearPermille).toBe(0);
+    expect(derivePhenotype(wildWith(GENE.latency, 499), content).latencyTicks).toBe(0);
+    // И ген ниже порога не стоит ничего: обнуление и бесплатность — одно правило (D169, D204).
+    expect(genomeCost(wildWith(GENE.choke_pause, 299), content)).toBe(10);
+
+    // На самой границе порог нестрогий (D163): ген уже включён и уже стоит 1 биомассу.
+    expect(derivePhenotype(wildWith(GENE.choke_pause, 300), content).chokePauseTicks).toBe(6);
+    expect(derivePhenotype(wildWith(GENE.tower_fear, 100), content).towerFearPermille).toBe(100);
+    expect(derivePhenotype(wildWith(GENE.latency, 500), content).latencyTicks).toBe(10);
+    expect(genomeCost(wildWith(GENE.choke_pause, 300), content)).toBe(11);
+
+    // Выше границы — ровно те же числа, что были до правки: она трогает только подпороговую полосу.
+    expect(derivePhenotype(wildWith(GENE.choke_pause, 1500), content).chokePauseTicks).toBe(30);
+    expect(derivePhenotype(wildWith(GENE.tower_fear, 450), content).towerFearPermille).toBe(450);
+    expect(derivePhenotype(wildWith(GENE.latency, 2500), content).latencyTicks).toBe(50);
+
+    // Дикий тип: все три флаговых гена — нули, то есть фикстура замера правкой не задета (D215).
+    const wild = derivePhenotype(wildTypeGenome(content), content);
+    expect(wild.chokePauseTicks).toBe(0);
+    expect(wild.towerFearPermille).toBe(0);
+    expect(wild.latencyTicks).toBe(0);
+
+    // Оба читателя `tower_fear`, а не один (D226). У `choke_pause` и `latency` поле фенотипа читает
+    // шаг тика (`step.ts`: `dormant` держится `latencyTicks`, `waiting` — `chokePauseTicks`), поэтому
+    // для них «нет поля» и есть «нет поведения». У `tower_fear` читателя поля в симуляции нет вовсе:
+    // единственное его поведение — `fear_penalty` в цене клетки flow-field (C5 ген 12, C3), а геном
+    // туда попадает не фенотипом, а `flowFieldClass`. Пока та брала ген СЫРЫМ, правило 9 на
+    // `tower_fear` не действовало нигде и из трёх флаговых генов работало фактически на двух.
+    expect(derivePhenotype(wildWith(GENE.tower_fear, 99), content).towerFearPermille).toBe(0);
+    expect(flowFieldClass(content, wildWith(GENE.tower_fear, 99)).towerFearPermille).toBe(0);
+    // Выше порога цена клетки видит ген как есть: правило трогает только подпороговую полосу.
+    expect(flowFieldClass(content, wildWith(GENE.tower_fear, 450)).towerFearPermille).toBe(450);
+  });
+});
+
+// ── Правило 9 C5 на самой функции (D204) ─────────────────────────────────────────────────────
+
+describe('effectiveGeneValue', () => {
+  it('ген без порога проходит как есть', () => {
+    // Ветка «`flagThreshold` не задан» сегодня мертва: `derivePhenotype` зовёт функцию поимённо на
+    // трёх флаговых генах, и ни один прогон в неё не заходит. Функция экспортирована ровно затем,
+    // что второе и третье места применения D204 — нормализация (T-0.3.2) и сокращение дельты
+    // мутации — позовут её ПО ВСЕМ генам. Неверная ветка обнулила бы или исказила каждый
+    // нефлаговый ген, то есть почти весь геном, оставив три флаговых верными: такую поломку не
+    // видно ни в одном сегодняшнем тесте, а с T-0.3.2 она молча переписала бы отбор.
+    //
+    // Проверяется весь список сразу: у каждого гена своё значение, отличное и от соседних, и от
+    // собственного индекса. Тогда «вернуть 0», «вернуть значение соседнего гена» и «вернуть индекс»
+    // дают три разных красных, а не одно общее.
+    const g = wildTypeGenome(content);
+    for (let i = 0; i < GENE_COUNT; i++) g[i] = i + 1;
+
+    const plain: string[] = [];
+    for (let i = 0; i < GENE_COUNT; i++) {
+      const gene = content.genes[i];
+      if (gene.flagThreshold !== undefined) continue;
+      plain.push(gene.id);
+      expect(effectiveGeneValue(g, gene), `ген ${gene.id} прошёл не как есть`).toBe(i + 1);
+    }
+    // Нефлаговых генов девятнадцать — двадцать два минус три флаговых (C5). Без этой пары строк
+    // пустой или укоротившийся список прошёл бы цикл выше молча.
+    expect(GENE_COUNT).toBe(22);
+    expect(plain).toHaveLength(19);
+
+    // Обратная сторона того же входа: значения выше — единицы промилле, то есть ниже всех трёх
+    // порогов C5 (300, 100, 500), и флаговые гены на нём обязаны обнулиться. Порог, применённый к
+    // гену БЕЗ порога, обнулил бы вместе с ними каждую строку цикла.
+    expect(effectiveGeneValue(g, content.genes[GENE.choke_pause])).toBe(0);
+    expect(effectiveGeneValue(g, content.genes[GENE.tower_fear])).toBe(0);
+    expect(effectiveGeneValue(g, content.genes[GENE.latency])).toBe(0);
+
+    // И на осмысленных величинах, а не только на единицах: непрерывный ген хранится в промилле,
+    // целочисленный — целым (C5, §7.2), и оба возвращаются нетронутыми.
+    expect(effectiveGeneValue(wildWith(GENE.speed, 1500), content.genes[GENE.speed])).toBe(1500);
+    expect(effectiveGeneValue(wildWith(GENE.hp, 500), content.genes[GENE.hp])).toBe(500);
+    expect(effectiveGeneValue(wildWith(GENE.armor_shell, 12), content.genes[GENE.armor_shell])).toBe(12);
+    // Ноль у гена без порога — тоже ноль, а не «сброшен как подпороговый»: две ветки не должны
+    // сойтись случайно на самом частом значении генома.
+    expect(effectiveGeneValue(wildWith(GENE.armor_shell, 0), content.genes[GENE.armor_shell])).toBe(0);
+  });
 });
 
 // ── Стоимость генома (D80, D163) ─────────────────────────────────────────────────────────────
@@ -413,7 +517,7 @@ describe('genome', () => {
     // `expectedDamage`: сам геном (стойкости и оболочка для `dpsEffective`, §5.3) и скорость
     // класса (`crossTicks = 1024 / speedUnitsPerTick`). Скорость обязана совпадать с полем
     // фенотипа: выражение §7.6 у них общее.
-    expect(flowFieldClass(g)).toEqual({
+    expect(flowFieldClass(content, g)).toEqual({
       burrowPermille: 400,
       resistSignalPermille: 300,
       towerFearPermille: 200,
@@ -421,7 +525,7 @@ describe('genome', () => {
       genome: g,
       speedUnitsPerTick: 61,
     });
-    expect(flowFieldClass(g).speedUnitsPerTick).toBe(derivePhenotype(g, content).speedUnitsPerTick);
+    expect(flowFieldClass(content, g).speedUnitsPerTick).toBe(derivePhenotype(g, content).speedUnitsPerTick);
   });
 });
 

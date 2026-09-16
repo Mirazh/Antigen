@@ -93,6 +93,25 @@ export function splitmix32(seed: number): () => number {
 }
 
 /**
+ * Числовой сид именованного потока — `hash(master, name, ...idx)` §17.3, **единственная запись
+ * этой формулы в ядре** (D207: «формула получения числового сида потока живёт в одном месте»).
+ *
+ * Наружу её вынуждает `evaluate`: `EvalBudget` и чекпоинт реплея (§17.6, D208) везут сиды оценки
+ * числами, а повторно хэшировать такой сид через `stream()` запрещено (D174 — сид уже несёт имя
+ * потока и индексы). Без
+ * общей функции `evalSeeds` (T-0.3.4) и `restoreEvalBudget` (T-0.10.1) переписывали бы тело
+ * `stream` каждая по-своему, а вторая копия с переставленным основанием дала бы другой набор
+ * сидов, другую приспособленность и другую популяцию — молча, потому что обе детерминированы.
+ *
+ * @param master сид забега
+ * @param name имя потока из таблицы §17.3
+ * @param idx индексы потока: их состав задаёт та же таблица
+ */
+export function streamSeed(master: number, name: string, ...idx: number[]): number {
+  return fnv1a32Words(Int32Array.of(master, ...idx), fnv1a32Str(name));
+}
+
+/**
  * Именованный поток: `sfc32(splitmix32(FNV-1a(master, name, ...idx)))` — §17.3 дословно.
  *
  * Имена потоков ядра и их индексы заданы таблицей §17.3: `"sim"` — `(wave, generation, j)`,
@@ -104,6 +123,17 @@ export function splitmix32(seed: number): () => number {
  * @param idx индексы потока: их состав задаёт та же таблица
  */
 export function stream(master: number, name: string, ...idx: number[]): Sfc32 {
-  const sm = splitmix32(fnv1a32Words(Int32Array.of(master, ...idx), fnv1a32Str(name)));
+  return seedStream(streamSeed(master, name, ...idx));
+}
+
+/**
+ * Генератор из уже посчитанного числового сида — `sfc32(splitmix32(seed))` (D174).
+ *
+ * Одно место на три вызывающих: `stream()` выше, `startWave` (сид волны приходит числом) и
+ * `evaluate` (сценарий оценки строится на том же генераторе, который потом работает в симуляции,
+ * D207). Четвёртая копия этих двух строк означала бы поток, разошедшийся на прогреве.
+ */
+export function seedStream(seed: number): Sfc32 {
+  const sm = splitmix32(seed);
   return new Sfc32(sm(), sm(), sm(), sm());
 }

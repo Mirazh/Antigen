@@ -5,6 +5,7 @@
     "packages/*/test/**/*.ts",
     "e2e/**/*.ts",
     "vitest.workspace.ts",
+    "vitest.slow.config.ts",
     "playwright.config.ts"
   ]
 }

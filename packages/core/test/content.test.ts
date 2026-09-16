@@ -33,7 +33,7 @@ import tuningJson from '@antigen/content/data/tuning.json';
 import type { BiomeJson } from '../src/content/biome';
 import { GENE_COUNT, GENE_IDS, loadBiome } from '../src/content/biome';
 import type { GeneJson, RawContentFiles, TowerJson, TuningJson } from '../src/content/index';
-import { canonicalJson, loadContent } from '../src/content/index';
+import { canonicalJson, DIFFICULTY_IDS, loadContent } from '../src/content/index';
 import { buildDistBase } from '../src/flowfield/flowfield';
 
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
@@ -276,6 +276,39 @@ describe('loadContent', () => {
     expect(Object.keys(reversed.biomes)).toEqual(['biome:aaa', 'biome:bloodstream']);
   });
 
+  it('раскладывает ключи агрегатов по кодовым единицам, а не по локали', () => {
+    // Проверка выше берёт пару «biome:aaa» / «biome:bloodstream», а на такой паре любой компаратор
+    // отвечает одинаково — и `compareCodeUnits`, и `localeCompare`. Здесь пара подобрана так, что
+    // ответы РАЗНЫЕ: подчёркивание U+005F по кодовым единицам стоит ПОСЛЕ цифр (U+0030…U+0039), а
+    // в сортировке по локали пунктуация идёт перед цифрами. То есть по §17.2 порядок обязан быть
+    // «biome:a0x», «biome:a_x», а сортировка по локали дала бы обратный.
+    //
+    // Цена расхождения — не косметика: порядок ключей уходит в `canonicalJson`, а из него в
+    // `contentHash` (§17.1). Компаратор, зависящий от локали и версии ICU, дал бы разный хэш на
+    // машине разработчика и в CI — то есть реплей, не открывающийся на соседней машине.
+    const zero = cloneBloodstream();
+    zero.id = 'biome:a0x';
+    const under = cloneBloodstream();
+    under.id = 'biome:a_x';
+
+    const straight = loadContent({ biomes: { 'biome:a0x': zero, 'biome:a_x': under }, ...otherFiles });
+    const reversed = loadContent({ biomes: { 'biome:a_x': under, 'biome:a0x': zero }, ...otherFiles });
+    expect(Object.keys(straight.biomes)).toEqual(['biome:a0x', 'biome:a_x']);
+    expect(Object.keys(reversed.biomes)).toEqual(['biome:a0x', 'biome:a_x']);
+    expect(Object.keys(straight.distBase)).toEqual(['biome:a0x', 'biome:a_x']);
+
+    // Ветка башен сортируется своим вызовом и ослабнуть может отдельно — значит и проверяется
+    // отдельно, той же парой.
+    const towerZero = JSON.parse(JSON.stringify(otherFiles.towers['tower:macrophage'])) as TowerJson;
+    towerZero.id = 'tower:a0x';
+    const towerUnder = JSON.parse(JSON.stringify(otherFiles.towers['tower:macrophage'])) as TowerJson;
+    towerUnder.id = 'tower:a_x';
+    const towersStraight = loadContent({ ...baseFiles, towers: { 'tower:a0x': towerZero, 'tower:a_x': towerUnder } });
+    const towersReversed = loadContent({ ...baseFiles, towers: { 'tower:a_x': towerUnder, 'tower:a0x': towerZero } });
+    expect(Object.keys(towersStraight.towers)).toEqual(['tower:a0x', 'tower:a_x']);
+    expect(Object.keys(towersReversed.towers)).toEqual(['tower:a0x', 'tower:a_x']);
+  });
+
   it('отклоняет запись, ключ которой не совпадает с её id', () => {
     // Раскладка агрегата держится на равенстве ключа и `id`; расхождение — испорченный контент,
     // а не повод молча выбрать одно из двух (P2 «движок владеет состоянием», §24.3).
@@ -449,6 +482,17 @@ describe('loadContent на данных пакета', () => {
     expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(/run\.coreHp/);
   });
 
+  it('роняет tuning.json, который не объект, назвав файл', () => {
+    // Верхняя строка `loadTuning` — единственная проверка, отделяющая испорченный файл от разбора
+    // его полей. Без неё строка или число уходят в `tuningBranch` и дают сырой TypeError вместо
+    // названного отказа: имени файла в сообщении не окажется, и виноватым будет выглядеть первый
+    // же раздел. Найдено мутационной проверкой T-0.3.1: подмена условия на `false` оставляла всю
+    // сюиту зелёной.
+    for (const bad of ['строка', 7, null, true, []]) {
+      expect(() => loadContent({ ...baseFiles, tuning: bad as unknown as TuningJson })).toThrow(/tuning\.json/);
+    }
+  });
+
   it('доводит до индекса переключатель coreHpRestore и роняет нелогическое значение (D198)', () => {
     // D198: ручка названа каноном C14 и колонкой «Как изменить» D22, поэтому она обязана быть
     // настоящим полем индекса, а не подразумеваемой правдой. Исполняет флаг день 6 (T-0.6.4):
@@ -482,5 +526,807 @@ describe('loadContent на данных пакета', () => {
     const broken = JSON.parse(JSON.stringify(otherFiles.genes)) as Record<string, GeneJson>;
     delete broken['gene:mutability'];
     expect(() => loadContent({ ...baseFiles, genes: broken })).toThrow(/index 21/);
+  });
+
+  /** Изменяемая копия агрегата генов: проверки ниже портят в ней по одной записи. */
+  function cloneGenes(): Record<string, GeneJson> {
+    return JSON.parse(JSON.stringify(otherFiles.genes)) as Record<string, GeneJson>;
+  }
+
+  /**
+   * Агрегат генов с ДВАДЦАТЬ ТРЕТЬЕЙ записью — копией `gene:speed` под своим id и своим `index`.
+   *
+   * Лишняя запись, а не подменённая, — условие проверок ниже, а не украшение. Запись, занявшая
+   * место одной из двадцати двух, оставила бы в раскладке пропуск, и загрузку уронил бы замыкающий
+   * проход «в genes.json нет записи с index i» — то есть проверка была бы зелёной и с выключенной
+   * веткой, которую она ставит. С двадцатью тремя записями пропуска нет: все 22 слота заняты
+   * настоящими генами, и наблюдаема остаётся ровно испорченная запись.
+   */
+  function genesWithExtra(id: string, index: number): Record<string, GeneJson> {
+    const genes = cloneGenes();
+    const extra = JSON.parse(JSON.stringify(genes['gene:speed'])) as GeneJson;
+    extra.id = id;
+    extra.index = index;
+    genes[id] = extra;
+    return genes;
+  }
+
+  it('отклоняет запись towers, ключ которой не совпадает с её id', () => {
+    // Сверка ключа с `id` записи в загрузчике не одна: биомы, башни и гены проверяются тремя
+    // отдельными ветками, а проверка стояла только на биомах («отклоняет запись, ключ которой не
+    // совпадает с её id»). Ослабленная ветка `towers` положила бы в индекс `towers['tower:typo']` с
+    // `TowerData.id` «tower:macrophage»: ключ, по которому `TowerInstance.type` (T-0.2.3) башню не
+    // найдёт, притом что файл на вид цел и `contentHash` от него честный.
+    //
+    // Сверяется текст отказа целиком: он обязан назвать ОБЕ стороны расхождения — и ключ, и id, —
+    // иначе испорченный агрегат придётся искать глазами.
+    const broken = JSON.parse(JSON.stringify(otherFiles.towers)) as Record<string, TowerJson>;
+    broken['tower:typo'] = broken['tower:macrophage'];
+    delete broken['tower:macrophage'];
+    expect(() => loadContent({ ...baseFiles, towers: broken })).toThrow(
+      new Error('content: ключ «tower:typo» в towers.json не совпадает с id записи «tower:macrophage»'),
+    );
+  });
+
+  it('отклоняет запись genes, ключ которой не совпадает с её id', () => {
+    // Третья копия той же сверки. У генов цена расхождения выше, чем у башен: запись под чужим
+    // ключом всё равно ложится в слот по своему полю `index`, то есть в раскладку
+    // `Genome = Int32Array(22)`, и агрегат с опечаткой в ключе выглядел бы загруженным целиком.
+    const broken = cloneGenes();
+    broken['gene:typo'] = broken['gene:speed'];
+    delete broken['gene:speed'];
+    expect(() => loadContent({ ...baseFiles, genes: broken })).toThrow(
+      new Error('content: ключ «gene:typo» в genes.json не совпадает с id записи «gene:speed»'),
+    );
+  });
+
+  it('отклоняет второй ген с уже занятым index — на 23 записях, где пропуска нет', () => {
+    // Слот гена — это раскладка `Genome = Int32Array(22)`, то есть форма хэшируемого состояния
+    // (§17.4). Молча перезаписанный слот означал бы два разных гена в одном слове генома: разошлись
+    // бы и баланс, и `hashState`, а файл выглядел бы загруженным без единой жалобы.
+    //
+    // Занятые слоты берутся с обоих концов таблицы C5 и из середины: ветка, стерегущая только
+    // нулевой слот, прошла бы на одной пробе.
+    const cases = [
+      { index: 0, occupied: 'gene:speed' },
+      { index: 11, occupied: 'gene:resist_signal' },
+      { index: 21, occupied: 'gene:mutability' },
+    ];
+    for (const one of cases) {
+      const genes = genesWithExtra('gene:test_dup', one.index);
+      expect(() => loadContent({ ...baseFiles, genes }), `index ${one.index}`).toThrow(
+        new Error(`content: index ${one.index} занят дважды — «${one.occupied}» и «gene:test_dup»`),
+      );
+    }
+  });
+
+  it('отклоняет ген с index вне раскладки Genome — на 23 записях, где пропуска нет', () => {
+    // Границы наблюдаемы только на лишней записи. При двадцати двух записях выход за границу
+    // оставляет пропуск, и загрузку роняет замыкающий проход по слотам — без всякой проверки
+    // границы. С двадцатью тремя пропуска нет: `index: 25` растянул бы `content.genes` до 26
+    // элементов при объявленных `GENE_COUNT` = 22, а `buildGeneTables` собрал бы таблицы по первым
+    // 22 и лишней записи не заметил. Отрицательный и дробный индекс так же не попадают ни в один из
+    // 22 слотов: `genes[-1]` и `genes[0.5]` — это свойства массива, а не его элементы.
+    const cases = [
+      { id: 'gene:test_high', index: 25 },
+      { id: 'gene:test_low', index: -1 },
+      { id: 'gene:test_fraction', index: 0.5 },
+    ];
+    for (const one of cases) {
+      const genes = genesWithExtra(one.id, one.index);
+      expect(() => loadContent({ ...baseFiles, genes }), one.id).toThrow(
+        new Error(`content: index гена «${one.id}» равен ${one.index}, а должен быть 0…21`),
+      );
+    }
+  });
+});
+
+// ── Ручки настройки целиком: девять разделов и связи между ними (T-0.3.1, D201) ──────────────
+
+/**
+ * Ветку `tuning` день 2 завёл одним разделом `run` (D179), остальные восемь пришли сюда с
+ * T-0.3.1 по листингам §24.3 в редакции D201. Проверяется не «поле доехало» — это делает
+ * компилятор, — а то, что загрузчик держит связи, которых JSON Schema draft-07 выразить не
+ * может: сумму долей ниш, соответствие числа ниш сложности набору долей, положительность
+ * знаменателей и форму ключей, ключуемых биомом.
+ *
+ * Схема из `packages/content` тут не участвует намеренно: ядро её не видит и видеть не должно
+ * (§17.1). `apps/game` грузит контент через `fetch` без `ajv` вовсе — значит единственная защита
+ * рантайма от испорченного файла ручек и есть загрузчик.
+ */
+describe('ветка tuning целиком', () => {
+  /** Изменяемая копия файла ручек: каждая проверка ниже портит своё поле. */
+  function cloneTuning(): TuningJson {
+    return JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
+  }
+
+  it('доводит до индекса все девять разделов §24.3', () => {
+    const tuning = loadContent(baseFiles).tuning;
+
+    expect(tuning.version).toBe(1);
+    expect(tuning.economy.startAtp).toBe(300);
+    expect(tuning.economy.killDivisor).toBe(8);
+    expect(tuning.biomass.b0).toBe(100);
+    expect(tuning.biomass.bossWaves).toEqual([5, 10, 15, 20]);
+    expect(tuning.evolution.population).toBe(64);
+    expect(tuning.evolution.mu).toBe(16);
+    expect(tuning.evolution.lambda).toBe(48);
+    expect(tuning.evolution.seedsPerGenome).toBe(4);
+    expect(tuning.evolution.evalBudgetMin).toBe(60);
+    expect(tuning.evolution.kmeansIterations).toBe(8);
+    expect(tuning.evolution.ceilingA).toBe(1000);
+    expect(tuning.evolution.ceilingB).toBe(150);
+    expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    // D201: пороги ступеней деградации — отдельный ключ, а не бюджет среза главного потока.
+    expect(tuning.evolution.degradeMs).toEqual({ full: 2500, half: 3000, lambda: 4000 });
+    expect(tuning.worker.stepBudgetMs).toBe(4);
+    expect(tuning.worker.deadlineMs).toBe(5000);
+    // Доли ниш — проценты (D201), набор по числу ниш; §8.17 делит на 100.
+    expect(Array.from(tuning.evolution.nicheShares[4])).toEqual([40, 25, 20, 15]);
+    // D213: профиль фазы 0 читается из `difficulty.outbreak` действующими именами ключей.
+    expect(tuning.difficulty.outbreak.niches).toBe(4);
+    expect(tuning.difficulty.outbreak.mutationGenes).toBe(2);
+    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(250);
+    expect(tuning.difficulty.outbreak.biomassMultPermille).toBe(1000);
+    // D201: множитель очков — объект по сложностям, а не скаляр.
+    expect(tuning.run.scoreMultPermille.outbreak).toBe(1000);
+    expect(tuning.run.scoreMultPermille.carrier).toBe(800);
+    expect(tuning.run.scoreMultPermille.pandemic).toBe(1300);
+    expect(tuning.timers.buildTicks).toBe(1200);
+    expect(tuning.timers.buildBossTicks).toBe(1500);
+    expect(tuning.fitnessWeights.coreDamage).toBe(4500);
+    expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
+    expect(tuning.fitnessWeights.capPenalty).toBe(3000);
+  });
+
+  it('не теряет, не переименовывает и не досочиняет ни одной ручки файла', () => {
+    // Поимённая сверка выше называет два десятка чисел из шести десятков, и ручка, потерянная
+    // загрузчиком, в неё не попала бы. Здесь проверяется свойство целиком: `loadTuning` — «поле в
+    // поле», то есть индекс обязан совпадать с файлом ключ в ключ и значение в значение.
+    //
+    // Сравниваются канонизированные строки: `canonicalJson` сортирует ключи на всех уровнях
+    // (§17.1), поэтому порядок ключей файла в сравнение не входит — только состав и значения.
+    // Числовые ключи `nicheShares` в обеих сторонах строковые: ключей другого рода в JS нет.
+    const content = loadContent(baseFiles);
+    expect(canonicalJson(content.tuning)).toBe(canonicalJson(otherFiles.tuning));
+  });
+
+  /**
+   * Обход чисел файла ручек сверху вниз, по отсортированным ключам; `visit` получает узел, ключ и
+   * значение, поэтому одним обходом и правят копию, и снимают с неё срез.
+   *
+   * Две ветки пропускаются целиком: доли ниш и число ниш сложности. Их значения связаны проверками
+   * самого загрузчика — сумма 100, длина набора по ключу, наличие набора под числом ниш, — и
+   * различными их не сделать. Перестановку долей внутри набора ловит замок «поле в поле» и без
+   * этого: доли одного набора и так различны (§8.11).
+   */
+  function walkFreeNumbers(
+    node: Record<string, unknown>,
+    path: readonly string[],
+    visit: (owner: Record<string, unknown>, key: string, value: number) => void,
+  ): void {
+    for (const key of Object.keys(node).sort()) {
+      const childPath = [...path, key];
+      if (childPath[0] === 'evolution' && childPath[1] === 'nicheShares') continue;
+      if (childPath.length === 3 && childPath[0] === 'difficulty' && childPath[2] === 'niches') continue;
+      const child = node[key];
+      if (typeof child === 'number') {
+        visit(node, key, child);
+      } else if (child !== null && typeof child === 'object') {
+        walkFreeNumbers(child as Record<string, unknown>, childPath, visit);
+      }
+    }
+  }
+
+  it('читает каждую ручку из своего места файла, а не из соседней с тем же значением', () => {
+    // Замок «поле в поле» выше сравнивает канонизированные строки и потому слеп к перестановке
+    // двух ручек с ОДИНАКОВЫМ значением: `fitnessWeights.stuckPenalty` и `capPenalty` обе равны
+    // 3000 (§8.18), `economy.incomeSlope` и `killDivisor` — обе 8. Сегодня такая перестановка не
+    // меняет ничего, а калибровка T-0.8.7 разведёт значения — и день 3 разъедется задним числом,
+    // уже написанным и принятым.
+    //
+    // Поэтому тот же замок ставится на копию файла, в которой все свободные числа различны:
+    // значения раздаются обходом сверху вниз по убыванию от 9000. Убыванием, а не возрастанием,
+    // ради `spawnInterval`: ключ «max» стоит раньше «min», и растущие значения дали бы max < min —
+    // законный отказ загрузчика вместо проверки. Заодно это единственное место, где сверяется
+    // `version`: в самом файле он равен 1, и литерал `1` на его месте виден только здесь.
+    const distinct = cloneTuning();
+    const root = distinct as unknown as Record<string, unknown>;
+    let next = 9000;
+    walkFreeNumbers(root, [], (owner, key) => {
+      owner[key] = next--;
+    });
+
+    // Свойство копии, ради которого она и делается: одинаковых чисел в ней не осталось. Без этой
+    // сверки сломанный обход дал бы зелёную проверку, ничего не проверяющую.
+    const values: number[] = [];
+    walkFreeNumbers(root, [], (_owner, _key, value) => {
+      values.push(value);
+    });
+    expect(values.length).toBeGreaterThan(50);
+    expect(new Set(values).size, 'в копии остались одинаковые числа').toBe(values.length);
+    expect(distinct.fitnessWeights.stuckPenalty).not.toBe(distinct.fitnessWeights.capPenalty);
+    expect(distinct.version).not.toBe(1);
+
+    const content = loadContent({ ...baseFiles, tuning: distinct });
+    expect(canonicalJson(content.tuning)).toBe(canonicalJson(distinct));
+  });
+
+  it('находит T_norm по id биома, а не по имени без пространства (D37, D201)', () => {
+    // Ровно тот доступ, который делает `evaluate` (§8.17): `lifetimeNormTicks[biome.id]`. Ключ без
+    // префикса дал бы `undefined` молча — `noUncheckedIndexedAccess` выключен, — и всё значение
+    // приспособленности стало бы NaN, воспроизводимым и потому незаметным для теста детерминизма.
+    const content = loadContent(baseFiles);
+    const biome = content.biomes['biome:bloodstream'];
+    expect(biome.id).toBe('biome:bloodstream');
+    expect(content.tuning.fitnessWeights.lifetimeNormTicks[biome.id]).toBe(1200);
+    // Тождество §8.18: T_norm = waveCapTicks / 2. Копии потолка волны в ручках при этом нет (D201).
+    expect(content.tuning.fitnessWeights.lifetimeNormTicks[biome.id]).toBe(Math.trunc(biome.waveCapTicks / 2));
+  });
+
+  it('роняет ключ ветки по биому, который не полный id биома (D37)', () => {
+    // Проверяется форма целиком, а не один префикс: `«biome:»` без тела и `«biome:GUT»` — такие же
+    // записи, каких не носит ни один `BiomeData.id`, то есть тот же `undefined` в знаменателе
+    // `lifetime_n`, что и ключ без пространства. Схема отвергает все три (`propertyNames.pattern`),
+    // но `apps/game` грузит контент через `fetch` без `ajv`, поэтому образец стоит и в загрузчике.
+    for (const key of ['bloodstream', 'biome:', 'biome:GUT']) {
+      const broken = cloneTuning();
+      broken.fitnessWeights.lifetimeNormTicks = { [key]: 1200 };
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), `ключ «${key}»`).toThrow(/lifetimeNormTicks/);
+    }
+  });
+
+  it('роняет ключ ветки по биому, ослабляющий любой из двух якорей образца (D37)', () => {
+    // Все три записи проверки выше не проходят и через огрызок образца: подстроки `biome:` в
+    // нижнем регистре нет ни в «bloodstream», ни в «biome:GUT» после префикса, а «biome:» без тела
+    // отвергает любая форма `[a-z]`. То есть якоря `^` и `$` образца `^biome:[a-z][a-z0-9_]*$` она
+    // не проверяет ни с одного конца, и потеря каждого из них прошла бы молча.
+    //
+    // Эти две пробы ловят их по отдельности: «my:biome:gut» проходит образец без `^`, а
+    // «biome:gut!!» — образец без `$`. Пропущенный ключ стоит того же, что и ключ без
+    // пространства: `lifetimeNormTicks[biome.id] === undefined` и NaN во всей приспособленности,
+    // молча — `noUncheckedIndexedAccess` в проекте выключен.
+    for (const key of ['my:biome:gut', 'biome:gut!!']) {
+      const broken = cloneTuning();
+      broken.fitnessWeights.lifetimeNormTicks = { [key]: 1200 };
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), `ключ «${key}»`).toThrow(
+        new RegExp(`ключ «${key}» ветки fitnessWeights\\.lifetimeNormTicks`),
+      );
+    }
+    // И обратная сторона: тело из букв, цифр и подчёркиваний — законный id, ветка его принимает.
+    // Без этой строки обе пробы прошли бы и на образце, отвергающем любой ключ вовсе.
+    const good = cloneTuning();
+    good.fitnessWeights.lifetimeNormTicks = { 'biome:gut_2': 1200 };
+    expect(loadContent({ ...baseFiles, tuning: good }).tuning.fitnessWeights.lifetimeNormTicks['biome:gut_2']).toBe(
+      1200,
+    );
+  });
+
+  it('раскладывает ключи ветки, ключуемой биомом, в один и тот же порядок независимо от порядка файла', () => {
+    // §17.2: обход ключей — только отсортированный. У ветки `biomes` такая проверка стоит выше, и
+    // ветка ручек ничем от неё не отличается: порядок ключей файла иначе доезжает до индекса, а из
+    // индекса — в любой обход ветки, где он станет порядком слагаемых целочисленной суммы.
+    const sorted = ['biome:bloodstream', 'biome:lymph_node', 'biome:mucosa'];
+    const straight = cloneTuning();
+    straight.fitnessWeights.lifetimeNormTicks = {
+      'biome:bloodstream': 1200,
+      'biome:lymph_node': 1800,
+      'biome:mucosa': 1200,
+    };
+    const reversed = cloneTuning();
+    reversed.fitnessWeights.lifetimeNormTicks = {
+      'biome:mucosa': 1200,
+      'biome:lymph_node': 1800,
+      'biome:bloodstream': 1200,
+    };
+    const fromStraight = loadContent({ ...baseFiles, tuning: straight }).tuning;
+    const fromReversed = loadContent({ ...baseFiles, tuning: reversed }).tuning;
+    expect(Object.keys(fromStraight.fitnessWeights.lifetimeNormTicks)).toEqual(sorted);
+    expect(Object.keys(fromReversed.fitnessWeights.lifetimeNormTicks)).toEqual(sorted);
+  });
+
+  it('сортирует ключи ветки по кодовым единицам, а не по локали', () => {
+    // Тройка «bloodstream / lymph_node / mucosa» выше сортируется одинаково любым компаратором,
+    // поэтому проверка порядка сама по себе не отличает `compareCodeUnits` от `localeCompare`.
+    // Здесь пара подобрана так, что ответы РАЗНЫЕ: подчёркивание U+005F по кодовым единицам стоит
+    // ПОСЛЕ цифр (U+0030…U+0039), а в сортировке по локали пунктуация идёт перед ними. Обе записи
+    // — законные id биома по D37, то есть ключи, какие ветка обязана принимать.
+    //
+    // Локале-зависимый компаратор — это порядок ключей, разный на разных машинах и версиях ICU:
+    // он уходит в `canonicalJson`, а из него в `contentHash` (§17.1, §17.2), и реплей с машины
+    // разработчика перестал бы открываться в CI.
+    const straight = cloneTuning();
+    straight.fitnessWeights.lifetimeNormTicks = { 'biome:a0x': 1200, 'biome:a_x': 1800 };
+    const reversed = cloneTuning();
+    reversed.fitnessWeights.lifetimeNormTicks = { 'biome:a_x': 1800, 'biome:a0x': 1200 };
+    const fromStraight = loadContent({ ...baseFiles, tuning: straight }).tuning;
+    const fromReversed = loadContent({ ...baseFiles, tuning: reversed }).tuning;
+    expect(Object.keys(fromStraight.fitnessWeights.lifetimeNormTicks)).toEqual(['biome:a0x', 'biome:a_x']);
+    expect(Object.keys(fromReversed.fitnessWeights.lifetimeNormTicks)).toEqual(['biome:a0x', 'biome:a_x']);
+    // Значения не перепутаны местами: порядок ключей проверяется на разложенной ветке, а не на
+    // пустой.
+    expect(fromReversed.fitnessWeights.lifetimeNormTicks['biome:a0x']).toBe(1200);
+    expect(fromReversed.fitnessWeights.lifetimeNormTicks['biome:a_x']).toBe(1800);
+
+    // Доли ниш сортируются своим вызовом, и наблюдаем он только в диагностике — какой из двух
+    // негодных ключей загрузчик назовёт первым (см. проверку с ключами «3» и «10»). По кодовым
+    // единицам «Z» (U+005A) идёт раньше «a» (U+0061), по локали — наоборот.
+    const shares = cloneTuning();
+    shares.evolution.nicheShares = { ...shares.evolution.nicheShares, a: [100], Z: [100] };
+    expect(() => loadContent({ ...baseFiles, tuning: shares })).toThrow(/ключ «Z»/);
+  });
+
+  it('обходит доли ниш по отсортированным ключам, а не в порядке файла', () => {
+    // Ключи этой ветки — числа, а числовые ключи объекта JS перечисляет по возрастанию значения
+    // независимо от порядка записи: разложить их «не в том порядке» нельзя, и потому обход виден
+    // только в диагностике — какой из двух испорченных наборов загрузчик назовёт первым. По
+    // кодовым единицам (§17.2) «10» идёт раньше «3», по возрастанию числа — наоборот, и это
+    // единственное наблюдаемое следствие сортировки ключей в `loadNicheShares`.
+    const broken = cloneTuning();
+    broken.evolution.nicheShares = {
+      ...broken.evolution.nicheShares,
+      '3': [45, 33, 21],
+      '10': [10, 10, 10, 10, 10, 10, 10, 10, 10, 9],
+    };
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/nicheShares\[10\]/);
+  });
+
+  it('раскладывает ветки по сложности в порядке DIFFICULTY_IDS, а не в порядке файла', () => {
+    // Перечень сложностей — контракт обхода (§17.2, D213): по нему день 3 обходит `difficulty` и
+    // `run.scoreMultPermille`, и порядок его — тот же, что у любой сортировки ядра, по кодовым
+    // единицам. Порядок ключей файла в индекс не попадает: обе ветки собираются перечнем.
+    expect([...DIFFICULTY_IDS]).toEqual(['carrier', 'outbreak', 'pandemic']);
+
+    const reversed = cloneTuning();
+    reversed.difficulty = {
+      pandemic: reversed.difficulty.pandemic,
+      outbreak: reversed.difficulty.outbreak,
+      carrier: reversed.difficulty.carrier,
+    };
+    reversed.run.scoreMultPermille = {
+      pandemic: reversed.run.scoreMultPermille.pandemic,
+      outbreak: reversed.run.scoreMultPermille.outbreak,
+      carrier: reversed.run.scoreMultPermille.carrier,
+    };
+    const tuning = loadContent({ ...baseFiles, tuning: reversed }).tuning;
+    expect(Object.keys(tuning.difficulty)).toEqual(['carrier', 'outbreak', 'pandemic']);
+    expect(Object.keys(tuning.run.scoreMultPermille)).toEqual(['carrier', 'outbreak', 'pandemic']);
+  });
+
+  it('роняет доли ниш, которые не дают сто процентов, — в каждом наборе файла', () => {
+    // Портится каждый набор, а не набор «4»: сумма проверяется у всех, потому что сложности
+    // `carrier` и `pandemic` берут наборы «3» и «5» (D201, D213), и недобор процента в них так же
+    // молча занижает бюджет ниши в §8.17.
+    for (const key of Object.keys(otherFiles.tuning.evolution.nicheShares).sort()) {
+      const broken = cloneTuning();
+      const set = [...broken.evolution.nicheShares[key]];
+      set[0] -= 1;
+      broken.evolution.nicheShares[key] = set;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), `nicheShares[${key}]`).toThrow(
+        new RegExp(`nicheShares\\[${key}\\]`),
+      );
+    }
+  });
+
+  it('роняет набор долей, длина которого не равна числу ниш', () => {
+    const broken = cloneTuning();
+    broken.evolution.nicheShares['4'] = [50, 30, 20];
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/nicheShares\[4\]/);
+  });
+
+  it('роняет число ниш сложности, у которого нет набора долей, — у каждой сложности', () => {
+    // Связь между двумя ветками файла: `composeWave` берёт `nicheShares[nicheCount]` (§8.17), и
+    // отсутствующий набор означал бы `undefined` в делении бюджета волны.
+    //
+    // Проверяются все три сложности, а не одна: у `carrier` ниш 3, у `pandemic` 5 (§12.3), и связь
+    // выключенная для них выглядела бы исправной ровно до первого запуска не на `outbreak`.
+    for (const id of DIFFICULTY_IDS) {
+      const broken = cloneTuning();
+      broken.difficulty[id].niches = 6;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), `difficulty.${id}`).toThrow(
+        new RegExp(`difficulty\\.${id}\\.niches`),
+      );
+    }
+  });
+
+  it('роняет неположительный знаменатель ручек', () => {
+    const kill = cloneTuning();
+    kill.economy.killDivisor = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: kill })).toThrow(/economy\.killDivisor/);
+
+    const seeds = cloneTuning();
+    seeds.evolution.seedsPerGenome = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: seeds })).toThrow(/evolution\.seedsPerGenome/);
+
+    const norm = cloneTuning();
+    norm.fitnessWeights.lifetimeNormTicks['biome:bloodstream'] = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: norm })).toThrow(/lifetimeNormTicks/);
+
+    const iterations = cloneTuning();
+    iterations.evolution.kmeansIterations = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: iterations })).toThrow(/evolution\.kmeansIterations/);
+  });
+
+  /** Ручка файла: имя, которым её называет загрузчик в тексте отказа, и путь к ней в JSON. */
+  interface Knob {
+    what: string;
+    path: readonly string[];
+  }
+
+  /**
+   * Все числа файла ручек: поля разделов, элементы массивов и значения веток, ключуемых числом ниш
+   * и биомом. Имя строится по правилам самого загрузчика — точка для поля раздела, скобки для
+   * элемента массива и для ключа ветки-записи (`biomass.bossWaves[0]`, `evolution.nicheShares[4][0]`,
+   * `fitnessWeights.lifetimeNormTicks[biome:bloodstream]`), поэтому текст отказа сверяется дословно.
+   */
+  function tuningKnobs(): Knob[] {
+    const out: Knob[] = [];
+
+    function walk(node: Record<string, unknown>, path: readonly string[], prefix: string): void {
+      const array = Array.isArray(node);
+      const keys = array ? (node as unknown[]).map((_, i) => String(i)) : Object.keys(node).sort();
+      // Ключ ветки-записи загрузчик пишет в скобках так же, как индекс массива.
+      const brackets = array || prefix === 'evolution.nicheShares' || prefix === 'fitnessWeights.lifetimeNormTicks';
+      for (const key of keys) {
+        const what = brackets ? `${prefix}[${key}]` : prefix === '' ? key : `${prefix}.${key}`;
+        const childPath = [...path, key];
+        const child = node[key];
+        if (typeof child === 'number') out.push({ what, path: childPath });
+        else if (child !== null && typeof child === 'object') walk(child as Record<string, unknown>, childPath, what);
+      }
+    }
+
+    walk(otherFiles.tuning as unknown as Record<string, unknown>, [], '');
+    return out;
+  }
+
+  /** Загрузка контента с одной подменённой ручкой: текст отказа или `null`, если отказа не было. */
+  function failureWith(knob: Knob, value: number): string | null {
+    const broken = cloneTuning();
+    let node = broken as unknown as Record<string, unknown>;
+    for (let i = 0; i < knob.path.length - 1; i++) node = node[knob.path[i]] as Record<string, unknown>;
+    node[knob.path[knob.path.length - 1]] = value;
+    try {
+      loadContent({ ...baseFiles, tuning: broken });
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  /**
+   * Ручки, которые загрузчик обязан читать через проверку положительности (D201, «знаменатели
+   * положительны»): счётчики поколений и прогонов, знаменатели делений и множители, у которых ноль
+   * означает выключенную формулу, а не выключенную меру.
+   *
+   * Список ведётся руками, а перебираются ВСЕ числа файла — как в `zeroIsLegal` пакета `content`:
+   * ручка, добавленная завтра без нижней границы, попадёт в отчёт проверки, а не пройдёт молча.
+   */
+  const POSITIVE_KNOBS: readonly string[] = [
+    // Бюджет волны: множитель босс-волны и номера самих босс-волн — волна номер 0 не существует
+    // (§11.4).
+    'biomass.bossMultPermille',
+    'biomass.bossWaves[0]',
+    'biomass.bossWaves[1]',
+    'biomass.bossWaves[2]',
+    'biomass.bossWaves[3]',
+    // Профиль сложности (§12.3, D213): множитель биомассы, число мутируемых генов и амплитуда
+    // мутации — множители и счётчики, число ниш — ключ набора долей и k для k-means.
+    'difficulty.carrier.biomassMultPermille',
+    'difficulty.carrier.mutationAmplitudePermille',
+    'difficulty.carrier.mutationGenes',
+    'difficulty.carrier.niches',
+    'difficulty.outbreak.biomassMultPermille',
+    'difficulty.outbreak.mutationAmplitudePermille',
+    'difficulty.outbreak.mutationGenes',
+    'difficulty.outbreak.niches',
+    'difficulty.pandemic.biomassMultPermille',
+    'difficulty.pandemic.mutationAmplitudePermille',
+    'difficulty.pandemic.mutationGenes',
+    'difficulty.pandemic.niches',
+    // Знаменатель дохода за убийство (§11.2).
+    'economy.killDivisor',
+    // Эволюция (§8.6, §8.9, §8.10, §8.12, §8.15): потолок адаптации, счётчики поколений и
+    // прогонов, пороги ступеней деградации, оба гистерезиса-множителя и интервал спавна.
+    'evolution.ceilingMaxPermille',
+    'evolution.degenerateArmGen',
+    'evolution.degenerateHysteresisPermille',
+    'evolution.degenerateK',
+    'evolution.degradeMs.full',
+    'evolution.degradeMs.half',
+    'evolution.degradeMs.lambda',
+    'evolution.entropyHysteresisPermille',
+    'evolution.evalBudgetMin',
+    'evolution.kmeansIterations',
+    'evolution.lambda',
+    'evolution.mu',
+    'evolution.population',
+    'evolution.runsPerGeneration',
+    'evolution.seedsPerGenome',
+    'evolution.spawnInterval.max',
+    'evolution.spawnInterval.min',
+    'evolution.spawnInterval.total',
+    // T_norm по биому — знаменатель `lifetime_n` (§8.5); ключей столько, сколько биомов в файле.
+    'fitnessWeights.lifetimeNormTicks[biome:bloodstream]',
+    'fitnessWeights.lifetimeNormTicks[biome:lymph_node]',
+    'fitnessWeights.lifetimeNormTicks[biome:mucosa]',
+    // Забег: HP ядра — знаменатель поражения и первое слово `hashState` (§17.4), делитель урона
+    // утечки (D199), множители очков (§12.5) и число волн.
+    'run.coreHp',
+    'run.leakDamageDivisor',
+    'run.scoreMultPermille.carrier',
+    'run.scoreMultPermille.outbreak',
+    'run.scoreMultPermille.pandemic',
+    'run.waves',
+    // Длительность фазы строительства (D23) и бюджеты Worker (C2, §8.12) — тики и миллисекунды.
+    'timers.buildBossTicks',
+    'timers.buildTicks',
+    'worker.deadlineMs',
+    'worker.stepBudgetMs',
+  ];
+
+  /**
+   * Остальные числа файла: смещения, веса, пороги и доли, где ноль и отрицательное — законная
+   * настройка, а не испорченный контент. Список нужен ровно затем, чтобы новая ручка не попала
+   * сюда молча: перечислены обе половины файла, а не одна.
+   */
+  const INT_KNOBS: readonly string[] = [
+    // Коэффициенты полинома бюджета волны `B(w) = b0 + a·w + b·w²` (§11.4): ноль у любого из трёх —
+    // вопрос баланса, а не испорченный контент.
+    'biomass.a',
+    'biomass.b',
+    'biomass.b0',
+    // Цель утечки 0 ‰ — «ни одной утечки», законная цель калибровки (§12.3).
+    'difficulty.carrier.leakTargetPermille',
+    'difficulty.outbreak.leakTargetPermille',
+    'difficulty.pandemic.leakTargetPermille',
+    // Экономика: капитал, коэффициенты дохода и доли возврата — ноль означает «нет выплаты»
+    // (§11.1, §11.2, §11.3). Верхнюю границу долей держит схема, а не загрузчик.
+    'economy.incomeBase',
+    'economy.incomeSlope',
+    'economy.noLeakBase',
+    'economy.noLeakSlope',
+    'economy.relocateFeePermille',
+    'economy.sellRefundPermille',
+    'economy.startAtp',
+    // Пороги и слагаемые потолка адаптации (§8.10, §8.15): ноль выключает меру, и это настройка.
+    'evolution.ceilingA',
+    'evolution.ceilingB',
+    'evolution.entropyThresholdRel',
+    'evolution.immigrants',
+    // Доля ниши 0 % — ниша, которую волна не набирает вовсе (§8.11). Знак и сумму набора держат
+    // отдельные проверки загрузчика, границу 0…100 — схема пакета `content`.
+    'evolution.nicheShares[3][0]',
+    'evolution.nicheShares[3][1]',
+    'evolution.nicheShares[3][2]',
+    'evolution.nicheShares[4][0]',
+    'evolution.nicheShares[4][1]',
+    'evolution.nicheShares[4][2]',
+    'evolution.nicheShares[4][3]',
+    'evolution.nicheShares[5][0]',
+    'evolution.nicheShares[5][1]',
+    'evolution.nicheShares[5][2]',
+    'evolution.nicheShares[5][3]',
+    'evolution.nicheShares[5][4]',
+    'evolution.phenoEntropyThreshold',
+    // Веса и штрафы приспособленности (§8.5, §8.18): ноль выключает слагаемое.
+    'fitnessWeights.absorbed',
+    'fitnessWeights.capPenalty',
+    'fitnessWeights.coreDamage',
+    'fitnessWeights.lifetime',
+    'fitnessWeights.progress',
+    'fitnessWeights.stuckPenalty',
+    // Версия файла ручек: её сверяет ключ кэша (§17.11), а не арифметика ядра.
+    'version',
+  ];
+
+  it('роняет ноль и отрицательное в каждой ручке, объявленной положительной (D201)', () => {
+    // Проверка выше называет четыре знаменателя из пяти десятков — и подмена проверки
+    // положительности на проверку целости прошла бы в остальных молча. Здесь перебирается весь
+    // файл: каждая ручка подставляется нулём и −1, и загрузчик обязан ответить на них ровно тем
+    // отказом, который называет саму ручку, а не соседнюю связь.
+    const knobs = tuningKnobs();
+    expect(knobs.length, 'обход не нашёл чисел файла').toBeGreaterThan(50);
+
+    const positive: string[] = [];
+    const rest: string[] = [];
+    for (const knob of knobs) {
+      const zero = failureWith(knob, 0) === `content: ${knob.what} в tuning.json должен быть ≥ 1, а равен 0`;
+      const negative = failureWith(knob, -1) === `content: ${knob.what} в tuning.json должен быть ≥ 1, а равен -1`;
+      // Ноль и отрицательное — одна граница: ручка, отвергающая ноль и принимающая −1, читалась бы
+      // через проверку, которой в загрузчике нет вовсе.
+      expect(zero, `${knob.what}: ноль и −1 отвергаются по-разному`).toBe(negative);
+      (zero ? positive : rest).push(knob.what);
+    }
+
+    expect(positive).toEqual([...POSITIVE_KNOBS]);
+    expect(rest).toEqual([...INT_KNOBS]);
+  });
+
+  it('роняет отрицательную долю ниши, которую сумма не ловит', () => {
+    // Набор [-10, 40, 40, 30] даёт ровно 100 и длину 4: обе связи, которые считает загрузчик,
+    // проходят. Ловит его только проверка знака — а отрицательная доля в §8.17 означает бюджет
+    // ниши, отнимающий биомассу у остальных, то есть состав волны с отрицательным числом существ.
+    const broken = cloneTuning();
+    broken.evolution.nicheShares['4'] = [-10, 40, 40, 30];
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/nicheShares\[4\]\[0\]/);
+  });
+
+  it('роняет ключ долей ниш, который не число ниш', () => {
+    // Ключ ветки — само число ниш (D201): по нему считается требуемая длина набора, и по нему же
+    // набор кладётся в индекс. Ключ «four» дал бы `nicheShares[NaN]` — набор, которого не найдёт
+    // ни одна сложность.
+    //
+    // Сверяется текст ошибки, а не только её факт: без проверки ключа падение всё равно было бы —
+    // соседней проверкой длины, — но звучало бы «длина набора 4, а ниш NaN», то есть обвиняло бы
+    // исправный набор вместо испорченного ключа.
+    const broken = cloneTuning();
+    broken.evolution.nicheShares = { ...broken.evolution.nicheShares, four: [40, 25, 20, 15] };
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/не число ниш/);
+  });
+
+  it('роняет ключ долей ниш, равный нулю или отрицательный', () => {
+    // Проверка выше берёт ключ «four», и его отвергает уже `Number.isInteger(NaN)` — нижней границы
+    // ключа она не касается вовсе. А «0» и «-2» целые: без сравнения с единицей они проходят за
+    // число ниш. Ниши номер ноль не существует (§8.11: доли идут по РАНГУ ниши, длина набора равна
+    // их числу), и `nicheShares[0]` — пустой набор, которого не выберет ни одна сложность.
+    //
+    // Сверяется текст, а не факт отказа: без нижней границы падение всё равно было бы — пустой
+    // набор не даёт ста процентов, а длина набора не равна −2, — но обвиняло бы исправный набор
+    // вместо испорченного ключа. Та же причина, что и в проверке выше.
+    const zero = cloneTuning();
+    zero.evolution.nicheShares = { ...zero.evolution.nicheShares, '0': [] };
+    expect(() => loadContent({ ...baseFiles, tuning: zero })).toThrow(
+      new Error('content: ключ «0» ветки evolution.nicheShares в tuning.json — не число ниш'),
+    );
+
+    const negative = cloneTuning();
+    negative.evolution.nicheShares = { ...negative.evolution.nicheShares, '-2': [50, 50] };
+    expect(() => loadContent({ ...baseFiles, tuning: negative })).toThrow(
+      new Error('content: ключ «-2» ветки evolution.nicheShares в tuning.json — не число ниш'),
+    );
+
+    // И обратная сторона: ключ, который числом ниш быть может, ветка обязана принять. Без этой
+    // строки обе пробы прошли бы и на проверке, отвергающей любой ключ вовсе. Шесть ниш — ровно тот
+    // случай, ради которого длина набора считается от самого ключа, а не берётся из схемы.
+    const sixth = cloneTuning();
+    sixth.evolution.nicheShares = { ...sixth.evolution.nicheShares, '6': [30, 25, 20, 15, 6, 4] };
+    const tuning = loadContent({ ...baseFiles, tuning: sixth }).tuning;
+    expect(Array.from(tuning.evolution.nicheShares[6])).toEqual([30, 25, 20, 15, 6, 4]);
+  });
+
+  it('роняет пустую ветку, ключуемую числом ниш или биомом', () => {
+    // Пустой объект — это валидный JSON и невалидный контент: ни одного набора долей и ни одного
+    // T_norm. Схема пустую ветку тоже отвергает (`required`), но ядро схемы не видит (§17.1), а
+    // `apps/game` грузит контент без `ajv` вовсе.
+    //
+    // И снова сверяется текст: пустую `nicheShares` заметила бы и связь с `difficulty[id].niches`,
+    // но назвала бы виноватой сложность — ту ветку файла, в которой всё цело.
+    const shares = cloneTuning();
+    shares.evolution.nicheShares = {};
+    expect(() => loadContent({ ...baseFiles, tuning: shares })).toThrow(/evolution\.nicheShares в tuning\.json пуста/);
+
+    const norms = cloneTuning();
+    norms.fitnessWeights.lifetimeNormTicks = {};
+    expect(() => loadContent({ ...baseFiles, tuning: norms })).toThrow(/lifetimeNormTicks в tuning\.json пуста/);
+  });
+
+  /**
+   * Все места, где загрузчик зовёт `tuningBranch`: восемь разделов §24.3 и шесть вложенных веток
+   * внутри них. `what` — имя, которым отказ обязан назвать раздел.
+   *
+   * Перечислены все до одного, а не пример-другой: ветка `tuningBranch` — общая, но зовут её
+   * шестнадцать раз, и пропущенный вызов виден только на своём разделе.
+   */
+  const TUNING_BRANCHES: readonly { what: string; path: readonly string[] }[] = [
+    { what: 'economy', path: ['economy'] },
+    { what: 'biomass', path: ['biomass'] },
+    { what: 'evolution', path: ['evolution'] },
+    { what: 'evolution.degradeMs', path: ['evolution', 'degradeMs'] },
+    { what: 'evolution.nicheShares', path: ['evolution', 'nicheShares'] },
+    { what: 'evolution.spawnInterval', path: ['evolution', 'spawnInterval'] },
+    { what: 'difficulty', path: ['difficulty'] },
+    { what: 'difficulty.carrier', path: ['difficulty', 'carrier'] },
+    { what: 'difficulty.outbreak', path: ['difficulty', 'outbreak'] },
+    { what: 'difficulty.pandemic', path: ['difficulty', 'pandemic'] },
+    { what: 'run', path: ['run'] },
+    { what: 'run.scoreMultPermille', path: ['run', 'scoreMultPermille'] },
+    { what: 'timers', path: ['timers'] },
+    { what: 'fitnessWeights', path: ['fitnessWeights'] },
+    { what: 'fitnessWeights.lifetimeNormTicks', path: ['fitnessWeights', 'lifetimeNormTicks'] },
+    { what: 'worker', path: ['worker'] },
+  ];
+
+  /** Копия файла ручек с одним подменённым разделом; `undefined` означает «раздела в файле нет». */
+  function tuningWithBranch(path: readonly string[], value: unknown): TuningJson {
+    const broken = cloneTuning();
+    let node = broken as unknown as Record<string, unknown>;
+    for (let i = 0; i < path.length - 1; i++) node = node[path[i]] as Record<string, unknown>;
+    const key = path[path.length - 1];
+    if (value === undefined) delete node[key];
+    else node[key] = value;
+    return broken;
+  }
+
+  it('называет раздел, а не поле внутри него, когда раздела нет или он не объект', () => {
+    // Это дословное обещание `tuningBranch`: «отсутствие раздела обязано называться разделом, а не
+    // падать чтением поля у `undefined`». Обещание не косметическое — испорченный файл ручек
+    // диагностируют по одной строке отказа, а `apps/game` грузит контент через `fetch` без `ajv`,
+    // то есть другого сообщения о нём не будет вовсе.
+    //
+    // Четыре пробы на раздел, и три из них проверяют РАЗНОЕ. Раздела нет — без проверки типа это
+    // сырой TypeError «Cannot read properties of undefined», то самое падение чтением поля.
+    // Раздел строкой и раздел числом — отказ есть, но приходит он от первой же ручки внутри
+    // («economy.startAtp — не целое: undefined»), то есть обвиняет поле, а не раздел. Раздел `null`
+    // держит вторую половину условия: `typeof null` — это «object», и одной проверкой типа он
+    // проходит насквозь.
+    const probes: readonly { name: string; value: unknown }[] = [
+      { name: 'раздела нет', value: undefined },
+      { name: 'раздел строкой', value: 'нет' },
+      { name: 'раздел числом', value: 7 },
+      { name: 'раздел null', value: null },
+    ];
+    for (const branch of TUNING_BRANCHES) {
+      for (const probe of probes) {
+        const tuning = tuningWithBranch(branch.path, probe.value);
+        expect(() => loadContent({ ...baseFiles, tuning }), `${branch.what}: ${probe.name}`).toThrow(
+          new Error(`content: раздела ${branch.what} нет в tuning.json`),
+        );
+      }
+    }
+  });
+
+  it('роняет интервал спавна, у которого max меньше min', () => {
+    // `clamp(total / groups, min, max)` при max < min возвращает min (§8.11) — то есть интервал
+    // молча перестаёт зависеть от числа групп, и волна ставится одной длиной на любой карте.
+    const broken = cloneTuning();
+    broken.evolution.spawnInterval = { min: 30, max: 10, total: 600 };
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/spawnInterval/);
+  });
+
+  it('роняет неположительный гистерезис', () => {
+    // Оба гистерезиса — множители порога (§8.10): ноль снимал бы меру мгновенно при любой
+    // энтропии, отрицательный переворачивал бы сравнение.
+    const soft = cloneTuning();
+    soft.evolution.entropyHysteresisPermille = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: soft })).toThrow(/entropyHysteresisPermille/);
+
+    const degenerate = cloneTuning();
+    degenerate.evolution.degenerateHysteresisPermille = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: degenerate })).toThrow(/degenerateHysteresisPermille/);
+  });
+
+  it('роняет дробную ручку любого раздела', () => {
+    const broken = cloneTuning();
+    broken.evolution.ceilingB = 150.5;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/evolution\.ceilingB/);
+
+    const shares = cloneTuning();
+    shares.evolution.nicheShares['3'] = [45.5, 32.5, 22];
+    expect(() => loadContent({ ...baseFiles, tuning: shares })).toThrow(/nicheShares\[3\]/);
+  });
+
+  it('копирует доли ниш и потолки биомов, а не ссылается на JSON', () => {
+    // Тот же приём, что у `counters`/`counteredBy` башни: правка исходного JSON после загрузки не
+    // должна доезжать до индекса, иначе `contentHash` перестаёт описывать то, что исполняется.
+    //
+    // Портится именно ЭЛЕМЕНТ массива и ЗНАЧЕНИЕ ключа, а не свойство целиком: переприсваивание
+    // `source.evolution.nicheShares['4'] = […]` алиас пережил бы — старый массив остался бы
+    // ссылкой индекса, — и проверка была бы зелёной на загрузчике, который массив не копирует.
+    const source = cloneTuning();
+    const content = loadContent({ ...baseFiles, tuning: source });
+    const shares = content.tuning.evolution.nicheShares[4];
+    (source.evolution.nicheShares['4'] as number[])[0] = 999;
+    (source.evolution.nicheShares['3'] as number[])[2] = 999;
+    source.fitnessWeights.lifetimeNormTicks['biome:bloodstream'] = 9999;
+    (source.biomass.bossWaves as number[])[0] = 999;
+    expect(Array.from(content.tuning.evolution.nicheShares[4])).toEqual([40, 25, 20, 15]);
+    expect(Array.from(content.tuning.evolution.nicheShares[3])).toEqual([45, 33, 22]);
+    expect(Array.from(shares)).toEqual([40, 25, 20, 15]);
+    expect(content.tuning.fitnessWeights.lifetimeNormTicks['biome:bloodstream']).toBe(1200);
+    expect(content.tuning.biomass.bossWaves).toEqual([5, 10, 15, 20]);
+    // И обратное направление: индекс не должен править файл, из которого посчитан `contentHash`.
+    expect(source.evolution.nicheShares['4'][1]).toBe(25);
   });
 });

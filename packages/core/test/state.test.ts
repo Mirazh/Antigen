@@ -52,7 +52,8 @@ import {
 } from '../src/sim/state';
 import type { GroupTelemetry } from '../src/sim/telemetry';
 import { bakeTowerField } from '../src/sim/towers';
-import { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from '../src/sim/telemetry';
+import { stepWave } from '../src/sim/step';
+import { accumulate, collectTelemetry, emptyTelemetry, lifetimeNormTicks, sumTelemetry } from '../src/sim/telemetry';
 import type { WaveSpec } from '../src/sim/wave-spec';
 
 const content: ContentIndex = loadContent({
@@ -119,6 +120,68 @@ function testSpec(): WaveSpec {
 
 function newState(): SimState {
   return startWave(content, testLayout(), testSpec(), SEED);
+}
+
+/**
+ * Расстановка без единой башни — вход теста свёртки поштучного времени. Башни там были бы шумом:
+ * они стреляют на том же тике и меняют HP существ, которым тест назначил судьбу вручную.
+ */
+function bareLayout(): Layout {
+  return { biome: 'biome:bloodstream', towers: [], barriers: [], zones: [] };
+}
+
+/**
+ * Волна свёртки поштучного времени: ДВЕ группы с разными геномами, у обеих `delayTicks` заведомо
+ * больше прогоняемого тика — спавн в этот тик никого не выпускает, и слоты остаются за теми
+ * существами, которых расставит сам тест.
+ *
+ * Групп именно две, а не одна. `sumLifetimeCappedTicks` — величина по геному, то есть по группе
+ * (D205), а на волне из одной группы запись вклада в телеметрию группы 0 неотличима от записи в
+ * телеметрию СВОЕЙ группы на всех трёх точках свёртки сразу. Второй геном — `fasterGenome`,
+ * поэтому и классов два (C3): подмена `groupIndex` на номер класса тоже перестаёт быть незаметной.
+ */
+function foldSpec(): WaveSpec {
+  return {
+    wave: 1,
+    biomassBudget: 120,
+    groups: [
+      { genome: wildTypeGenome(content), count: 3, spawnIndex: 0, delayTicks: 500 },
+      { genome: fasterGenome(), count: 2, spawnIndex: 0, delayTicks: 500 },
+    ],
+    fallback: false,
+  };
+}
+
+/**
+ * Геном «сони»: `latency` 2,5 с и `choke_pause` 1,5 с. Оба флаговых гена заведомо выше своих
+ * порогов правила 9 (0,5 с и 0,3 с, D204), поэтому `dormant` держится 50 тиков, а `waiting` — 30.
+ *
+ * Нужен затем, чтобы два ждущих состояния прожили прогон целиком: у дикого типа обе длительности
+ * нулевые, и `transitionStep` выпустил бы существо в `moving` на первом же тике — проверка набора
+ * состояний мерила бы тогда не тот набор, оставаясь зелёной.
+ */
+function sleeperGenome(): Int32Array {
+  const g = wildTypeGenome(content);
+  g[GENE.latency] = 2500;
+  g[GENE.choke_pause] = 1500;
+  return g;
+}
+
+/**
+ * Волна из двух групп с разными геномами — значит, и с разными классами (C3), то есть с разными
+ * фенотипами: дикий тип и «соня». `delayTicks` у обеих больше прогона, существ расставляет сам
+ * тест, а не спавн.
+ */
+function stateSetSpec(): WaveSpec {
+  return {
+    wave: 1,
+    biomassBudget: 120,
+    groups: [
+      { genome: wildTypeGenome(content), count: 2, spawnIndex: 0, delayTicks: 500 },
+      { genome: sleeperGenome(), count: 2, spawnIndex: 0, delayTicks: 500 },
+    ],
+    fallback: false,
+  };
 }
 
 /** Индекс клетки по координатам — та же формула, что в `makeGrid` (§5.1). */
@@ -199,19 +262,26 @@ it('освобождённый слот переиспользуется мин�
   expect(ascending.creatures.count).toBe(3);
 });
 
-// Имя дословно повторяет критерий карточки минус скобки: `vitest -t` читает строку как
-// регулярное выражение, и в `-t "emptyTelemetry() даёт ровно 25 полей, все нулевые"` пустая
-// группа `()` схлопывается — регекс критерия находит именно это имя. Вставлять сюда слова
-// («от расстановки и биома») нельзя: любая вставка рвёт совпадение, и команда критерия печатает
-// «23 skipped» с кодом 0 — ловушка дня 2. Сигнатура при этом двухаргументная по D178, что
-// проверяется телом теста, а не его именем.
-it('emptyTelemetry даёт ровно 25 полей, все нулевые', () => {
+// Имя повторяет критерий карточки минус скобки: `vitest -t` читает строку как регулярное
+// выражение, и в `-t "emptyTelemetry() даёт ровно N полей, все нулевые"` пустая группа `()`
+// схлопывается — регекс критерия находит именно это имя. Вставлять сюда слова («от расстановки и
+// биома») нельзя: любая вставка рвёт совпадение, и команда критерия печатает «23 skipped» с кодом
+// 0 — ловушка дня 2. Сигнатура при этом двухаргументная по D178, что проверяется телом теста, а не
+// его именем.
+//
+// Число в имени — 26, а не 25: D205 дописал полем `sumLifetimeCappedTicks` и прямо сказал, что
+// «число полей `GroupTelemetry` перестаёт быть 25», а D216 назвал его место — в конце, за тремя
+// полями D76. Имя обязано говорить правду о том, что тест проверяет, поэтому оно сдвинуто вслед за
+// нормой; критерий T-0.2.1 в списке задач всё ещё называет 25 и правится в документе, не здесь.
+it('emptyTelemetry даёт ровно 26 полей, все нулевые', () => {
   const layout = testLayout();
   const tel = emptyTelemetry(layout, bloodstream);
 
   // Порядок полей — проводной контракт (§17.7: «64 записей GroupTelemetry плоско, в порядке полей
   // C6»), поэтому сверяется список целиком, а не только его длина: 21 поле объявления C6, `count`
-  // (D173) и три поля D76 в конце.
+  // (D173), три поля D76 и двадцать шестым — `sumLifetimeCappedTicks` (D205, D216). Список ловит
+  // ровно ту ошибку, ради которой D216 и назвал порядок явно: поле, вставленное в середину,
+  // развело бы проводной формат Worker, не тронув ни одного хэша.
   expect(Object.keys(tel)).toEqual([
     'deathsByTower',
     'leakByRoute',
@@ -238,8 +308,9 @@ it('emptyTelemetry даёт ровно 25 полей, все нулевые', ()
     'damageTaken',
     'sumActiveTicks',
     'sumMaxPathFracPermille',
+    'sumLifetimeCappedTicks',
   ]);
-  expect(Object.keys(tel)).toHaveLength(25);
+  expect(Object.keys(tel)).toHaveLength(26);
 
   // Длины массивов заданы числом башен, маршрутов, типов урона и ориентиров (C6) — ради этого
   // `emptyTelemetry` и принимает два аргумента (D178): на массивах нулевой длины проверка «все
@@ -528,9 +599,9 @@ describe('startWave', () => {
     applyLayout(grid, layout);
     bakeTowerField(grid, layout, content);
     const scratch = { dist: new Int32Array(CELLS), dir: new Int8Array(CELLS) };
-    buildFlowField(grid, flowFieldClass(wild), scratch);
+    buildFlowField(grid, flowFieldClass(content, wild), scratch);
     const wildDir = Array.from(scratch.dir);
-    buildFlowField(grid, flowFieldClass(burrower), scratch);
+    buildFlowField(grid, flowFieldClass(content, burrower), scratch);
     const burrowerDir = Array.from(scratch.dir);
 
     // Поля действительно разные: в клетку барьера дикому типу хода нет, а норный в неё входит.
@@ -747,5 +818,295 @@ describe('телеметрия', () => {
     expect(tel.deathsByTower).toHaveLength(state.layout.towers.length);
     expect(tel.chokeWaitTicksByLandmark).toHaveLength(bloodstream.landmarks.length);
     expect(tel.count).toBe(0);
+  });
+
+  it('accumulate складывает КАЖДОЕ поле, а не пять названных поимённо', () => {
+    // Тест выше перечисляет поля руками, и на 26 полях такой список оставляет 21 поле без единой
+    // проверки: забытая строка в `accumulate` — в том числе новая, `sumLifetimeCappedTicks`, — не
+    // красит ни одного прогона. Цена по контракту дня 3 прямая: приспособленность §8.17 складывает
+    // телеметрию всех сидов именно этой функцией (`accumulate(tel, r.total)`), и пропущенное поле
+    // молча считалось бы по ОДНОМУ прогону вместо всех — сдвиг отбора без красного теста.
+    //
+    // Поэтому поля перебираются по `Object.keys`, а не списком: список, который надо дописывать
+    // руками вслед за каждым новым полем, и есть источник дефекта. Поле, добавленное в интерфейс
+    // мимо `emptyTelemetry`, до сюда не доберётся — его раньше уронит typecheck.
+    const layout = testLayout();
+    const dst = emptyTelemetry(layout, bloodstream);
+    const src = emptyTelemetry(layout, bloodstream);
+    // Массивы должны быть непустыми, иначе поэлементная часть проверки не проверяет ничего (D178).
+    expect(layout.towers.length).toBeGreaterThan(0);
+    expect(bloodstream.landmarks.length).toBeGreaterThan(0);
+
+    // Запись читается как таблица «имя → число или массив»: перебор именно по именам, а перечень
+    // полей `GroupTelemetry` в тип этого перебора не заглядывает.
+    const dstCells = dst as unknown as Record<string, number | Int32Array>;
+    const srcCells = src as unknown as Record<string, number | Int32Array>;
+    const names = Object.keys(dst);
+
+    // Значения различимы в трёх смыслах сразу: у каждого поля своё, у `dst` и `src` разные, и
+    // сумма не совпадает ни с одним из слагаемых. Тогда пропуск строки, присваивание вместо
+    // сложения и сложение не с тем полем дают три разных красных, а не один общий.
+    names.forEach((name, i) => {
+      const cell = dstCells[name];
+      if (typeof cell === 'number') {
+        dstCells[name] = 100 + i;
+        srcCells[name] = 1000 + 3 * i;
+      } else {
+        const other = srcCells[name] as Int32Array;
+        for (let j = 0; j < cell.length; j++) {
+          cell[j] = 200 + 31 * i + j;
+          other[j] = 7 + 13 * i + 5 * j;
+        }
+      }
+    });
+
+    accumulate(dst, src);
+
+    names.forEach((name, i) => {
+      const cell = dstCells[name];
+      if (typeof cell === 'number') {
+        expect(cell, `поле ${name} не сложено`).toBe(1100 + 4 * i);
+        expect(srcCells[name], `поле ${name} источника изменено`).toBe(1000 + 3 * i);
+      } else {
+        const other = srcCells[name] as Int32Array;
+        for (let j = 0; j < cell.length; j++) {
+          expect(cell[j], `${name}[${j}] не сложено`).toBe(207 + 44 * i + 6 * j);
+          expect(other[j], `${name}[${j}] источника изменён`).toBe(7 + 13 * i + 5 * j);
+        }
+      }
+    });
+  });
+
+  it('записи, уходящие из волны наружу, повторяют порядок полей emptyTelemetry', () => {
+    // Порядок полей — проводной контракт протокола Worker («64 записей `GroupTelemetry` плоско, в
+    // порядке полей C6» — C13, §17.7), и D216 назвал место двадцать шестого поля именно поэтому.
+    // Сверялся он при этом только у `emptyTelemetry`, а наружу уходит не она: и
+    // `WaveResult.telemetry`, и `WaveResult.total` — записи `cloneTelemetry`. Перестановка двух
+    // полей в её литерале развела бы проводной формат, не тронув ни одного хэша и не уронив
+    // typecheck: порядок ключей объектного литерала TypeScript безразличен.
+    const spec = testSpec();
+    const state = startWave(content, testLayout(), spec, SEED);
+    const wireOrder = Object.keys(emptyTelemetry(testLayout(), bloodstream));
+
+    for (const one of collectTelemetry(state, spec.groups)) expect(Object.keys(one)).toEqual(wireOrder);
+    expect(Object.keys(sumTelemetry(state.telemetry))).toEqual(wireOrder);
+  });
+
+  it('поштучное время копится ровно в тех состояниях, что и sumActiveTicks', () => {
+    // Контракт `state.activeTicks[slot]` — тот же набор состояний, что у `telemetry.sumActiveTicks`
+    // (D76): тики в `moving` и `underground`, ни одного в `dormant` и `waiting` — «ожидание не
+    // приносит фитнес даром» (§7.4). Набор выписан в трёх комментариях, а держится одной строкой в
+    // `moveStep`, и любой сдвиг условия вокруг неё не виден ни в одном хэше: счётчик живёт вне
+    // колонок (D216) ровно потому, что в хэше ему места нет. Между тем это числитель `lifetime_n`
+    // (D205), который следующей читает приспособленность T-0.3.4, — сдвиг набора молча переписал
+    // бы отбор.
+    //
+    // Поэтому здесь пинается не сумма, а СООТВЕТСТВИЕ двух счётчиков: четыре существа в четырёх
+    // состояниях, и поштучный обязан двигаться ровно там, где двигается групповой. Тест свёртки
+    // ниже этого не ловит: он проставляет `activeTicks` руками и до ветки накопления не доходит.
+    const spec = stateSetSpec();
+    const state = startWave(content, bareLayout(), spec, SEED);
+    const columns = state.creatures.columns;
+    const stateColumn = columns[CreatureColumn.state];
+
+    // Классов два, и у «сони» обе длительности ожидания длиннее прогона: иначе `transitionStep`
+    // вернул бы существо в `moving` посреди теста, и строки ниже говорили бы о другом наборе.
+    expect(state.classCount).toBe(2);
+    expect(state.phenotypes[1].latencyTicks).toBe(50);
+    expect(state.phenotypes[1].chokePauseTicks).toBe(30);
+
+    /**
+     * Существо заданной группы в заданном состоянии на клетке `(x, 2)` — сквозной ряд ткани биома.
+     * Клетки берутся через четыре: `waiting` с тремя союзниками в радиусе прорывается в `moving`
+     * (D187, `ALLY_BREAKTHROUGH`), и тест снова мерил бы не тот набор.
+     */
+    function place(group: number, creatureState: CreatureState, x: number): number {
+      const cell = cellOf(x, 2);
+      expect(state.grid.cells[cell]).toBe(CellType.tissue);
+      const slot = allocSlot(state);
+      columns[CreatureColumn.groupIndex][slot] = group;
+      columns[CreatureColumn.state][slot] = creatureState;
+      columns[CreatureColumn.hp][slot] = 40;
+      columns[CreatureColumn.maxHp][slot] = 40;
+      columns[CreatureColumn.speed][slot] = 61;
+      columns[CreatureColumn.cell][slot] = cell;
+      columns[CreatureColumn.x][slot] = x * 1024 + 512;
+      columns[CreatureColumn.y][slot] = 2 * 1024 + 512;
+      state.alive++;
+      return slot;
+    }
+
+    const moving = place(0, CreatureState.moving, 2);
+    const underground = place(0, CreatureState.underground, 6);
+    const dormant = place(1, CreatureState.dormant, 10);
+    const waiting = place(1, CreatureState.waiting, 14);
+
+    stepWave(state, [], 3);
+
+    // Ни одно состояние за прогон не сменилось и никто не выбыл: без этих шести строк проверка
+    // набора держалась бы на предположении, а не на факте.
+    expect(stateColumn[moving]).toBe(CreatureState.moving);
+    expect(stateColumn[underground]).toBe(CreatureState.underground);
+    expect(stateColumn[dormant]).toBe(CreatureState.dormant);
+    expect(stateColumn[waiting]).toBe(CreatureState.waiting);
+    expect(state.killed).toBe(0);
+    expect(state.leakedCount).toBe(0);
+
+    // Поштучно: три тика активным и ни одного ждущим. Ловит и лишнее состояние в наборе, и
+    // выпавшее из него — `underground` считается наравне с `moving` (D76).
+    expect(state.activeTicks[moving]).toBe(3);
+    expect(state.activeTicks[underground]).toBe(3);
+    expect(state.activeTicks[dormant]).toBe(0);
+    expect(state.activeTicks[waiting]).toBe(0);
+
+    // Групповые счётчики D76 говорят ровно то же самое — это и есть проверяемое соответствие.
+    expect(state.telemetry[0].sumActiveTicks).toBe(6);
+    expect(state.telemetry[0].idleTicks).toBe(0);
+    expect(state.telemetry[1].sumActiveTicks).toBe(0);
+    expect(state.telemetry[1].idleTicks).toBe(6);
+
+    // И то же тождество без опоры на конкретные числа: на волне без смертей и утечек сумма
+    // поштучных счётчиков живых равна сумме групповых `sumActiveTicks`. Эта строка краснеет на
+    // любом расхождении наборов, включая то, которого сегодняшние состояния не покрывают.
+    let perCreature = 0;
+    for (let slot = 0; slot < state.creatures.count; slot++) {
+      if (state.occupied[slot] === 1) perCreature += state.activeTicks[slot];
+    }
+    expect(perCreature).toBe(state.telemetry[0].sumActiveTicks + state.telemetry[1].sumActiveTicks);
+    expect(perCreature).toBe(6);
+  });
+
+  it('поштучное время сворачивается в трёх точках', () => {
+    // D205 и D216: `sumLifetimeCappedTicks` — это `Σ min(activeTicks_i, T_norm)`, поштучный предел.
+    // Слот освобождается при смерти и при утечке, а доживший до потолка не освобождается вовсе,
+    // поэтому точек сборки три. Пропуск третьей занизил бы ровно тех, кто прожил дольше всех.
+    //
+    // Одного существа на судьбу для этого мало: на такой фикстуре «свернулось один раз» и
+    // «свернулось для всех» неразличимы, и реализация, сворачивающая только первую смерть, только
+    // первую утечку и только первого выжившего, остаётся зелёной. Поэтому здесь закреплены три
+    // свойства, каждое своей чертой расстановки:
+    //
+    // 1. **Вклад вносит КАЖДОЕ существо.** На каждую судьбу приходится по два существа в каждой
+    //    группе, и прожитое время у всех двенадцати разное — «только первый» даёт другое число на
+    //    любой из трёх точек.
+    // 2. **Вклад попадает в СВОЮ группу.** Групп две, с разными геномами, и у каждой есть все три
+    //    судьбы: запись в телеметрию группы 0 вместо телеметрии группы существа обнулила бы вторую
+    //    сумму и раздула первую. Образец свойства рядом — «collectTelemetry даёт запись на группу».
+    // 3. **Счётчик читается по индексу слота.** Судьбы намеренно чередуются по слотам, и ни смерть,
+    //    ни утечка не стоят в слоте 0: свёртка, читающая `activeTicks[0]` вместо `activeTicks[slot]`,
+    //    краснеет на каждой из трёх точек.
+    const spec = foldSpec();
+    const state = startWave(content, bareLayout(), spec, SEED);
+    const cap = lifetimeNormTicks(content, bloodstream);
+    expect(cap).toBe(1200); // потолок волны `bloodstream` 2400 тиков пополам (C6)
+    // Геномы групп разные — значит и классы разные (C3). Без этой строки «две группы» держались бы
+    // на предположении: одинаковые геномы дали бы один класс и одну судьбу на две записи.
+    expect(state.classCount).toBe(2);
+    expect(state.telemetry).toHaveLength(2);
+
+    const columns = state.creatures.columns;
+    const coreCell = cellOf(bloodstream.core.x, bloodstream.core.y);
+    expect(state.grid.cells[coreCell]).toBe(CellType.core_organ);
+    const entranceCell = cellOf(bloodstream.spawns[0].x, bloodstream.spawns[0].y);
+
+    /**
+     * Существо заданной группы со «прожитой» историей: поштучный счётчик и сырая сумма ЕГО группы
+     * наполняются вместе, как их наполнил бы шаг движения за `ticks` тиков.
+     */
+    function place(group: number, cell: number, hp: number, ticks: number): number {
+      const slot = allocSlot(state);
+      columns[CreatureColumn.groupIndex][slot] = group;
+      columns[CreatureColumn.state][slot] = CreatureState.moving;
+      columns[CreatureColumn.hp][slot] = hp;
+      columns[CreatureColumn.maxHp][slot] = 40;
+      columns[CreatureColumn.speed][slot] = 61;
+      columns[CreatureColumn.cell][slot] = cell;
+      columns[CreatureColumn.x][slot] = (cell % bloodstream.width) * 1024 + 512;
+      columns[CreatureColumn.y][slot] = Math.trunc(cell / bloodstream.width) * 1024 + 512;
+      state.activeTicks[slot] = ticks;
+      state.telemetry[group].sumActiveTicks += ticks;
+      state.alive++;
+      return slot;
+    }
+
+    /** Нулевое HP у входа: шаг смертей снимет тело в этом же тике. */
+    function dying(group: number, ticks: number): number {
+      return place(group, entranceCell, 0, ticks);
+    }
+    /** Живое существо на клетке ядра: шаг утечки спишет его в этом же тике. */
+    function leaking(group: number, ticks: number): number {
+      return place(group, coreCell, 40, ticks);
+    }
+    /** Живое существо у входа: за тик оно сдвигается на 61 единицу, клетки не меняет и доживает. */
+    function surviving(group: number, ticks: number): number {
+      return place(group, entranceCell, 40, ticks);
+    }
+
+    // Двенадцать существ: по две на каждую из трёх судеб в каждой из двух групп. Порядок вызовов —
+    // он же порядок слотов — намеренно не совпадает ни с порядком судеб, ни с порядком групп.
+    // У каждой точки свёртки есть существо НАД пределом: смерть на 1501 и на 1251, утечка на 1301,
+    // доживший на 1601. Без поштучного клампа один долгожитель перекрыл бы раннюю гибель остальных
+    // (разбор D205), и предел на сумме вместо предела на существе прошёл бы незамеченным.
+    const slots = [
+      surviving(1, 30),
+      leaking(0, 60),
+      dying(0, 100),
+      leaking(1, 1300),
+      dying(1, 400),
+      surviving(0, 1600),
+      dying(0, 1500),
+      surviving(1, 700),
+      leaking(0, 200),
+      dying(1, 1250),
+      leaking(1, 15),
+      surviving(0, 44),
+    ];
+    expect(slots).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    // Смерти стоят в слотах 2, 4, 6 и 9, утечки — в 1, 3, 8 и 10, а слот 0 занят выжившим группы 1
+    // с самой короткой историей. Подмена `activeTicks[slot]` на `activeTicks[0]` дала бы на всех
+    // трёх точках одно и то же 31 вместо двенадцати разных чисел.
+    expect(state.activeTicks[0]).toBe(30);
+
+    stepWave(state, [], 1);
+
+    // Шаг движения добавил каждому по тику: 31, 61, 101, 1301, 401, 1601, 1501, 701, 201, 1251, 16
+    // и 45. Восемь выбыли, четверо остались.
+    expect(state.killed).toBe(4);
+    expect(state.leakedCount).toBe(4);
+    expect(state.alive).toBe(4);
+
+    // Две первые точки — шаги смертей и утечки — пишут прямо в запись группы, и после тика в ней
+    // лежат только они. Группа 0: смерти 101 и 1200 (1501 срезано пределом) плюс утечки 61 и 201.
+    // Группа 1: смерти 401 и 1200 (срезано с 1251) плюс утечки 1200 (срезано с 1301) и 16.
+    expect(state.telemetry[0].sumLifetimeCappedTicks).toBe(1563);
+    expect(state.telemetry[1].sumLifetimeCappedTicks).toBe(2817);
+
+    const collected = collectTelemetry(state, spec.groups);
+    expect(collected[0].survivedAtCap).toBe(2);
+    expect(collected[1].survivedAtCap).toBe(2);
+
+    // Третья точка живёт в `collectTelemetry` и пишет в КОПИЮ записи: к 1563 добавились 1200
+    // (срезано с 1601) и 45, к 2817 — 31 и 701.
+    expect(collected[0].sumLifetimeCappedTicks).toBe(2808);
+    expect(collected[1].sumLifetimeCappedTicks).toBe(3549);
+    expect(collected[0].sumLifetimeCappedTicks - state.telemetry[0].sumLifetimeCappedTicks).toBe(1245);
+    expect(collected[1].sumLifetimeCappedTicks - state.telemetry[1].sumLifetimeCappedTicks).toBe(732);
+
+    // Сырой `sumActiveTicks` сохраняется несрезанным (D205), и у ОБЕИХ групп он отличается от
+    // свёрнутого: 3510 против 2808 и 3701 против 3549. Совпади две величины хоть у одной группы —
+    // подмена одной другой прошла бы там незамеченной.
+    expect(collected[0].sumActiveTicks).toBe(3510);
+    expect(collected[1].sumActiveTicks).toBe(3701);
+  });
+
+  it('поштучный счётчик обнуляется при переиспользовании слота', () => {
+    // D216: счётчик живёт ВНЕ `creatures.columns` (в хэше ему места нет, D186 и D191), поэтому
+    // `freeSlot` его не обнуляет — обнуление привязано к переиспользованию слота.
+    const state = startWave(content, bareLayout(), foldSpec(), SEED);
+    const slot = allocSlot(state);
+    state.activeTicks[slot] = 777;
+    freeSlot(state, slot);
+    expect(allocSlot(state)).toBe(slot);
+    expect(state.activeTicks[slot]).toBe(0);
   });
 });

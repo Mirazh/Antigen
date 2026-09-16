@@ -17,10 +17,13 @@ export {
   hashWaveEnd,
 } from './hash/fnv';
 
-// rng — T-0.1.4. `weightedPick` допишет T-0.3.5 в тот же `rng/helpers`.
+// rng — T-0.1.4. `weightedPick` дописала T-0.3.5 в тот же `rng/helpers`: весь контракт числа
+// розыгрышей D79 лежит в одном месте, и T-0.3.7 зовёт ту же функцию. `streamSeed` и
+// `seedStream` — две половины `stream()`, разведённые T-0.3.4: числовой сид потока считается в
+// одном месте (D207), а генератор из готового сида собирается в одном месте (D174).
 export type { Rng } from './rng/sfc32';
-export { Sfc32, splitmix32, stream } from './rng/sfc32';
-export { pickDistinct, signedPermille } from './rng/helpers';
+export { Sfc32, seedStream, splitmix32, stream, streamSeed } from './rng/sfc32';
+export { pickDistinct, signedPermille, weightedPick } from './rng/helpers';
 
 // math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
@@ -44,15 +47,16 @@ export {
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
-// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены) и T-0.2.3 (раздел `run`
-// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра). Остальные разделы `tuning`
-// дописывает T-0.3.1, палитру — T-0.5.2, fallback-волны — T-0.9.4; `contentHash` — поле
-// `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
+// content — T-0.1.5 (биом), T-0.1.10 (индекс), T-0.2.1 (башни и гены), T-0.2.3 (раздел `run`
+// ветки `tuning`, D179: оттуда `startWave` берёт начальное HP ядра) и T-0.3.1 (остальные восемь
+// разделов ручек, §24.3 в редакции D201). Палитру дописывает T-0.5.2, fallback-волны — T-0.9.4;
+// `contentHash` — поле `ContentIndex` (C13), а не функция: реплей T-0.10.1 читает его из индекса.
 export type { BiomeData, BiomeJson, Landmark } from './content/biome';
 export { GENE_COUNT, GENE_IDS, loadBiome } from './content/biome';
 export type {
   ContentIndex,
   DamageType,
+  DifficultyId,
   GeneCost,
   GeneData,
   GeneJson,
@@ -70,20 +74,93 @@ export type {
   TowerUpgradeJson,
   TowerUpgrades,
   Tuning,
+  TuningBiomass,
+  TuningDegradeMs,
+  TuningDifficulty,
+  TuningEconomy,
+  TuningEvolution,
+  TuningFitnessWeights,
   TuningJson,
   TuningRun,
+  TuningSpawnInterval,
+  TuningTimers,
+  TuningWorker,
 } from './content/index';
-export { DAMAGE_TYPES, canonicalJson, loadContent, loadGene, loadTower, loadTuning } from './content/index';
+export {
+  DAMAGE_TYPES,
+  DIFFICULTY_IDS,
+  canonicalJson,
+  loadContent,
+  loadGene,
+  loadTower,
+  loadTuning,
+} from './content/index';
 
-// genome — T-0.2.2. Нормализацию (`normalizeMutation`, `normalizeGenome`) допишет T-0.3.2,
-// квантование ниш (`nicheFeatures`, `quantizeForNiche`) — T-0.3.5 в тот же `quantize.ts`.
+// genome — T-0.2.2; нормализацию дописала T-0.3.2, квантование ниш (`nicheFeatures`,
+// `quantizeForNiche`) дописала T-0.3.5 в тот же `quantize.ts` (D36: два квантования с разными
+// именами, потому что одно имя на две функции разошлось бы по хэшу).
 export type { GeneName, GeneTables, Genome } from './genome/genome';
 // `GENE_RANGE` и `GENE_INT` отдельными именами не экспортируются: это поля `ContentIndex`
 // (`GeneTables`), собранные `loadContent`, — форма §8.17 и контракта T-0.2.2.
-export { GENE, buildGeneTables, genomeAt, wildTypeGenome } from './genome/genome';
+export { GENE, buildGeneTables, genomeAt, toStorage, wildTypeGenome } from './genome/genome';
 export type { Phenotype } from './genome/phenotype';
-export { creatureCost, derivePhenotype, flowFieldClass, genomeCost } from './genome/phenotype';
-export { quantizeForVisual, visualKey } from './genome/quantize';
+export {
+  creatureCost,
+  derivePhenotype,
+  effectiveGeneValue,
+  flowFieldClass,
+  genomeCost,
+  leakDamage,
+} from './genome/phenotype';
+export { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual, visualKey } from './genome/quantize';
+// genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
+// `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
+// вернулся шаг починки D131; правило 8 при этом действует только в `normalizeFull` (так его
+// называет D203), а его подключение в `normalizeMutation` и тест на 1 000 поколений остаются за
+// T-0.8.2. `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
+export type { GenomeLimits } from './genome/normalize';
+export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from './genome/normalize';
+
+// evolve — T-0.3.3: популяция 64, штатный оператор мутации и стартовая популяция. `Fitness` и
+// `UNEVALUATED` объявлены здесь же, а считает приспособленность T-0.3.4 (`scoreFitness`); отбор,
+// ниши и шаг поколения дописывают T-0.3.5 и T-0.3.6 в соседние файлы того же каталога.
+// `mutateInto` и `initialPopulation` принимают `GenomeLimits`, а не номер волны (D202): предел
+// стоимости считает `evaluate`, и второй счёт разошёлся бы с первым на ±1.
+export type { Fitness } from './evolve/fitness';
+export { UNEVALUATED, fitnessScale, scoreFitness } from './evolve/fitness';
+export type { MutationBudget, Population } from './evolve/population';
+export { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from './evolve/population';
+// evolve/kmeans — T-0.3.5: ниши, k-means++ и стабильные id линий. `populationFeatures` наружу
+// выведена ради граблей карточки: прошлые центроиды не хранит ни `Population`, ни реплей, и
+// восстанавливаются они как `centroidsOf(populationFeatures(content, prev), prev.niches, k)` —
+// второй такой цикл у вызывающей стороны был бы второй копией раскладки точки. `nicheCount` —
+// наблюдение о разметке: число ниш отбора берётся из `budget.nicheCount` (D209).
+export { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationFeatures } from './evolve/kmeans';
+// evolve/evaluate — T-0.3.4: оценка популяции симуляцией. `evalBiomass` и `evalMaxCost` наружу
+// выведены потому, что `B_eval` нужен и оценке, и пределу стоимости нормализации (D202), а второй
+// счёт того же числа разошёлся бы с первым. `restoreEvalBudget` (T-0.10.1) зовёт `evalSeeds`.
+export type { EvalBudget } from './evolve/evaluate';
+export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneousGroup } from './evolve/evaluate';
+// evolve/select, evolve/evolve, evolve/generation, evolve/diversity — T-0.3.6: отбор μ+λ, шаг
+// поколения и порядок шести шагов §8.2 одним местом на трёх вызывающих (тест дня 3, `sim-cli`,
+// Worker дня 6). `DiversityState` стоит последним параметром `evolve` и `stepGeneration` с дня 3
+// (C6, контракт T-0.8.3); `select` объявлен без него — тела мягких мер дописывает T-0.8.3 и
+// сигнатур не трогает. `evolve` получает `content` и `GenomeLimits` вместо номера волны (D202) —
+// разбор при самой функции. `generationLimits` — вся арифметика волны D202 одним именем.
+export type { DiversityState } from './evolve/diversity';
+export { emptyDiversity } from './evolve/diversity';
+export { select } from './evolve/select';
+export { evolve } from './evolve/evolve';
+export type { GenerationResult } from './evolve/generation';
+export { generationLimits, stepGeneration } from './evolve/generation';
+
+// compose — файлы заводит T-0.3.4, их первый пользователь: бюджет оценки считается от `B(w+1)`, а
+// сценарий прогона назначает входы и задержки прежде, чем волна пойдёт в симуляцию (D207).
+// `biomassDiff`, `composeWave`, `wildTypeWave` и `buildChampion` дописала T-0.3.7: состав волны
+// живёт в тех же двух файлах. `composeWave` получает восьмым параметром `MutationBudget` — число
+// ниш берётся из него и только из него (D209), разбор в шапке функции.
+export { biomass, biomassDiff } from './compose/biomass';
+export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from './compose/compose';
 
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6
@@ -95,7 +172,7 @@ export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from
 export type { EventsBuffer } from './sim/events';
 export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
 export type { GroupTelemetry } from './sim/telemetry';
-export { accumulate, collectTelemetry, emptyTelemetry, sumTelemetry } from './sim/telemetry';
+export { accumulate, collectTelemetry, emptyTelemetry, emptyTelemetryLike, sumTelemetry } from './sim/telemetry';
 // sim/towers — T-0.2.4. Выбор цели, конвейер урона, периодика и запекание расстановки в сетку;
 // `expectedDamage` живёт рядом с `costK` в `flowfield` и экспортирован ниже.
 export type { TowerField } from './sim/towers';
