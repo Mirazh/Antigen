@@ -27,11 +27,14 @@ import type { ContentIndex } from '@antigen/core';
 
 import type { BaselineVerdict } from './batch/bench';
 import {
+  DEFAULT_BASELINE_WINDOW,
   DEFAULT_TOLERANCE_PERCENT,
+  DEFAULT_WARN_TOLERANCE_PERCENT,
   TICKS_PER_SEC_THRESHOLD,
   bench,
   buildReport,
   compareToBaseline,
+  recordBaseline,
   renderBaseline,
   renderBench,
   writeReport,
@@ -76,10 +79,22 @@ const BENCH_FLAGS: Readonly<Record<string, FlagSpec>> = {
   repeats: { kind: 'number', help: 'прогонов замера после отброшенного прогрева, не менее 3 (по умолчанию 5)' },
   seed: { kind: 'number', help: 'начало фиксированного набора сидов, десятичное или 0x-hex' },
   out: { kind: 'string', help: 'куда положить отчёт (по умолчанию reports/bench-<дата>.json)' },
-  baseline: { kind: 'string', help: 'отчёт-линия для относительного порога CI' },
+  baseline: { kind: 'string', help: 'окно замеров — базовая линия относительного порога CI' },
+  'update-baseline': {
+    kind: 'string',
+    help: 'дописать этот замер в окно базовой линии по пути (зовётся только с main)',
+  },
+  'baseline-window': {
+    kind: 'number',
+    help: `сколько замеров держит окно линии (по умолчанию ${DEFAULT_BASELINE_WINDOW})`,
+  },
   tolerance: {
     kind: 'number',
-    help: `допуск к линии в процентах msPerRun (по умолчанию ${DEFAULT_TOLERANCE_PERCENT})`,
+    help: `допуск к линии в процентах msPerRun, за которым команда падает (по умолчанию ${DEFAULT_TOLERANCE_PERCENT})`,
+  },
+  'warn-tolerance': {
+    kind: 'number',
+    help: `допуск, за которым замер печатается как подозрительный, но не роняет прогон (по умолчанию ${DEFAULT_WARN_TOLERANCE_PERCENT})`,
   },
   'no-absolute': {
     kind: 'boolean',
@@ -104,7 +119,12 @@ const benchCommand: Command = {
     const baselinePath = stringFlag(flags, 'baseline');
     let baseline: BaselineVerdict | undefined;
     if (baselinePath !== undefined) {
-      baseline = compareToBaseline(result, baselinePath, numberFlag(flags, 'tolerance') ?? DEFAULT_TOLERANCE_PERCENT);
+      baseline = compareToBaseline(
+        result,
+        baselinePath,
+        numberFlag(flags, 'tolerance') ?? DEFAULT_TOLERANCE_PERCENT,
+        numberFlag(flags, 'warn-tolerance') ?? DEFAULT_WARN_TOLERANCE_PERCENT,
+      );
     }
 
     const report = buildReport(content, result, at, enforced, baseline);
@@ -112,8 +132,20 @@ const benchCommand: Command = {
     writeReport(out, report);
 
     for (const line of renderBench(result, report)) deps.io.out(line);
-    if (baseline !== undefined) deps.io.out(renderBaseline(baseline));
+    if (baseline !== undefined) for (const line of renderBaseline(baseline)) deps.io.out(line);
     deps.io.out(`  отчёт       ${out}`);
+
+    // Окно дописывается последним и уже готовым отчётом: сравнение выше шло с линией, какой она
+    // была ДО этого замера, иначе замер сравнивался бы отчасти сам с собой.
+    const updatePath = stringFlag(flags, 'update-baseline');
+    if (updatePath !== undefined) {
+      const window = recordBaseline(
+        updatePath,
+        report,
+        numberFlag(flags, 'baseline-window') ?? DEFAULT_BASELINE_WINDOW,
+      );
+      deps.io.out(`  окно линии  ${window.samples.length} из ${window.window} замеров, ${updatePath}`);
+    }
 
     let code = 0;
     if (enforced && !report.threshold.passed) {
@@ -126,7 +158,7 @@ const benchCommand: Command = {
     if (baseline !== undefined && !baseline.passed) {
       deps.io.err(
         `bench: замер за допуском базовой линии — ${baseline.ratioPercent.toFixed(1)} % от ${baseline.msPerRun.toFixed(3)} мс/прогон ` +
-          `при допуске ${baseline.tolerancePercent} %`,
+          `(медиана окна из ${baseline.samples}) при допуске ${baseline.tolerancePercent} %`,
       );
       code = 1;
     }

@@ -25,7 +25,7 @@
  * выбирать ступень деградации «по сим/с эталона». Здесь — фикстура дня 2 и только она.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname } from 'node:path';
 
@@ -54,8 +54,30 @@ export const MIN_REPEATS = 3;
  */
 export const BENCH_SEED_BASE = 0x5eed_0001;
 
-/** Допуск относительного порога CI к `msPerRun` базовой линии, процентов. */
-export const DEFAULT_TOLERANCE_PERCENT = 25;
+/**
+ * Полоса падения относительного порога CI: за этим допуском к медиане окна команда роняет прогон.
+ *
+ * Сто процентов — не запас «на всякий случай», а измеренный шум площадки. Двадцать один архивный
+ * отчёт `bench-report` из Actions (8–16 сентября, один и тот же контент, четыре разных процессора
+ * под именем `ubuntu-latest`) дал `msPerRun` от 0,972 до 2,506 мс — разброс в 2,58 раза на
+ * неизменном коде. Бэктест по этим прогонам: при линии-медиане окна допуск 25 % даёт три ложных
+ * падения из двадцати, 50 % — три, 75 % — ноль при худшем наблюдавшемся отношении 174 %. Меньше
+ * ста процентов на общем раннере поставить нечего: шум съест гейт раньше регрессии.
+ */
+export const DEFAULT_TOLERANCE_PERCENT = 100;
+
+/** Полоса предупреждения: за этим допуском замер печатается как подозрительный, но не роняет прогон. */
+export const DEFAULT_WARN_TOLERANCE_PERCENT = 50;
+
+/**
+ * Сколько замеров с `main` держит окно базовой линии.
+ *
+ * Линия из одного наблюдения — не статистика, а лотерея: мерж PR #10 попал на быструю виртуалку
+ * (1,143 мс при медиане площадки 1,479), и следующий же штатный прогон вышел за прежний допуск.
+ * Нечётное число — медиана без усреднения, как и у самого замера (D194). Девять мержей в `main` —
+ * примерно две недели работы, то есть окно успевает забыть старое железо и не успевает застыть.
+ */
+export const DEFAULT_BASELINE_WINDOW = 9;
 
 /** Опции замера. Все — про измерение, ни одна не меняет фикстуру: её состав задан D194. */
 export interface BenchOptions {
@@ -239,14 +261,55 @@ export interface BenchReport {
   baseline?: BaselineVerdict;
 }
 
+/**
+ * Одно наблюдение окна базовой линии.
+ *
+ * Хранится не только скорость: одно и то же `ubuntu-latest` — это четыре разных процессора (EPYC
+ * 7763, EPYC 9V74, Xeon Platinum 8573C, Xeon 6973P-C), и без `cpu` рядом с числом невозможно
+ * прочитать, чем окно разбросано. Ключевать окно по модели процессора пробовали и отвергли:
+ * внутри одного 7763 разброс всё равно 1,76 раза, а окна по моделям заполнялись бы месяцами.
+ */
+export interface BaselineSample {
+  /** Время прогона, ISO 8601 — поле `at` отчёта. */
+  at: string;
+  msPerRun: number;
+  ticksPerSec: number;
+  contentHash: string;
+  cpu: string;
+  node: string;
+}
+
+/**
+ * Базовая линия — окно последних замеров с `main`, а не одно наблюдение.
+ *
+ * Отдельный формат, а не отчёт прогона: `version` здесь своя, потому что отчёт (`BenchReport`,
+ * v1) описывает один замер целиком, а линия — ряд, от которого нужна медиана.
+ */
+export interface BaselineWindow {
+  version: 2;
+  /** Сколько наблюдений окно держит; лишние вытесняются с головы. */
+  window: number;
+  /** Наблюдения в порядке снятия, последнее — самое свежее. */
+  samples: BaselineSample[];
+}
+
 /** Итог сравнения с базовой линией: относительный порог CI. */
 export interface BaselineVerdict {
   path: string;
-  /** `msPerRun` базовой линии. */
+  /** Медиана окна, мс/прогон — то, с чем сравнивается замер. */
   msPerRun: number;
+  /** Наблюдений в окне: по одному числу не видно, насколько линия устойчива. */
+  samples: number;
+  /** Края окна — они и есть измеренный шум площадки. */
+  spread: { min: number; max: number };
+  /** Полоса предупреждения, процентов. */
+  warnTolerancePercent: number;
+  /** Полоса падения, процентов. */
   tolerancePercent: number;
   /** `msPerRun` замера в процентах от линии: 100 — та же скорость, 130 — на 30 % медленнее. */
   ratioPercent: number;
+  /** Замер вышел за полосу предупреждения. Печатается, но прогон не роняет. */
+  warned: boolean;
   passed: boolean;
 }
 
@@ -303,30 +366,49 @@ export function writeReport(path: string, report: BenchReport): void {
  *
  * Абсолютное «≥300 симуляций в секунду на M2» остаётся ручной проверкой на машине разработчика
  * (таблица «Умолчания по инструментам»), потому что раннер ubuntu-latest не M2 и общей с ним шкалы
- * не имеет. В CI сравнивается своё с своим: `msPerRun` этого прогона против `msPerRun` линии,
- * снятой на том же раннере, с допуском в процентах.
+ * не имеет. Перенести абсолютный порог в CI пробовали по тем же архивным отчётам и отвергли: на
+ * `ubuntu-latest` он не берётся в пяти прогонах из двадцати одного (24 %) — гейт из него выходит
+ * такой же ложный, как прежний относительный. В CI сравнивается своё со своим.
  *
  * Сравнивается `msPerRun`, а не `ticksPerSec`: длина волны фикстуры от машины не зависит, поэтому
  * оба отношения равны, но именно «порог мс/прогон с допуском» назван в §17.8 и в C15.
+ *
+ * Линия — медиана окна, а не последний замер. Одиночное наблюдение попадает то на быструю
+ * виртуалку, то на придушенную, и нормой становится случайное из двух. Полос две: за полосой
+ * предупреждения замер печатается как подозрительный, за полосой падения — роняет прогон.
  */
 export function compareToBaseline(
   result: BenchResult,
   path: string,
   tolerancePercent: number = DEFAULT_TOLERANCE_PERCENT,
+  warnTolerancePercent: number = DEFAULT_WARN_TOLERANCE_PERCENT,
 ): BaselineVerdict {
-  const msPerRun = readBaselineMsPerRun(path);
+  const window = readBaselineWindow(path);
+  const values = window.samples.map((s) => s.msPerRun);
+  const msPerRun = median(values);
   const ratioPercent = (result.msPerRun / msPerRun) * 100;
+  const sorted = [...values].sort((a, b) => a - b);
   return {
     path,
     msPerRun,
+    samples: values.length,
+    spread: { min: sorted[0], max: sorted[sorted.length - 1] },
+    warnTolerancePercent,
     tolerancePercent,
     ratioPercent,
+    warned: ratioPercent > 100 + warnTolerancePercent,
     passed: ratioPercent <= 100 + tolerancePercent,
   };
 }
 
-/** Прочитать `msPerRun` базовой линии. Нет файла, не разбирается, нет числа — отказ, а не пропуск сравнения. */
-function readBaselineMsPerRun(path: string): number {
+/**
+ * Прочитать окно базовой линии. Нет файла, не разбирается, пусто — отказ, а не пропуск сравнения.
+ *
+ * Отчёт формата v1 (одиночный `BenchReport` — то, чем линия была до окна) читается как окно из
+ * одного наблюдения. Это не вежливость к старым файлам: линия живёт в кэше Actions, и без миграции
+ * первый же прогон после смены формата упал бы, а починка означала бы ручной сброс ключа кэша.
+ */
+export function readBaselineWindow(path: string): BaselineWindow {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
@@ -335,11 +417,92 @@ function readBaselineMsPerRun(path: string): number {
       `bench: базовая линия ${path} не читается: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
-  const value = (parsed as { result?: { msPerRun?: unknown } } | null)?.result?.msPerRun;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    throw new Error(`bench: в базовой линии ${path} нет поля result.msPerRun с положительным числом`);
+  const window = asWindow(parsed) ?? asLegacyReport(parsed);
+  if (window === undefined) {
+    throw new Error(
+      `bench: в базовой линии ${path} нет ни окна samples[] с положительными msPerRun, ни отчёта v1 с result.msPerRun`,
+    );
   }
-  return value;
+  return window;
+}
+
+/**
+ * Дописать замер в окно базовой линии и вернуть новое окно.
+ *
+ * Зовётся только на `main` (см. job `bench` воркфлоу): замер ветки не должен становиться нормой для
+ * следующих PR — это и был верный замысел прежней схемы, ломало её лишь то, что нормой становилось
+ * одно-единственное наблюдение.
+ *
+ * Отсутствующий файл заводит окно с нуля, а присутствующий, но нечитаемый — роняет команду: первое
+ * бывает штатно (новый ключ кэша), второе означает, что линию кто-то испортил, и тихо стереть её
+ * историю хуже, чем показать ошибку.
+ */
+export function recordBaseline(
+  path: string,
+  report: BenchReport,
+  window: number = DEFAULT_BASELINE_WINDOW,
+): BaselineWindow {
+  if (!Number.isInteger(window) || window < 1) {
+    throw new RangeError(`bench: --baseline-window равен ${String(window)}, а нужно целое ≥ 1`);
+  }
+  const samples = existsSync(path) ? readBaselineWindow(path).samples : [];
+  samples.push({
+    at: report.at,
+    msPerRun: report.result.msPerRun,
+    ticksPerSec: report.result.ticksPerSec,
+    contentHash: report.contentHash,
+    cpu: report.machine.cpu,
+    node: report.machine.node,
+  });
+  const updated: BaselineWindow = { version: 2, window, samples: samples.slice(-window) };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+  return updated;
+}
+
+/** Разобрать файл как окно v2. Пустое окно — не окно: медианы у него нет. */
+function asWindow(parsed: unknown): BaselineWindow | undefined {
+  const candidate = parsed as { version?: unknown; window?: unknown; samples?: unknown } | null;
+  if (candidate?.version !== 2 || !Array.isArray(candidate.samples) || candidate.samples.length === 0) return undefined;
+  const samples: BaselineSample[] = [];
+  for (const raw of candidate.samples as readonly unknown[]) {
+    const sample = raw as Partial<BaselineSample> | null;
+    if (typeof sample?.msPerRun !== 'number' || !Number.isFinite(sample.msPerRun) || sample.msPerRun <= 0) {
+      return undefined;
+    }
+    samples.push({
+      at: typeof sample.at === 'string' ? sample.at : '',
+      msPerRun: sample.msPerRun,
+      ticksPerSec: typeof sample.ticksPerSec === 'number' ? sample.ticksPerSec : 0,
+      contentHash: typeof sample.contentHash === 'string' ? sample.contentHash : '',
+      cpu: typeof sample.cpu === 'string' ? sample.cpu : 'неизвестен',
+      node: typeof sample.node === 'string' ? sample.node : '',
+    });
+  }
+  const size =
+    typeof candidate.window === 'number' && candidate.window >= 1 ? candidate.window : DEFAULT_BASELINE_WINDOW;
+  return { version: 2, window: size, samples };
+}
+
+/** Разобрать файл как отчёт прогона v1 — прежний формат линии. */
+function asLegacyReport(parsed: unknown): BaselineWindow | undefined {
+  const report = parsed as Partial<BenchReport> | null;
+  const msPerRun = report?.result?.msPerRun;
+  if (typeof msPerRun !== 'number' || !Number.isFinite(msPerRun) || msPerRun <= 0) return undefined;
+  return {
+    version: 2,
+    window: DEFAULT_BASELINE_WINDOW,
+    samples: [
+      {
+        at: report?.at ?? '',
+        msPerRun,
+        ticksPerSec: report?.result?.ticksPerSec ?? 0,
+        contentHash: report?.contentHash ?? '',
+        cpu: report?.machine?.cpu ?? 'неизвестен',
+        node: report?.machine?.node ?? '',
+      },
+    ],
+  };
 }
 
 // ── Печать ──────────────────────────────────────────────────────────────────────────────────────
@@ -372,11 +535,22 @@ export function renderBench(result: BenchResult, report: BenchReport): string[] 
   ];
 }
 
-/** Строка вердикта по базовой линии. */
-export function renderBaseline(verdict: BaselineVerdict): string {
-  return (
-    `  базовая линия ${fixed(verdict.msPerRun, 3)} мс/прогон (${verdict.path}); ` +
-    `этот замер — ${fixed(verdict.ratioPercent, 1)} % от неё при допуске ${verdict.tolerancePercent} % — ` +
-    `${verdict.passed ? 'в допуске' : 'ЗА допуском'}`
-  );
+/**
+ * Строки вердикта по базовой линии.
+ *
+ * Печатается и состав окна: вердикт «112 % от линии» ничего не значит без того, из скольких
+ * наблюдений линия сложена и как широко они разбросаны.
+ */
+export function renderBaseline(verdict: BaselineVerdict): string[] {
+  const bands = `предупреждение за ${verdict.warnTolerancePercent} %, падение за ${verdict.tolerancePercent} %`;
+  const band = verdict.passed
+    ? verdict.warned
+      ? `ПОДОЗРИТЕЛЬНО, но в допуске (${bands})`
+      : `в допуске (${bands})`
+    : `ЗА допуском (${bands})`;
+  return [
+    `  линия       ${fixed(verdict.msPerRun, 3)} мс/прогон — медиана окна из ${verdict.samples}` +
+      ` (${fixed(verdict.spread.min, 3)}…${fixed(verdict.spread.max, 3)}), ${verdict.path}`,
+    `  отношение   ${fixed(verdict.ratioPercent, 1)} % от линии — ${band}`,
+  ];
 }

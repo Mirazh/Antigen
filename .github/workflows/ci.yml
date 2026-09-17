@@ -11,7 +11,8 @@
 # в секунду на M2» (план T-0.2, §17.8) остаётся ручной проверкой на машине разработчика — строка
 # «Как проверяются пороги производительности в CI» таблицы «Умолчания по инструментам», — потому что
 # ubuntu-latest не M2 и общей с ним шкалы не имеет. В CI сравнивается своё со своим: `msPerRun` этого
-# прогона против `msPerRun` базовой линии, снятой на том же раннере, с допуском в процентах.
+# прогона против медианы окна замеров, снятых на том же раннере, с допуском в процентах. Почему
+# именно окно и именно такие допуски — в шапке самого задания: там числа, которыми это измерено.
 #
 # Чего тут нет и почему:
 #   * size-limit — фаза 2;
@@ -91,50 +92,122 @@ jobs:
       - run: npx playwright install --with-deps webkit
       - run: pnpm e2e
 
-  # bench — T-0.2.7. Порог относительный: базовая линия живёт в кэше Actions по ключу «раннер плюс
-  # архитектура», а не в репозитории (`.gitignore` держит `reports/*`, и линия, снятая на M2, для
-  # ubuntu-latest всё равно ничего не значит — таблица «Умолчания по инструментам»: «базовая линия
-  # снимается на самом раннере»). Первый прогон линию только записывает, дальше сравнивает с ней.
+  # bench — T-0.2.7. Гейт устроен так, чтобы ловить регрессию кода, а не шум общего раннера.
+  #
+  # Что измерено (21 архивный отчёт `bench-report` из Actions, 8–16 сентября, один и тот же
+  # контент): на неизменном коде `msPerRun` гуляет от 0,972 до 2,506 мс — в 2,58 раза. Разброс не
+  # внутри замера (пять прогонов внутри задания расходятся в 1,2–1,7 раза, и минимум вместо медианы
+  # положения не улучшает — проверено бэктестом, он его ухудшает), а между заданиями: на медленном
+  # прогоне медленны все пять прогонов сразу. Виноваты соседи по гипервизору, а не железо — внутри
+  # одного и того же EPYC 7763 разброс всё равно 1,76 раза.
+  #
+  # Отсюда три следствия, и все три ниже:
+  #   * замер на PR идёт, только если тронуто то, что на него влияет;
+  #   * линия — медиана окна последних замеров с main, а не одно случайное наблюдение;
+  #   * допуск — 100 % (падение) и 50 % (предупреждение): на выборке из 21 прогона это ноль ложных
+  #     падений при худшем наблюдавшемся отношении 174 %, а прежние 25 % давали шесть.
+  #
+  # Абсолютный порог §17.8 остаётся ручной проверкой на M2 (таблица «Умолчания по инструментам»):
+  # на ubuntu-latest он не берётся в пяти прогонах из 21, то есть гейтом быть не может. Здесь он
+  # снят флагом `--no-absolute`, но не замолчан — не взят, значит будет аннотация.
   bench:
     name: bench
     runs-on: ubuntu-latest
     steps:
+      # Полная история: задание само решает, есть ли что мерить, сравнивая PR с базой его ветки.
       - uses: actions/checkout@v5
-      - run: corepack enable
-      - uses: actions/setup-node@v5
+        with:
+          fetch-depth: 0
+      # Мерить нечего — не мерить. Пропуск сделан условием шагов, а не `on.paths`: пропущенное
+      # через `on.paths` задание не отчитывается вовсе и подвешивает обязательную проверку
+      # ожиданием, а так `bench` всегда даёт зелёный результат.
+      - name: Есть ли что мерить
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != 'pull_request' ]; then
+            echo 'measure=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base='${{ github.event.pull_request.base.sha }}'
+          # База недостижима (мелкий клон, force-push в базу) — мерить, а не пропускать: ошибиться
+          # в сторону лишнего замера дешевле, чем молча не проверить правку ядра.
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo 'measure=true' >> "$GITHUB_OUTPUT"
+            echo "::notice::База ветки $base недостижима — замер идёт на всякий случай."
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base" "$GITHUB_SHA")
+          echo "Тронуто файлов: $(echo "$changed" | grep -c .)"
+          if printf '%s\n' "$changed" | grep -Eq '^(packages/|apps/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig|\.nvmrc$|\.github/workflows/ci\.yml$)'; then
+            echo 'measure=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'measure=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::PR не трогает ни packages/, ни оснастку сборки — замер пропущен: мерить нечего, а разброс раннера 2,58 раза покрасил бы проверку случайно.'
+          fi
+      - if: steps.scope.outputs.measure == 'true'
+        run: corepack enable
+      - if: steps.scope.outputs.measure == 'true'
+        uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - if: steps.scope.outputs.measure == 'true'
+        run: pnpm install --frozen-lockfile
       # Ключ с `github.run_id` уникален на запись (кэши Actions неизменяемы), а читается по префиксу
-      # `restore-keys` — то есть берётся последняя линия, сохранённая на main этим же раннером.
+      # `restore-keys` — то есть берётся последнее окно, сохранённое на main этим же раннером. Файл
+      # прежней схемы (отчёт одного прогона, формат v1) читается как окно из одного наблюдения,
+      # поэтому сбрасывать ключ кэша руками при переходе на окно не требуется.
       - name: Базовая линия этого раннера
+        if: steps.scope.outputs.measure == 'true'
         uses: actions/cache/restore@v4
         with:
           path: reports/bench-baseline.json
           key: bench-baseline-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
           restore-keys: |
             bench-baseline-${{ runner.os }}-${{ runner.arch }}-
+      # Окно пополняется только с main: замер ветки не должен становиться нормой для следующих PR.
       - name: Замер
+        if: steps.scope.outputs.measure == 'true'
         run: |
+          args='--no-absolute --out reports/bench-ci.json'
           if [ -f reports/bench-baseline.json ]; then
-            pnpm sim-cli bench --no-absolute --out reports/bench-ci.json --baseline reports/bench-baseline.json
+            args="$args --baseline reports/bench-baseline.json"
           else
-            echo 'Базовой линии этого раннера ещё нет: этот прогон её записывает, сравнивать не с чем.'
-            pnpm sim-cli bench --no-absolute --out reports/bench-ci.json
+            echo '::notice::Базовой линии этого раннера ещё нет: этот прогон её только заводит, сравнивать не с чем.'
           fi
-      # Линия обновляется только с main: замер ветки не должен становиться нормой для следующих PR.
-      - name: Обновить базовую линию
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cp reports/bench-ci.json reports/bench-baseline.json
+          if [ "${{ github.event_name }}" = 'push' ] && [ "$GITHUB_REF" = 'refs/heads/main' ]; then
+            args="$args --update-baseline reports/bench-baseline.json"
+          fi
+          pnpm sim-cli bench $args
+      # Два предупреждения, которые раньше были видны только внутри JSON: абсолютный порог дня 2 и
+      # полоса предупреждения относительного. Ни одно из них не роняет прогон.
+      - name: Аннотации замера
+        if: always() && steps.scope.outputs.measure == 'true'
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = "reports/bench-ci.json";
+            if (!fs.existsSync(path)) process.exit(0);
+            const report = JSON.parse(fs.readFileSync(path, "utf8"));
+            if (!report.threshold.passed) {
+              console.log(`::warning::Абсолютный порог не взят на этом раннере: ${Math.round(report.result.ticksPerSec)} тиков/с из ${report.threshold.ticksPerSec} (${report.result.simsPerRefWave.toFixed(1)} симуляций эталонной волны в секунду против 300). На ubuntu-latest это штатно — так кончается четверть архивных прогонов; критерий дня 2 снимается на M2 командой pnpm sim-cli bench.`);
+            }
+            const baseline = report.baseline;
+            if (baseline && baseline.warned && baseline.passed) {
+              console.log(`::warning::Замер — ${baseline.ratioPercent.toFixed(1)} % от базовой линии ${baseline.msPerRun.toFixed(3)} мс/прогон (медиана окна из ${baseline.samples}, разброс ${baseline.spread.min.toFixed(3)}…${baseline.spread.max.toFixed(3)}). Это выше полосы предупреждения ${baseline.warnTolerancePercent} %, но в допуске ${baseline.tolerancePercent} %.`);
+            }
+          '
+      # Шаг по умолчанию идёт только после успеха, и это здесь намеренно: замер, вышедший за допуск,
+      # в кэш не попадает и нормой не становится. Файл на диске команда всё равно дописала — он
+      # уезжает вместе с раннером.
       - name: Сохранить базовую линию
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.scope.outputs.measure == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: reports/bench-baseline.json
           key: bench-baseline-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
       - name: Отчёт замера артефактом
-        if: always()
+        if: always() && steps.scope.outputs.measure == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: bench-report
