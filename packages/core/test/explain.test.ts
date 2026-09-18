@@ -2,9 +2,10 @@
  * T-0.4.1 · атрибуция, имя линии, ориентир, контрмеры. Файл заводит эта карточка; T-0.4.2, T-0.4.3
  * и T-0.4.4 дополняют его своими блоками.
  *
- * Все тесты названы формулировкой критерия карточки («Атрибуция и имена»), чтобы фильтр `-t` нашёл
- * их все одной строкой: три проверки самого критерия стоят первыми, остальные закрывают решения
- * D231, D232, D233, D234, D235, D241 и D148, которых критерий не видит.
+ * Тесты каждого блока названы формулировкой критерия СВОЕЙ карточки («Атрибуция и имена» у T-0.4.1,
+ * «Вход карт воспроизводим» у T-0.4.2), чтобы фильтр `-t` находил их все одной строкой: у T-0.4.1
+ * три проверки самого критерия стоят первыми, остальные закрывают решения D231, D232, D233, D234,
+ * D235, D241 и D148, которых критерий не видит.
  *
  * Эталоны выписаны числами и посчитаны по документам вручную (режим ядра §17.2 действует и на
  * `test/**`, `Math.*` в эталонах не участвует):
@@ -38,15 +39,26 @@
 import { describe, expect, it } from 'vitest';
 
 import { GENE_COUNT } from '../src/content/biome';
+import type { DifficultyId } from '../src/content/index';
 import type { Arsenal } from '../src/explain/attribution';
 import { attribute, counterHints, nearestLandmark, nicheName } from '../src/explain/attribution';
-import type { Population } from '../src/evolve/population';
-import { emptyPopulation } from '../src/evolve/population';
+import type { EvalBudget } from '../src/evolve/evaluate';
+import { evalBiomass, evalMaxCost, evalSeeds, evaluate } from '../src/evolve/evaluate';
+import { generationLimits } from '../src/evolve/generation';
+import type { GenomeLimits } from '../src/genome/normalize';
+import { assignNiches } from '../src/evolve/kmeans';
+import type { MutationBudget, Population } from '../src/evolve/population';
+import { budgetFromTuning, emptyPopulation, initialPopulation } from '../src/evolve/population';
+import { select } from '../src/evolve/select';
+import { stream } from '../src/rng/sfc32';
+import type { Layout } from '../src/sim/layout';
 import type { GeneName, Genome } from '../src/genome/genome';
 import { GENE, toStorage, wildTypeGenome } from '../src/genome/genome';
 import type { Attribution } from '../src/sim/wave-spec';
 import { emptyTelemetry } from '../src/sim/telemetry';
+import { PROTO_TOWER_IDS } from '../src/sim/proto-layout';
 
+import { buildExplainInput } from './fixtures/explain-input';
 import { testBiome, testContent, testLayout } from './fixtures/wave';
 
 /** Контрмеры `resist_oxidative` в порядке колонки C5 (`genes.json`, `requiresAny`). */
@@ -515,5 +527,478 @@ describe('T-0.4.1 · атрибуция, имя линии, ориентир, к
     );
 
     expect(otherRoute[0]).toEqual({ id: 'tower:macrophage', kind: 'tower', available: true });
+  });
+});
+
+/**
+ * Стартовый арсенал §6.2 плюс то, что канон C5 объявляет открытым всегда, — список выписан ЗАНОВО
+ * по документам, а не импортирован из фикстуры: она и есть предмет проверки, и общий источник
+ * повторил бы её ошибку молча.
+ *
+ * Состав: шесть башен «стартового арсенала без меты» §6.2 (`macrophage`, `neutrophil`,
+ * `complement`, `mast_cell`, `dendritic`, `fibroblast`), биопсия оттуда же и четыре действия C5
+ * («`biopsy` и `action.*` — всегда»: `relocate`, `priority_marked_first`, `spacing`, `any_damage`).
+ * Форма id — с префиксом пространства через двоеточие (D37), как в `requiresAny` `genes.json`;
+ * `biopsy` префикса не несёт.
+ */
+const STARTING_ARSENAL: readonly string[] = [
+  'tower:macrophage',
+  'tower:neutrophil',
+  'tower:complement',
+  'tower:mast_cell',
+  'tower:dendritic',
+  'tower:fibroblast',
+  'biopsy',
+  'action:relocate',
+  'action:priority_marked_first',
+  'action:spacing',
+  'action:any_damage',
+];
+
+/** Сид фикстуры, на котором проверяется повторяемость; любое целое, лишь бы записанное. */
+const FIXTURE_SEED = 20260918;
+
+/** Второй сид: на нём проверяется, что вход ВООБЩЕ зависит от сида, а не постоянен. */
+const OTHER_FIXTURE_SEED = 20260919;
+
+/** Слотов популяции — 64, элиты — 16 (§8.3, §8.7). */
+const POPULATION_SIZE = 64,
+  ELITE_COUNT = 16;
+
+/** Ниш отбора на «Вспышке» — 4 (§8.8, `tuning.difficulty.outbreak.niches`). */
+const OUTBREAK_NICHES = 4;
+
+/** Целевая волна входа: поколение 1 идёт после завершённой волны 1 и объясняет волну 2 (D202). */
+const TARGET_WAVE = 2;
+
+/**
+ * Завершённая волна перед поколением входа (D202): от НЕЁ считается потолок адаптации, а предел
+ * стоимости — от бюджета оценки целевой `TARGET_WAVE`. Волны две, и путать их нельзя.
+ */
+const COMPLETED_WAVE = 1;
+
+/** Сложность фазы 0 (D213); её профиль `tuning.difficulty.outbreak` и есть бюджет мутаций (D201). */
+const DIFFICULTY: DifficultyId = 'outbreak';
+
+/**
+ * Имя потока эволюции по таблице §17.3 — строка выписана ЗАНОВО, а не импортирована из фикстуры:
+ * фикстура и есть предмет проверки, и общий источник повторил бы её ошибку молча.
+ */
+const EVO_STREAM = 'evo';
+
+/**
+ * Индекс потока стартовой популяции — «поколение 0» (D218): правило забега, а не выбор оснастки.
+ *
+ * `hash(masterSeed, "evo", 0)` закреплён D218 и строкой `rng.evo` таблицы §17.3; тот же поток
+ * возьмёт автомат забега дня 6. Ноль — номер шага поколения, ПОРОДИВШЕГО популяцию, и с полем
+ * `generation` самой популяции (единица, §8.4) он не совпадает; причина — корреляция потоков:
+ * поколение 1 на том же потоке переиграло бы свою последовательность там, где D79 обещает
+ * независимость.
+ */
+const SEED_POPULATION_STREAM = 0;
+
+/** Номер поколения конвейера — первое (§8.4); он же индекс `rng.evo` и третий аргумент `evalSeeds`. */
+const PIPELINE_GENERATION = 1;
+
+/** Мест под индексы мутировавших генов в слоте — три (§8.3: `64 × 3`), пустое место равно `−1`. */
+const MUTATED_STRIDE = 3;
+
+/**
+ * Восемь генов прототипа — фаза контента 0 (§7.7, `genes.json`); остальные четырнадцать заморожены.
+ * Список выписан по документу, а не выведен из `phase`: граница фазы и есть предмет проверки.
+ */
+const PROTO_GENE_NAMES: readonly GeneName[] = [
+  'speed',
+  'hp',
+  'resist_kinetic',
+  'resist_oxidative',
+  'resist_enzymatic',
+  'group_size',
+  'path_preference',
+  'choke_pause',
+];
+
+/**
+ * Эталонный конвейер §8.2, собранный ЗДЕСЬ по документам, — второй экземпляр первых трёх шагов, и
+ * это намеренно.
+ *
+ * Фикстура возвращает только результат, поэтому её внутренние решения (номер потока, имя потока,
+ * сложность, номер волны у сидов, порядок шагов) не видны ни одному полю `ExplainInput`. Проверять
+ * их можно единственным способом: собрать те же три шага заново, из документов, и сверить выход.
+ * Импортировать константы из фикстуры при этом нельзя — общий источник повторил бы её ошибку.
+ *
+ * Две волны D202 эталон различает так же, как обязана фикстура: потолок адаптации считается от
+ * `COMPLETED_WAVE`, сиды оценки и бюджет — от `TARGET_WAVE`.
+ */
+function referenceLockedGenes(): Uint8Array {
+  const locked = new Uint8Array(GENE_COUNT);
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (testContent.genes[i].phase > 0 || testBiome.lockedGenes[i] === 1) locked[i] = 1;
+  }
+  return locked;
+}
+
+/** Бюджет мутаций «Вспышки» (D201, D213): 2 гена, 250 ‰, 4 ниши — числа берёт `tuning.json`. */
+function referenceBudget(): MutationBudget {
+  return budgetFromTuning(testContent.tuning, DIFFICULTY, referenceLockedGenes());
+}
+
+/**
+ * Ограничения нормализации поколения (D202): потолок — от ЗАВЕРШЁННОЙ волны, предел стоимости — от
+ * бюджета оценки ЦЕЛЕВОЙ. Вынесены в имя, потому что номер волны здесь — предмет отдельной проверки
+ * («две волны D202 различимы»), а не деталь сборки популяции.
+ */
+function referenceLimits(budget: MutationBudget): GenomeLimits {
+  return generationLimits(testContent.tuning, COMPLETED_WAVE, budget);
+}
+
+/** Стартовая популяция §8.4 на потоке `rng.evo` поколения 0 и пределах ЗАВЕРШЁННОЙ волны (D202). */
+function referencePopulation(seed: number, budget: MutationBudget): Population {
+  return initialPopulation(
+    testContent,
+    budget,
+    referenceLimits(budget),
+    stream(seed, EVO_STREAM, SEED_POPULATION_STREAM),
+  );
+}
+
+/** Бюджет оценки §8.6: сиды ЦЕЛЕВОЙ волны и этого поколения, инвариант `runs` — D208. */
+function referenceEvalBudget(seed: number, size: number): EvalBudget {
+  const seeds = evalSeeds(seed, TARGET_WAVE, PIPELINE_GENERATION, testContent.tuning.evolution.seedsPerGenome);
+  return { runs: size * seeds.length, seeds, only: 'all' };
+}
+
+/** Сколько генов сдвинуто у слота: непустые места строки `mutatedGenes` (§8.3). */
+function mutatedCount(population: Population, slot: number): number {
+  let count = 0;
+  for (let place = 0; place < MUTATED_STRIDE; place++) {
+    if (population.mutatedGenes[slot * MUTATED_STRIDE + place] >= 0) count++;
+  }
+  return count;
+}
+
+/**
+ * Номера ниш, встретившиеся среди перечисленных слотов, по возрастанию.
+ *
+ * Флаговый массив, а не `Set`: обход множества в ядре запрещён (§17.2), а порядок ответа обязан
+ * быть определён — иначе сравнение «покрыт ряд 0 … k−1» зависело бы от порядка вставки.
+ */
+function distinctNiches(niches: Uint8Array, slots: readonly number[]): number[] {
+  const seen = new Uint8Array(POPULATION_SIZE);
+  for (let i = 0; i < slots.length; i++) seen[niches[slots[i]]] = 1;
+  const ids: number[] = [];
+  for (let id = 0; id < seen.length; id++) if (seen[id] === 1) ids.push(id);
+  return ids;
+}
+
+/**
+ * Сумма счётчика телеметрии — всё, что нужно проверке «телеметрия непустая».
+ *
+ * Индексный цикл, а не обход итератором: порядок обхода в ядре обязан быть определён (§17.2), а
+ * сложение целых по возрастанию индекса — ровно он.
+ */
+function sumOf(counter: Int32Array): number {
+  let total = 0;
+  for (let i = 0; i < counter.length; i++) total += counter[i];
+  return total;
+}
+
+/** Все слоты популяции по возрастанию — аргумент `distinctNiches` для популяции целиком. */
+function allSlots(size: number): number[] {
+  const slots: number[] = [];
+  for (let slot = 0; slot < size; slot++) slots.push(slot);
+  return slots;
+}
+
+describe('T-0.4.2 · оснастка: фикстура входа карт', () => {
+  it('Вход карт воспроизводим: два вызова с одним сидом дают побайтово равный вход', () => {
+    const first = buildExplainInput(FIXTURE_SEED);
+    const second = buildExplainInput(FIXTURE_SEED);
+
+    expect(second.population.genomes).toEqual(first.population.genomes);
+    expect(second.population.niches).toEqual(first.population.niches);
+    expect(second.population.parentIndex).toEqual(first.population.parentIndex);
+    expect(second.population.mutatedGenes).toEqual(first.population.mutatedGenes);
+    expect(second.elite).toEqual(first.elite);
+
+    // Критерий карточки называет `fitness[i].value` — именно оно решает и отбор, и взвешенную
+    // выборку состава волны (§8.11). Но вход карт — это `Fitness` целиком, поэтому рядом со
+    // значением сверяется ТЕЛЕМЕТРИЯ записью целиком: `attribute` читает `deathsByTower` и
+    // `leakByRoute` (башня, маршрут, доля D231), `{sec}` — `chokeWaitTicksByLandmark` (D236),
+    // `{survive_share}` — `hitByTowerSurvived`. На одном `value` не видны ни подмена одного
+    // счётчика другим, ни потерянное поле, ни недетерминизм внутри `evaluate` — а формулировки
+    // карт они меняют, и снапшоты T-0.4.4 закрепили бы любую телеметрию, какую отдаст фикстура.
+    expect(second.fitness).toHaveLength(first.fitness.length);
+    for (let slot = 0; slot < first.fitness.length; slot++) {
+      expect(second.fitness[slot].value).toBe(first.fitness[slot].value);
+      expect(second.fitness[slot].telemetry).toEqual(first.fitness[slot].telemetry);
+    }
+
+    // «Равно» удержалось бы и на двух пустых записях, поэтому счётчики, которые читает атрибуция,
+    // проверяются на ненулевые: без смертей и утечек объяснять картам нечего.
+    let deaths = 0;
+    let leaks = 0;
+    for (let slot = 0; slot < first.fitness.length; slot++) {
+      deaths += sumOf(first.fitness[slot].telemetry.deathsByTower);
+      leaks += sumOf(first.fitness[slot].telemetry.leakByRoute);
+      // Знаменатель долей C13 и D173 — размер группы: на нуле доли атрибуции не считаются вовсе.
+      expect(first.fitness[slot].telemetry.count).toBeGreaterThan(0);
+    }
+    expect(deaths).toBeGreaterThan(0);
+    expect(leaks).toBeGreaterThan(0);
+  });
+
+  it('Вход карт воспроизводим: разные сиды дают разный вход', () => {
+    const first = buildExplainInput(FIXTURE_SEED);
+    const other = buildExplainInput(OTHER_FIXTURE_SEED);
+
+    // Без этой проверки «воспроизводим» держалось бы и на фикстуре, которая сид игнорирует вовсе:
+    // константа побайтово равна сама себе.
+    expect(other.population.genomes).not.toEqual(first.population.genomes);
+
+    // Сид входит в ДВА потока сразу (§17.3): мутационный `rng.evo` даёт геномы, оценочный `rng.sim`
+    // через `evalSeeds` — приспособленность. Геномов мало и здесь: они расходятся и у фикстуры,
+    // которая сиды оценки прибила к константе, — поэтому расхождение требуется и от оценки, и от
+    // собранной по ней элиты.
+    let differs = false;
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      if (other.fitness[slot].value !== first.fitness[slot].value) differs = true;
+    }
+    expect(differs).toBe(true);
+    expect(other.elite).not.toEqual(first.elite);
+
+    // А прибитый сид оценки ловится только сверкой с эталоном НА ВТОРОМ сиде: на первом такая
+    // фикстура сходится с конвейером §8.2 полем в поле. Эталон здесь тот же, что в тесте «вход
+    // совпадает с конвейером», только корень у него — `OTHER_FIXTURE_SEED`.
+    const budget = referenceBudget();
+    const population = referencePopulation(OTHER_FIXTURE_SEED, budget);
+    const fitness = evaluate(
+      testContent,
+      population,
+      testLayout(),
+      TARGET_WAVE,
+      referenceEvalBudget(OTHER_FIXTURE_SEED, population.size),
+    );
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      expect(other.fitness[slot].value).toBe(fitness[slot].value);
+      expect(other.fitness[slot].telemetry).toEqual(fitness[slot].telemetry);
+    }
+  });
+
+  it('Вход карт воспроизводим: вызовы не делят изменяемого состояния', () => {
+    const first = buildExplainInput(FIXTURE_SEED);
+    const second = buildExplainInput(FIXTURE_SEED);
+
+    // Общий закэшированный объект сделал бы равенство двух вызовов тождеством, а не свойством
+    // фикстуры: `Layout` изменяем (`applyBuildAction`, D119), `Population` переписывает
+    // `assignNiches` (§8.9), и один экземпляр на всех связал бы тесты друг с другом.
+    expect(second.population).not.toBe(first.population);
+    expect(second.layout).not.toBe(first.layout);
+    expect(second.fitness).not.toBe(first.fitness);
+    expect(second.elite).not.toBe(first.elite);
+    // Индекс контента — наоборот, ОДИН: второй разбор тех же четырёх файлов дал бы второй
+    // экземпляр тех же чисел и лишние секунды на каждый вызов.
+    expect(second.content).toBe(testContent);
+  });
+
+  it('Вход карт воспроизводим: вход готов для explain — расстановка, арсенал, элита, волна', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Расстановка — эталонная `protoLayout` (T-0.2.6), а не своя копия четырёх башен.
+    expect(input.layout).toEqual(testLayout());
+    expect(input.layout.towers.map((tower) => tower.type)).toEqual(PROTO_TOWER_IDS);
+
+    expect(input.arsenal.unlocked).toEqual(STARTING_ARSENAL);
+    // Поставлено то, что стоит в этой же расстановке (карточка: «id поставленных башен из того же
+    // `Layout`»), а не весь арсенал.
+    expect(input.arsenal.placed).toEqual(PROTO_TOWER_IDS);
+
+    expect(input.wave).toBe(TARGET_WAVE);
+    expect(input.population.generation).toBe(TARGET_WAVE - 1);
+    expect(input.fitness).toHaveLength(POPULATION_SIZE);
+    expect(input.elite).toHaveLength(ELITE_COUNT);
+
+    // Ниши размечены `assignNiches`: все слоты в ряду `0 … k−1` (D209), иначе `select` уже упал бы.
+    // Граница односторонняя и сама по себе слаба (три ниши «Носителя» тоже меньше четырёх) —
+    // точное число различных ниш проверяет тест «бюджет мутаций — профиль «Вспышки»».
+    for (let slot = 0; slot < input.population.size; slot++) {
+      expect(input.population.niches[slot]).toBeLessThan(OUTBREAK_NICHES);
+    }
+    // Элита указывает на слоты ПРОШЛОЙ популяции (D31) — той самой, что лежит во входе.
+    for (let rank = 0; rank < input.elite.length; rank++) {
+      expect(input.elite[rank]).toBeGreaterThanOrEqual(0);
+      expect(input.elite[rank]).toBeLessThan(POPULATION_SIZE);
+    }
+    // Кандидаты карт — слоты с `parentIndex ≥ 0` (§8.17): без них explain нечего объяснять.
+    let candidates = 0;
+    for (let slot = 0; slot < input.population.size; slot++) {
+      if (input.population.parentIndex[slot] >= 0) candidates++;
+    }
+    expect(candidates).toBeGreaterThan(0);
+  });
+
+  it('Вход карт воспроизводим: вход совпадает с конвейером §8.2, собранным в тесте по документам', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Эталон повторяет три шага §8.2 в их порядке. Сверка идёт по ВЫХОДУ каждого шага, поэтому
+    // подмена внутри фикстуры — другого потока, другой сложности, другой волны у сидов, другой
+    // границы замороженных генов, переставленных шагов — перестаёт быть невидимой.
+    const budget = referenceBudget();
+    const population = referencePopulation(FIXTURE_SEED, budget);
+    expect(input.population.genomes).toEqual(population.genomes);
+    expect(input.population.parentIndex).toEqual(population.parentIndex);
+    expect(input.population.mutatedGenes).toEqual(population.mutatedGenes);
+    expect(input.population.generation).toBe(PIPELINE_GENERATION);
+
+    // (1) Оценка: сиды §8.6 ЦЕЛЕВОЙ волны, полная ступень `seedsPerGenome` (§8.12) и инвариант
+    // D208. Число сидов и `runs` сверяются с ручками, а не с литералом: ступень деградации,
+    // изображённая фикстурой, дала бы другую приспособленность всех 64 слотов.
+    const evalBudget = referenceEvalBudget(FIXTURE_SEED, population.size);
+    expect(evalBudget.seeds).toHaveLength(testContent.tuning.evolution.seedsPerGenome);
+    expect(evalBudget.runs).toBe(POPULATION_SIZE * evalBudget.seeds.length);
+    const fitness = evaluate(testContent, population, testLayout(), TARGET_WAVE, evalBudget);
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      expect(input.fitness[slot].value).toBe(fitness[slot].value);
+      // Телеметрия — вторая половина входа карт (C6), и эталон сверяет её так же поштучно:
+      // подменённый или недосчитанный счётчик на `value` не виден, а карту меняет.
+      expect(input.fitness[slot].telemetry).toEqual(fitness[slot].telemetry);
+    }
+
+    // (2) Ниши: тот же поток `rng.evo` этого поколения и тот же бюджет (§8.9, D209).
+    assignNiches(testContent, population, null, budget, stream(FIXTURE_SEED, EVO_STREAM, PIPELINE_GENERATION));
+    expect(input.population.niches).toEqual(population.niches);
+
+    // (3) Отбор: по УЖЕ размеченным нишам (§8.7). Отбор до разметки отработал бы по одной нише
+    // вместо четырёх и собрал бы другую элиту — на возвращаемой популяции это не видно ничем.
+    expect(input.elite).toEqual(select(population, fitness, population.niches, budget));
+  });
+
+  it('Вход карт воспроизводим: приспособленность посчитана против ЭТОЙ расстановки', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Без этой проверки равенство эталону держалось бы и на пустом поле: §8.6 и D202 требуют
+    // оценки против ТЕКУЩЕЙ расстановки, а карта дня 4 объясняла бы адаптацию к расстановке,
+    // против которой популяция никогда не оценивалась.
+    const budget = referenceBudget();
+    const population = referencePopulation(FIXTURE_SEED, budget);
+    const bare: Layout = { ...testLayout(), towers: [] };
+    const budgetOfEval = referenceEvalBudget(FIXTURE_SEED, population.size);
+    const onBare = evaluate(testContent, population, bare, TARGET_WAVE, budgetOfEval);
+
+    let differs = false;
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      if (input.fitness[slot].value !== onBare[slot].value) differs = true;
+    }
+    expect(differs).toBe(true);
+  });
+
+  it('Вход карт воспроизводим: бюджет мутаций — профиль «Вспышки», ниш ровно четыре', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Числа профиля D201 и D213 — 2 гена, 250 ‰, 4 ниши; на «Носителе» их 1 / 150 ‰ / 3.
+    const budget = referenceBudget();
+    expect(budget.genes).toBe(2);
+    expect(budget.amplitudePermille).toBe(250);
+    expect(budget.nicheCount).toBe(OUTBREAK_NICHES);
+    expect(testContent.tuning.difficulty[DIFFICULTY].niches).toBe(OUTBREAK_NICHES);
+
+    // Различных ниш ровно k, и они покрывают ряд `0 … k−1` (D209). Односторонней границы
+    // «меньше четырёх» мало: три ниши «Носителя» тоже меньше четырёх.
+    expect(distinctNiches(input.population.niches, allSlots(input.population.size))).toEqual([0, 1, 2, 3]);
+
+    // Число сдвинутых генов — розыгрыш `1 + rng.int(budget.genes)` (§8.8, шаг 1): у потомка их не
+    // больше бюджета, и хотя бы у одного — ровно бюджет. Профиль «Носителя» дал бы максимум 1.
+    let most = 0;
+    for (let slot = 0; slot < input.population.size; slot++) {
+      const count = mutatedCount(input.population, slot);
+      expect(count).toBeLessThanOrEqual(budget.genes);
+      most = Math.max(most, count);
+    }
+    expect(most).toBe(budget.genes);
+  });
+
+  it('Вход карт воспроизводим: мутация не трогает замороженных генов', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Список замороженного проверяется сам, а не через следствие: сдвинутая граница фазы пустила
+    // бы в пул гены, которых в фазе 0 в игре нет вовсе (§7.7), и популяция осталась бы
+    // детерминированной.
+    const locked = referenceLockedGenes();
+    for (let gene = 0; gene < GENE_COUNT; gene++) {
+      let isProto = false;
+      for (let i = 0; i < PROTO_GENE_NAMES.length; i++) if (GENE[PROTO_GENE_NAMES[i]] === gene) isProto = true;
+      expect(locked[gene]).toBe(isProto ? 0 : 1);
+    }
+
+    for (let slot = 0; slot < input.population.size; slot++) {
+      for (let place = 0; place < MUTATED_STRIDE; place++) {
+        const gene = input.population.mutatedGenes[slot * MUTATED_STRIDE + place];
+        if (gene < 0) continue;
+        expect(locked[gene]).toBe(0);
+      }
+    }
+  });
+
+  it('Вход карт воспроизводим: элита ранжирована по убыванию оценки и покрывает все ниши', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // `ExplainInput.elite` обещает ранг (D31), и карты дня 4 читают её именно так: любая
+    // перестановка внутри отбора ставит лучший геном не туда, а по длине и диапазону не видна.
+    for (let rank = 0; rank + 1 < input.elite.length; rank++) {
+      const higher = input.elite[rank];
+      const lower = input.elite[rank + 1];
+      const better = input.fitness[higher].value;
+      const worse = input.fitness[lower].value;
+      // Ключ D89 полон: оценка по убыванию, при равенстве — меньший слот, — поэтому проверяется
+      // строгий порядок пары, а не «не больше».
+      expect(better > worse || (better === worse && higher < lower)).toBe(true);
+    }
+
+    // Квоты ниш §8.7 дают место каждой непустой нише: `floor(16 / 4) = 4` на нишу. Отбор,
+    // отработавший до разметки, собрал бы шестнадцать лучших глобально — и малолюдная ниша в
+    // элиту не попала бы вовсе.
+    const ranked: number[] = [];
+    for (let rank = 0; rank < input.elite.length; rank++) ranked.push(input.elite[rank]);
+    expect(distinctNiches(input.population.niches, ranked)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('Вход карт воспроизводим: две волны D202 различимы — потолок от завершённой, бюджет от целевой', () => {
+    const evo = testContent.tuning.evolution;
+    const budget = referenceBudget();
+    const onCompleted = referenceLimits(budget);
+    const onTarget = generationLimits(testContent.tuning, TARGET_WAVE, budget);
+
+    // Потолок §8.15 — `ceilingA + ceilingB × w`, не выше `ceilingMaxPermille`; на волнах 1 и 2
+    // предел ещё не связывает, и это часть проверки: связав, он сделал бы волны неразличимыми.
+    // Числа берутся ручками §18.5, а не литералами: калибровка дня 8 (T-0.8.7) переставит их, но
+    // не правило D202 «потолок от ЗАВЕРШЁННОЙ, предел стоимости от бюджета оценки ЦЕЛЕВОЙ».
+    expect(evo.ceilingA + evo.ceilingB * TARGET_WAVE).toBeLessThan(evo.ceilingMaxPermille);
+    expect(onCompleted.ceilingPermille).toBe(evo.ceilingA + evo.ceilingB * COMPLETED_WAVE);
+    expect(onTarget.ceilingPermille).toBe(evo.ceilingA + evo.ceilingB * TARGET_WAVE);
+    expect(onCompleted.ceilingPermille).not.toBe(onTarget.ceilingPermille);
+    expect(onCompleted.maxCost).toBe(evalMaxCost(testContent.tuning, TARGET_WAVE));
+
+    // Сегодня подмена `COMPLETED_WAVE` на `TARGET_WAVE` у пределов не видна ни одному полю входа:
+    // правило 8 подключает T-0.8.2 (день 8), то есть `ceilingPermille` на путь мутации пока не
+    // влияет, и популяция на пределах ЦЕЛЕВОЙ волны выходит побайтово той же. Равенство закреплено
+    // намеренно — как только правило 8 заработает, этот тест упадёт, и с того дня путаницу волн
+    // ловит сверка геномов с эталоном (тест «вход совпадает с конвейером §8.2»).
+    const onTargetPopulation = initialPopulation(
+      testContent,
+      budget,
+      onTarget,
+      stream(FIXTURE_SEED, EVO_STREAM, SEED_POPULATION_STREAM),
+    );
+    expect(onTargetPopulation.genomes).toEqual(referencePopulation(FIXTURE_SEED, budget).genomes);
+
+    // Тот же зазор у оценки: `evaluate` зовётся с ЦЕЛЕВОЙ волной (D202), но `evalBudgetMin` держит
+    // `B_eval` на волнах 1–4 (§8.6, D30), а номер волны дальше уезжает только в журнал `WAVE_END` и
+    // в хэш не входит (D188), — значит подмена волны у самого `evaluate` не меняет ни одной оценки.
+    // Номер волны у СИДОВ оценки при этом закреплён сверкой с эталоном: `evalSeeds` считает их от
+    // волны (§8.6). Оба равенства закреплены ручкой, чтобы тест упал, как только калибровка
+    // (T-0.8.7) разведёт бюджеты волн: с того дня волну у `evaluate` проверяет расхождение
+    // приспособленности, как в тесте «против ЭТОЙ расстановки».
+    expect(evalBiomass(testContent.tuning, COMPLETED_WAVE)).toBe(evo.evalBudgetMin);
+    expect(evalBiomass(testContent.tuning, TARGET_WAVE)).toBe(evo.evalBudgetMin);
   });
 });
