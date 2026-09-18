@@ -204,3 +204,62 @@ export function loadBiome(json: BiomeJson): BiomeData {
     })),
   };
 }
+
+/**
+ * Ориентир маршрута по его тегу (D233): тот единственный ориентир вида `route`, ВСЕ клетки
+ * которого несут этот `routeTag`.
+ *
+ * Соответствие «тег → ориентир» в данных не хранится: `landmarks` поля `tag` не несут, а второй
+ * источник одного числа однажды разошёлся бы с `routeTagRules`. Поэтому оно выводится из
+ * геометрии здесь — и здесь же проверяется: `loadContent` зовёт эту функцию на теге каждого входа
+ * биома при загрузке, поэтому запасного имени у `{route_name}` не существует и ветки «ориентир не
+ * нашёлся» в `buildParams` нет.
+ *
+ * Оговорка про ВИД обязательна, а не украшает правило: на `bloodstream` обе перемычки целиком
+ * лежат на теге 0, и правило без вида отдало бы тегу 0 `north_bridge`, который маршрутом не
+ * является (замер D233).
+ *
+ * Живёт функция рядом с `landmarks` и `routeTag`, а не в слое объяснений: её читатели — загрузка
+ * контента и `buildParams` (T-0.4.3), и содержимое биома знает только этот файл.
+ *
+ * @param tag `routeTag` клетки входа 0–3 (C3); область определения правила — теги ВХОДОВ
+ * @returns id ориентира, как он лежит в контенте, — без префикса пространства (D37 приписывает
+ *          его слой карт, потому что в `landmarks` id хранится голым)
+ */
+export function routeLandmark(biome: BiomeData, tag: number): string {
+  let found = -1;
+  for (let i = 0; i < biome.landmarks.length; i++) {
+    const landmark = biome.landmarks[i];
+    if (landmark.kind !== 'route' || !allCellsTagged(biome, landmark, tag)) continue;
+    if (found >= 0) {
+      throw new Error(
+        `biome ${biome.id}: тегу маршрута ${tag} отвечают два ориентира вида route — ` +
+          `«${biome.landmarks[found].id}» и «${landmark.id}» (D233)`,
+      );
+    }
+    found = i;
+  }
+  if (found < 0) {
+    throw new Error(`biome ${biome.id}: тегу маршрута ${tag} не отвечает ни один ориентир вида route (D233)`);
+  }
+  return biome.landmarks[found].id;
+}
+
+/**
+ * Все ли клетки прямоугольников ориентира несут этот тег (D233).
+ *
+ * Ориентир без прямоугольников тега не несёт: пустое «все» иначе объявило бы его ответом на любой
+ * тег сразу, то есть отказ D233 «их больше одного» зависел бы от пустой записи в контенте.
+ */
+function allCellsTagged(biome: BiomeData, landmark: Landmark, tag: number): boolean {
+  if (landmark.cells.length === 0) return false;
+  for (let r = 0; r < landmark.cells.length; r++) {
+    const box = landmark.cells[r];
+    for (let y = box.y0; y <= box.y1; y++) {
+      for (let x = box.x0; x <= box.x1; x++) {
+        if (biome.routeTag[y * biome.width + x] !== tag) return false;
+      }
+    }
+  }
+  return true;
+}

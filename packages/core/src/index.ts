@@ -162,6 +162,17 @@ export { generationLimits, stepGeneration } from './evolve/generation';
 export { biomass, biomassDiff } from './compose/biomass';
 export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from './compose/compose';
 
+// explain — T-0.4.4, последний шаг дня 4. Наружу уходят два имени: сама функция и `Arsenal`, без
+// которого её не вызвать (D114). Третье имя контракта карточки — `MutationCard` — стоит в бочке с
+// дня 2 (T-0.2.3 объявила его рядом с `WaveSpec`, блок `sim` ниже) и здесь не повторяется.
+// `attribute`, `nicheName`, `nearestLandmark`, `counterHints` (T-0.4.1) и `pickTemplate`,
+// `buildParams`, `TEMPLATE_IDS`, `TEMPLATE_PLACEHOLDERS` (T-0.4.3) наружу не выводятся: их
+// единственный потребитель — сам `explain`, а первый внешний придёт с i18n-тестом T-0.4.5 и панелью
+// T-0.6.5, которые и допишут свои имена. `consolidation` — деталь правила трёх карт (D227), её зовёт
+// только `explain`.
+export type { Arsenal } from './explain/attribution';
+export { explain } from './explain/explain';
+
 // sim — T-0.2.1 открыла `sim/layout.ts` одним именем `TargetPriority`; остальные пять имён файла
 // дописала T-0.2.3 вместе с состоянием волны. Публичные имена дня 2 добирает T-0.2.6
 // (`simulateWave`, `WaveResult`, `protoLayout`, `hashWaveEnd`) — она же закрывает бочку дня.

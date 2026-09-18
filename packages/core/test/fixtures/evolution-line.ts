@@ -65,6 +65,7 @@ import { TARGET_PRIORITIES, targetPriorityCode } from '../../src/sim/layout';
 import { simulateWave } from '../../src/sim/simulate';
 import type { WaveSpec } from '../../src/sim/wave-spec';
 
+import { protoArsenal } from './explain-input';
 import { testBiome, testContent } from './wave';
 
 /**
@@ -112,12 +113,16 @@ export const CALIBRATION_STREAM = 'day3-calib';
 export const CONTROL_STREAM = 'day3-control';
 
 /**
- * Индекс потока стартовой популяции забега — «поколение 0».
+ * Индекс потока стартовой популяции забега — «поколение 0» (D218).
  *
- * Поколение 1 берёт `stream(seed, 'evo', 1)`, и стартовая популяция на том же потоке переиграла бы
- * ровно ту последовательность, которой потом мутирует поколение 1 (D79). Это решение о раскладке
- * ИСПЫТАНИЯ, а не правило игры: реальный забег заводит стартовую популяцию своим вызовом, и номер
- * потока принадлежит ему. Столкновение потоков закрыто тестом, а не этим комментарием.
+ * Правило забега, а не раскладка испытания: первая популяция рождается из `hash(masterSeed, "evo",
+ * 0)` (D218 и строка `rng.evo` таблицы §17.3), и тот же поток обязан взять автомат забега дня 6.
+ * Смена индекса — другая стартовая популяция каждого забега, то есть другие хэши и все фикстуры
+ * эволюции. Ноль — номер шага поколения, ПОРОДИВШЕГО популяцию; стартовую не породил ни один, и с
+ * полем `generation` самой популяции (единица, §8.4) он намеренно не совпадает. Причина названа
+ * внутри D218: поколение 1 берёт `stream(seed, 'evo', 1)`, и стартовая популяция на том же потоке
+ * переиграла бы ровно ту последовательность, которой потом мутирует поколение 1, — корреляция там,
+ * где D79 обещает независимость.
  */
 export const SEED_POPULATION_GENERATION = 0;
 
@@ -470,6 +475,7 @@ export function evolutionLine(layout: Layout, seed: number, generations: number 
     const result = stepGeneration(
       testContent,
       layout,
+      protoArsenal(layout),
       population,
       prevCentroids,
       completedWave,
