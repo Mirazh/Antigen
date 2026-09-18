@@ -143,7 +143,12 @@ it('contentHash меняется при изменении любого знач
     { what: 'waveCapTicks', hash: hashWith((b) => (b.waveCapTicks = 2401)) },
     { what: 'lockedGenes', hash: hashWith((b) => b.lockedGenes.push('gene:speed')) },
     { what: 'landmarks[].id', hash: hashWith((b) => (b.landmarks[0].id = 'north_channel_2')) },
-    { what: 'landmarks[].kind', hash: hashWith((b) => (b.landmarks[0].kind = 'choke')) },
+    // Вид меняется у ТРЕТЬЕГО ориентира (`north_bridge`), а не у первого, и это не косметика:
+    // D233 выводит имя маршрута из геометрии и требует у тега каждого входа ровно один ориентир
+    // вида `route`, а `north_channel` — единственный такой у тега 1. Сняв с него вид, проверка
+    // роняла бы загрузку вместо сравнения хэшей. `north_bridge` целиком лежит на теге 0, которого
+    // нет ни у одного входа, поэтому его вид на правило не влияет.
+    { what: 'landmarks[].kind', hash: hashWith((b) => (b.landmarks[2].kind = 'chamber')) },
     { what: 'landmarks[].cells', hash: hashWith((b) => (b.landmarks[0].cells[0].x1 = 21)) },
     // Поле файла, которого нет в `BiomeData`: ловит хэш, посчитанный по индексу вместо файлов.
     { what: 'unlock (нет в BiomeData)', hash: hashWith((b) => (b.unlock.rp = 99999)) },

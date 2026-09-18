@@ -27,7 +27,7 @@ import { fnv1a32Str } from '../hash/fnv';
 import type { TargetPriority } from '../sim/layout';
 import { TARGET_PRIORITIES } from '../sim/layout';
 import type { BiomeData, BiomeJson } from './biome';
-import { GENE_COUNT, loadBiome } from './biome';
+import { GENE_COUNT, loadBiome, routeLandmark } from './biome';
 
 /**
  * Прочитанные файлы пакета `content` — вход `loadContent`.
@@ -1184,6 +1184,7 @@ export function loadContent(files: RawContentFiles): ContentIndex {
     }
     biomes[id] = loadBiome(json);
     distBase[id] = buildDistBase(biomes[id]);
+    checkRouteLandmarks(biomes[id]);
   }
 
   const towers: Record<string, TowerData> = {};
@@ -1232,4 +1233,24 @@ export function loadContent(files: RawContentFiles): ContentIndex {
     ...buildGeneTables(genes),
     contentHash: hashContentFiles(files),
   };
+}
+
+/**
+ * Проверка соответствия «тег маршрута → ориентир» при загрузке (D233): у тега КАЖДОГО входа биома
+ * обязан найтись ровно один ориентир вида `route`, все клетки которого несут этот тег.
+ *
+ * Стоит она здесь, а не в `loadBiome`, ровно по букве решения: «`loadContent` падает, если для тега
+ * какого-нибудь входа биома такого ориентира нет или их больше одного». Смысл — снять у карт
+ * `T_ROUTE` ветку «имени не нашлось»: ошибка в геометрии биома обязана быть громким отказом
+ * загрузки, а не безликой картой у игрока.
+ *
+ * Область определения — теги клеток ВХОДОВ, и это не сужение проверки, а её предмет: `leakByRoute`
+ * индексируется тегом клетки входа, поэтому теги, которых нет ни у одного входа (на `bloodstream`
+ * это 0 и 3), в атрибуции не появляются никогда и имени не требуют.
+ */
+function checkRouteLandmarks(biome: BiomeData): void {
+  for (let i = 0; i < biome.spawns.length; i++) {
+    const spawn = biome.spawns[i];
+    routeLandmark(biome, biome.routeTag[spawn.y * biome.width + spawn.x]);
+  }
 }

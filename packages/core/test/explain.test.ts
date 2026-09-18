@@ -38,12 +38,22 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { GENE_COUNT } from '../src/content/biome';
-import type { DifficultyId } from '../src/content/index';
+import biomesJson from '@antigen/content/data/biomes.json';
+import genesJson from '@antigen/content/data/genes.json';
+import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
+
+import type { BiomeJson } from '../src/content/biome';
+import { GENE_COUNT, routeLandmark } from '../src/content/biome';
+import type { DifficultyId, GeneJson, TowerJson, TuningJson } from '../src/content/index';
+import { loadContent } from '../src/content/index';
 import type { Arsenal } from '../src/explain/attribution';
 import { attribute, counterHints, nearestLandmark, nicheName } from '../src/explain/attribution';
+import type { Cand } from '../src/explain/templates';
+import { buildParams, pickTemplate, TEMPLATE_IDS, TEMPLATE_PLACEHOLDERS } from '../src/explain/templates';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import { evalBiomass, evalMaxCost, evalSeeds, evaluate } from '../src/evolve/evaluate';
+import type { Fitness } from '../src/evolve/fitness';
 import { generationLimits } from '../src/evolve/generation';
 import type { GenomeLimits } from '../src/genome/normalize';
 import { assignNiches } from '../src/evolve/kmeans';
@@ -55,11 +65,12 @@ import type { Layout } from '../src/sim/layout';
 import type { GeneName, Genome } from '../src/genome/genome';
 import { GENE, toStorage, wildTypeGenome } from '../src/genome/genome';
 import type { Attribution } from '../src/sim/wave-spec';
+import type { GroupTelemetry } from '../src/sim/telemetry';
 import { emptyTelemetry } from '../src/sim/telemetry';
 import { PROTO_TOWER_IDS } from '../src/sim/proto-layout';
 
 import { buildExplainInput } from './fixtures/explain-input';
-import { testBiome, testContent, testLayout } from './fixtures/wave';
+import { TEST_BIOME, testBiome, testContent, testLayout } from './fixtures/wave';
 
 /** Контрмеры `resist_oxidative` в порядке колонки C5 (`genes.json`, `requiresAny`). */
 const OXIDATIVE_COUNTERS = ['tower:macrophage', 'tower:complement', 'vaccine:memory_serum', 'upgrade:b_cell.a1'];
@@ -1000,5 +1011,1027 @@ describe('T-0.4.2 · оснастка: фикстура входа карт', ()
     // приспособленности, как в тесте «против ЭТОЙ расстановки».
     expect(evalBiomass(testContent.tuning, COMPLETED_WAVE)).toBe(evo.evalBudgetMin);
     expect(evalBiomass(testContent.tuning, TARGET_WAVE)).toBe(evo.evalBudgetMin);
+  });
+});
+
+// ── T-0.4.3 · шаблоны `T_*` и плейсхолдеры ───────────────────────────────────────────────────
+
+/**
+ * Пятнадцать шаблонов §8.14 с их плейсхолдерами — таблица выписана ЗАНОВО по документу, а не
+ * импортирована из `templates.ts`: она там и есть предмет проверки, и общий источник повторил бы
+ * её ошибку молча.
+ *
+ * Порядок строк — порядок таблицы §8.14 (он же нумерованный список C6), порядок плейсхолдеров
+ * внутри строки — порядок их появления в русском тексте шаблона. Пять строк уже переписаны
+ * решениями и выписаны здесь В НОВОЙ редакции: `T_SPEED`, `T_HP` и `T_RESIST_SIGNAL` печатают
+ * «п. п.» (D238), `T_GROUP` и `T_BEHAVIOR_MORE` переписаны так, чтобы имя не стояло подлежащим
+ * (D239), — наборов плейсхолдеров эти решения не меняли. Набор изменило одно: D242 разложил зону
+ * `T_SPEED` на `{tower_name}` и `{landmark}`.
+ *
+ * `T_CHAMPION` — единственный шаблон без `{gen}`: «Чемпион штамма: …» начинается не с поколения.
+ * Инвариант «у всех есть gen» ложен, и это записано здесь, чтобы его не завели.
+ */
+const TEMPLATE_TABLE: readonly (readonly [string, readonly string[]])[] = [
+  [
+    'T_RESIST',
+    ['gen', 'gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark'],
+  ],
+  ['T_RESIST_SIGNAL', ['gen', 'delta_signed', 'tower_name', 'sec']],
+  // Зону называют ДВА плейсхолдера, а слова «зону … у …» принадлежат самой строке (D242):
+  // «линия проходила зону {tower_name} у {landmark} на {sec} с быстрее». Плейсхолдера
+  // `{zone_name}` не существует — он был бы конкатенацией (§14.6) и парой id в одном значении
+  // (D128).
+  ['T_SPEED', ['gen', 'delta_signed', 'tower_name', 'landmark', 'sec']],
+  ['T_HP', ['gen', 'delta_signed', 'survive_share', 'tower_name']],
+  ['T_STAT', ['gen', 'gene_name', 'delta_signed', 'attribution']],
+  ['T_ROUTE', ['gen', 'route_name', 'leak_share']],
+  ['T_FEAR', ['gen', 'tower_name', 'delta_pct']],
+  ['T_CHOKE', ['gen', 'choke_name', 'sec']],
+  ['T_BEHAVIOR_NEW', ['gen', 'behavior_name', 'behavior_hint']],
+  ['T_BEHAVIOR_MORE', ['gen', 'behavior_name', 'param_before', 'param_after', 'attribution']],
+  ['T_ARMOR', ['gen', 'delta_signed', 'tower_name', 'delta_pct']],
+  ['T_GROUP', ['gen', 'n', 'tower_name', 'retargets']],
+  ['T_DECOY', ['gen', 'share', 'waste_pct']],
+  ['T_CONSOLIDATE', ['gen', 'niche_name', 'gene_name']],
+  ['T_CHAMPION', ['niche_name', 'top_gene_1', 'top_gene_2', 'cost_mult']],
+];
+
+/**
+ * Восемь генов прототипа со своими шаблонами — таблица «Выбор шаблона» C6, выписанная заново.
+ *
+ * Две последние строки и есть грабли карточки: `path_preference` и `choke_pause` объявлены в
+ * `genes.json` поведенческими (`kind: "behavior"`), но берут `T_ROUTE` и `T_CHOKE`, а не
+ * `T_BEHAVIOR_*` — те принадлежат семи генам фазы 2 и карточке T-2.6.
+ */
+const PROTO_TEMPLATES: readonly (readonly [GeneName, string])[] = [
+  ['speed', 'T_SPEED'],
+  ['hp', 'T_HP'],
+  ['resist_kinetic', 'T_RESIST'],
+  ['resist_oxidative', 'T_RESIST'],
+  ['resist_enzymatic', 'T_RESIST'],
+  ['group_size', 'T_GROUP'],
+  ['path_preference', 'T_ROUTE'],
+  ['choke_pause', 'T_CHOKE'],
+];
+
+/**
+ * Три стойкости и типы урона, от которых они защищают, — таблица C5 (§7.3), выписанная ЗАНОВО по
+ * документу: `RESIST_DAMAGE` в `templates.ts` и есть предмет проверки.
+ *
+ * Строк три, и закреплять надо все три: карта «стойкость к ферментативному выросла» с типом урона
+ * от соседней строки читается как связная фраза и проходит любой тест, который смотрит одну строку.
+ */
+const RESIST_DAMAGE_TABLE: readonly (readonly [GeneName, string])[] = [
+  ['resist_kinetic', 'damage:kinetic'],
+  ['resist_oxidative', 'damage:oxidative'],
+  ['resist_enzymatic', 'damage:enzymatic'],
+];
+
+/** Маска D126, в которой не открыто ни одного поведения: начало забега (§17.6). */
+const NO_BEHAVIOR_SEEN = 0;
+
+/** Маска, в которой открыты все 22 бита: бит = индекс гена, поэтому 22 единицы подряд. */
+const ALL_BEHAVIORS_SEEN = (1 << GENE_COUNT) - 1;
+
+/** Слот потомка в оснастке карт: 16–63 — потомки (§8.3). */
+const CHILD_SLOT = 16;
+
+/** Слот родителя: 0–15 — элита прошлого отбора, и `parentIndex` указывает только в них (§8.3). */
+const PARENT_SLOT = 0;
+
+/**
+ * Размер группы в телеметрии оснастки: 24 = 6 существ × 4 сида. `count` накапливается по сидам
+ * вместе с числителями (D173), поэтому знаменатель `{sec}` — `20 × count` и ни разу не `× seeds`
+ * (D236).
+ */
+const TELEMETRY_COUNT = 24;
+
+/**
+ * Размер группы РОДИТЕЛЯ там, где он обязан отличаться от потомкова: 48 = 12 существ × 4 сида.
+ *
+ * Нужен потому, что `{sec}` нормируется знаменателем `20 × count` ПОТОМКА (D236), а на равных
+ * `count` подмена одной телеметрии другой ненаблюдаема; расходятся они штатно — `group_size` тоже
+ * мутирует.
+ */
+const PARENT_COUNT = 48;
+
+/** Тиков в зоне у потомка и у родителя: разница 340 − 100 = 240 тиков (§8.14, `zoneTicksByTower`). */
+const CHILD_ZONE_TICKS = 100,
+  PARENT_ZONE_TICKS = 340;
+
+/**
+ * Слот тучной клетки в эталонной расстановке: четвёртая башня `protoLayout` (C4, §6.2).
+ *
+ * Тики зоны стоят в оснастке ИМЕННО у неё, а не у башни с максимумом смертей, потому что так
+ * устроен прототип: поле замедления в фазе 0 только у `mast_cell`, а `priority: "none"` не даёт ей
+ * взять максимума смертей никогда. Оснастка на этом и держит D242: карта `T_SPEED`, взявшая башню
+ * из `attribution.tower`, напечатает «на 0 с быстрее».
+ */
+const MAST_CELL_TOWER = 3;
+
+/**
+ * Телеметрия карты: все поля, которые читают семь шаблонов фазы 0, положительны сразу — иначе
+ * проверка «ключи совпадают» падала бы не на ключах, а на отсутствии данных (D234).
+ *
+ * Числа подобраны так, чтобы доли были представимы точно и различались между собой:
+ * смерти 6 из 8 = 750 ‰ = 75 %, утечки 9 из 12 = 750 ‰, выжившие под ударом 3 из 4 = 750 ‰.
+ * Ожидание у перемычки стоит у ориентира с индексом 2 — `north_bridge` (§5.4).
+ *
+ * Смерти и тики зоны указывают на РАЗНЫЕ башни намеренно (D242): максимум смертей у макрофага
+ * (слот 0), тики зоны — у тучной клетки (слот 3). Совпади они, подмена башни зоны атрибутированной
+ * прошла бы мимо всех проверок `{sec}` этого файла.
+ */
+function cardTelemetry(zoneTicks: number): GroupTelemetry {
+  const tel = emptyTelemetry(testLayout(), testBiome);
+  tel.deathsByTower.set([6, 2, 0, 0]);
+  tel.leakByRoute.set([0, 9, 3, 0]);
+  tel.zoneTicksByTower[MAST_CELL_TOWER] = zoneTicks;
+  tel.hitsByTower[0] = 4;
+  tel.hitByTowerSurvived[0] = 3;
+  tel.retargetsByTower[0] = 7;
+  tel.chokeWaitTicksByLandmark[2] = 240;
+  tel.count = TELEMETRY_COUNT;
+  return tel;
+}
+
+/**
+ * Расстановка из двух башен ОДНОГО типа: северный макрофаг у ряда 2, южный — у ряда 12.
+ *
+ * Нужна потому, что `Attribution` несёт ТИП башни (объявление C6), а ближайший ориентир D148
+ * считается от клетки ЭКЗЕМПЛЯРА: на `protoLayout`, где каждый тип стоит в одном экземпляре, обе
+ * трактовки совпадают и подмену одной другой не поймать.
+ */
+function twinLayout(): Layout {
+  const layout = testLayout();
+  const macrophage = layout.towers[0];
+  return {
+    ...layout,
+    towers: [
+      { ...macrophage, id: 0, x: 2, y: 1 },
+      { ...macrophage, id: 1, x: 2, y: 12 },
+    ],
+  };
+}
+
+/**
+ * Телеметрия на `twinLayout()`: смерти — у СЕВЕРНОГО экземпляра, тики зоны — у ЮЖНОГО.
+ *
+ * Массивы расходятся намеренно, и после D242 это уже не оснастка «на всякий случай», а предмет
+ * проверки: зону называет максимум `zoneTicksByTower`, а не башня атрибуции. Тип у обеих башен
+ * один, поэтому `{tower_name}` их не различает — различает `{landmark}`, а он считается от клетки
+ * ЭКЗЕМПЛЯРА (C3, D148).
+ */
+function twinSplitTelemetry(zoneTicks: number): GroupTelemetry {
+  const tel = emptyTelemetry(twinLayout(), testBiome);
+  tel.deathsByTower.set([9, 1]);
+  tel.zoneTicksByTower.set([0, zoneTicks]);
+  tel.count = TELEMETRY_COUNT;
+  return tel;
+}
+
+/**
+ * Расстановка под карту зоны: макрофаг у северного канала (2, 1), тучная клетка у южного (2, 12).
+ *
+ * Отличается от `twinLayout()` типом второй башни: тучная клетка — единственная башня прототипа с
+ * полем замедления (C4), поэтому расхождение «убивает одна, замедляет другая» здесь видно и в
+ * `{tower_name}`, а не только в `{landmark}`.
+ */
+function zoneLayout(): Layout {
+  const proto = testLayout();
+  return {
+    ...proto,
+    towers: [
+      { ...proto.towers[0], id: 0, x: 2, y: 1 },
+      { ...proto.towers[MAST_CELL_TOWER], id: 1, x: 2, y: 12 },
+    ],
+  };
+}
+
+/**
+ * Телеметрия на `zoneLayout()`: девять смертей из десяти — у макрофага, тики зоны — у тучной
+ * клетки, но и у макрофага они НЕ нулевые.
+ *
+ * Ненулевая колонка убивающей башни здесь несущая. Будь она нулём, подмена башни зоны
+ * атрибутированной дала бы `{sec}` = 0, и тест ловил бы её одним лишь нулём — то есть не отличил бы
+ * подмены от любой другой поломки нормировки. С этими числами подмена печатает 48 тиков на 24
+ * существа = 0,1 с, то есть другое правдоподобное число, а не ноль.
+ */
+function zoneTelemetry(zoneTicks: number, killerZoneTicks: number): GroupTelemetry {
+  const tel = emptyTelemetry(zoneLayout(), testBiome);
+  tel.deathsByTower.set([9, 1]);
+  tel.zoneTicksByTower.set([killerZoneTicks, zoneTicks]);
+  tel.count = TELEMETRY_COUNT;
+  return tel;
+}
+
+/** Тики зоны у убивающей башни: разница 58 − 10 = 48 тиков, то есть 0,1 с на 24 существа. */
+const KILLER_CHILD_ZONE_TICKS = 10,
+  KILLER_PARENT_ZONE_TICKS = 58;
+
+/** Запись `Fitness` с данной телеметрией: карты читают из неё только её. */
+function fitnessWith(telemetry: GroupTelemetry): Fitness {
+  return { value: 0, coreDamage: 0, progress: 0, lifetime: 0, absorbed: 0, penalty: 0, telemetry };
+}
+
+/** Кандидат карты — запись псевдокода §8.17 плюс шаблон и дельта, которые несёт `Cand`. */
+function candOf(gene: number, template: string, delta: number): Cand {
+  return {
+    e: 0,
+    child: CHILD_SLOT,
+    parent: PARENT_SLOT,
+    gene,
+    niche: 0,
+    gain: 0,
+    score: 0,
+    behavior: false,
+    delta,
+    template,
+  };
+}
+
+/**
+ * Популяция оснастки: 64 диких типа, у слота потомка один ген сдвинут.
+ *
+ * Поколение — первое (`emptyPopulation(1)` внутри `uniformPopulation`), поэтому `{gen}` обязан
+ * равняться двум: карта объясняет переход «поколение 1 → 2» и показывается в `build` волны 2
+ * (§8.2, §8.4).
+ */
+function populationWithChild(gene: number, storage: number): Population {
+  const pop = uniformPopulation(wildTypeGenome(testContent));
+  pop.genomes[CHILD_SLOT * GENE_COUNT + gene] = storage;
+  return pop;
+}
+
+/**
+ * Плейсхолдеры карты на оснастке.
+ *
+ * Массив `Fitness` заполнен только в двух слотах — потомка и родителя: обращение `buildParams` к
+ * любому другому слоту уронит тест, а не пройдёт молча.
+ */
+function paramsOf(
+  cand: Cand,
+  population: Population,
+  child: GroupTelemetry,
+  parent: GroupTelemetry,
+  attribution: Attribution,
+  layout: Layout,
+): Record<string, string | number> {
+  const fitness = new Array<Fitness>(population.size);
+  fitness[CHILD_SLOT] = fitnessWith(child);
+  fitness[PARENT_SLOT] = fitnessWith(parent);
+  return buildParams(cand, population, fitness, attribution, testBiome, testContent, layout);
+}
+
+/** Ключи набора по возрастанию — сравнение «без лишних и без пропусков» не зависит от порядка. */
+function sortedKeys(params: Record<string, string | number>): string[] {
+  return Object.keys(params).sort(compareStrings);
+}
+
+/** Тот же порядок для эталонного списка: копия, потому что `sort` пишет в массив на месте. */
+function sortedNames(names: readonly string[]): string[] {
+  return [...names].sort(compareStrings);
+}
+
+/** Сравнение по кодовым единицам: порядок сортировки не должен зависеть от локали (§17.2). */
+function compareStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+/** Биом прототипа в исходной форме JSON — вход `loadContent` для проверки D233. */
+const bloodstreamJson = biomesJson['biome:bloodstream'] as unknown as BiomeJson;
+
+/** Остальные три файла контента: проверка D233 их не трогает. */
+const otherContentFiles = {
+  towers: towersJson as unknown as Record<string, TowerJson>,
+  genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
+};
+
+/**
+ * Индекс контента из биома с подменёнными ориентирами: копия делается без общих ссылок.
+ *
+ * Второй параметр подменяет `routeTagRules` и нужен ровно одному случаю — прямоугольнику
+ * ориентира, ВЫХОДЯЩЕМУ за полосу своего тега: полосы `bloodstream` идут рядами во всю ширину
+ * (§24.3), то есть в готовых данных все клетки ряда однотегны и граница прямоугольника по X
+ * ненаблюдаема. По умолчанию правила биома остаются своими.
+ */
+function contentWithLandmarks(
+  landmarks: BiomeJson['landmarks'],
+  routeTagRules: BiomeJson['routeTagRules'] = bloodstreamJson.routeTagRules,
+): ReturnType<typeof loadContent> {
+  const biome: BiomeJson = { ...bloodstreamJson, landmarks, routeTagRules };
+  return loadContent({ biomes: { 'biome:bloodstream': biome }, ...otherContentFiles });
+}
+
+describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
+  it('Шаблоны: у каждого из восьми генов прототипа pickTemplate даёт шаблон таблицы C6', () => {
+    for (const [name, template] of PROTO_TEMPLATES) {
+      expect(pickTemplate(testContent, GENE[name], NO_BEHAVIOR_SEEN), name).toBe(template);
+      // Маска D126 не перебивает шаблон из данных: у `path_preference` и `choke_pause`
+      // `kind = "behavior"`, но их шаблоны — `T_ROUTE` и `T_CHOKE` (грабли карточки).
+      expect(pickTemplate(testContent, GENE[name], ALL_BEHAVIORS_SEEN), name).toBe(template);
+      expect(TEMPLATE_IDS).toContain(template);
+    }
+  });
+
+  it('Шаблоны: ключи buildParams совпадают с TEMPLATE_PLACEHOLDERS без лишних и без пропусков', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    // Шесть шаблонов фазы 0 приходят своими генами, седьмой — `T_CONSOLIDATE` — геном не
+    // выбирается вовсе: его ставит `consolidation` при нехватке кандидатов (D125, D227).
+    for (const [name] of PROTO_TEMPLATES) {
+      const gene = GENE[name];
+      const template = pickTemplate(testContent, gene, NO_BEHAVIOR_SEEN);
+      const params = paramsOf(
+        candOf(gene, template, 200),
+        populationWithChild(gene, 200),
+        child,
+        parent,
+        attribution,
+        layout,
+      );
+      expect(sortedKeys(params), template).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS[template]));
+    }
+
+    const consolidation = paramsOf(
+      candOf(GENE.speed, 'T_CONSOLIDATE', 0),
+      populationWithChild(GENE.speed, 1000),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(sortedKeys(consolidation)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+
+    // Дискриминатор карты закрепления — `template`, и только он (D237). Два кандидата разводят
+    // шаблон и дельту, потому что на остальной оснастке они совпадают: у всех не-закрепительных
+    // кандидатов дельта ненулевая, у единственного `T_CONSOLIDATE` — ноль, и правило «дельта равна
+    // нулю» было бы от правила «шаблон такой-то» неотличимо. Нулевую дельту даёт и половина
+    // мутаций стойкостей — такая карта обязана остаться `T_RESIST`.
+    const zeroDelta = paramsOf(
+      candOf(GENE.resist_kinetic, 'T_RESIST', 0),
+      populationWithChild(GENE.resist_kinetic, 300),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(sortedKeys(zeroDelta)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_RESIST));
+
+    // И наоборот: дельта карты закрепления равна нулю по D237, но набор плейсхолдеров держит
+    // шаблон, а не она.
+    const nonZeroConsolidation = paramsOf(
+      candOf(GENE.speed, 'T_CONSOLIDATE', 300),
+      populationWithChild(GENE.speed, 1300),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(sortedKeys(nonZeroConsolidation)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+  });
+
+  it('Шаблоны: пятнадцать идентификаторов в порядке таблицы §8.14', () => {
+    expect([...TEMPLATE_IDS]).toEqual(TEMPLATE_TABLE.map(([id]) => id));
+  });
+
+  it('Шаблоны: список плейсхолдеров каждого шаблона — из таблицы §8.14', () => {
+    expect(Object.keys(TEMPLATE_PLACEHOLDERS).sort(compareStrings)).toEqual(
+      TEMPLATE_TABLE.map(([id]) => id).sort(compareStrings),
+    );
+    for (const [id, placeholders] of TEMPLATE_TABLE) {
+      expect([...TEMPLATE_PLACEHOLDERS[id]], id).toEqual([...placeholders]);
+    }
+  });
+
+  it('Шаблоны: шаблон каждого гена контента входит в таблицу пятнадцати', () => {
+    // Второй список шаблонов в коде уже есть — `template` в `genes.json` и его enum §24.3. Он
+    // обязан быть подмножеством таблицы карт, иначе ген с валидным контентом даст карту, которой
+    // нет ни в i18n, ни в `TEMPLATE_PLACEHOLDERS`.
+    for (let gene = 0; gene < GENE_COUNT; gene++) {
+      expect(TEMPLATE_IDS, testContent.genes[gene].id).toContain(testContent.genes[gene].template);
+    }
+  });
+
+  it('Шаблоны: поведенческая ветка включается маской seenBehaviors (D126)', () => {
+    // Ген фазы 2 с `template: "T_BEHAVIOR_NEW"` в данных: до первого появления в забеге — «новое
+    // поведение», после — «усилилось».
+    expect(pickTemplate(testContent, GENE.burrow, NO_BEHAVIOR_SEEN)).toBe('T_BEHAVIOR_NEW');
+    expect(pickTemplate(testContent, GENE.burrow, 1 << GENE.burrow)).toBe('T_BEHAVIOR_MORE');
+    // Бит соседнего поведения ветку не включает: бит = индекс гена.
+    expect(pickTemplate(testContent, GENE.burrow, 1 << GENE.swarm)).toBe('T_BEHAVIOR_NEW');
+    expect(pickTemplate(testContent, GENE.swarm, ALL_BEHAVIORS_SEEN)).toBe('T_BEHAVIOR_MORE');
+  });
+
+  it('Шаблоны: T_RESIST печатает значение гена, дельту и долю смертей (D238, D241)', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const layout = testLayout();
+    const gene = GENE.resist_oxidative;
+    const params = paramsOf(
+      candOf(gene, 'T_RESIST', 200),
+      // Значение гена у потомка и дельта РАЗНЫЕ намеренно: 300 ‰ стойкости, из них 200 ‰ принесла
+      // эта мутация. В §9.1 они совпали только потому, что у дикого типа стойкость нулевая, и
+      // подмена одного другим на готовых картах прототипа не видна.
+      populationWithChild(gene, 300),
+      child,
+      cardTelemetry(PARENT_ZONE_TICKS),
+      attribute(child, layout, testBiome),
+      layout,
+    );
+
+    expect(params).toEqual({
+      // Поколение популяции — первое, карта объясняет переход к второму (§8.4).
+      gen: 2,
+      gene_name: 'gene:resist_oxidative',
+      // Значение гена у ПОТОМКА, 300 ‰ → 30 % (D238: `pct(x) = roundHalfUp(x × 100)`).
+      value_pct: 30,
+      damage_type_ru: 'damage:oxidative',
+      // Дельта в единицах хранения — 200 ‰, то есть +20 п. п.
+      delta_signed: 20,
+      // 6 смертей из 8 отнесённых = 750 ‰ = 75 % (D231, D127).
+      death_share: 75,
+      tower_name: 'tower:macrophage',
+      // Ближайший к макрофагу (2, 1) ориентир — `north_channel` (ряд 2), `d²` = 1 (D148); id
+      // уходит с префиксом пространства (D37), потому что в данных он лежит без него.
+      landmark: 'landmark:north_channel',
+    });
+  });
+
+  it('Шаблоны: доля с половиной округляется вверх, а не усекается (D127)', () => {
+    // 5 смертей из 8 = 625 ‰ = 62,5 %, и D127 требует `roundHalfUp`: 63, а не 62.
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    child.deathsByTower.set([5, 3, 0, 0]);
+    const layout = testLayout();
+    const gene = GENE.resist_kinetic;
+    const params = paramsOf(
+      candOf(gene, 'T_RESIST', 5),
+      populationWithChild(gene, 15),
+      child,
+      cardTelemetry(PARENT_ZONE_TICKS),
+      attribute(child, layout, testBiome),
+      layout,
+    );
+
+    expect(params.death_share).toBe(63);
+    // Та же половина у дельты гена: 5 ‰ = 0,5 п. п. → 1 (D238 называет этот случай прямо), и у
+    // значения: 15 ‰ = 1,5 % → 2.
+    expect(params.delta_signed).toBe(1);
+    expect(params.value_pct).toBe(2);
+  });
+
+  it('Шаблоны: каждая из трёх стойкостей печатает свой тип урона (C5, §7.3)', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    for (const [name, damage] of RESIST_DAMAGE_TABLE) {
+      const gene = GENE[name];
+      const params = paramsOf(
+        candOf(gene, 'T_RESIST', 200),
+        populationWithChild(gene, 300),
+        child,
+        parent,
+        attribution,
+        layout,
+      );
+      expect(params.damage_type_ru, name).toBe(damage);
+    }
+  });
+
+  it('Шаблоны: карта называет башню атрибуции и её экземпляр, а не argmax по всей телеметрии', () => {
+    const layout = testLayout();
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    child.retargetsByTower.set([7, 3, 0, 0]);
+
+    // Атрибуция назвала нейтрофила; максимум смертей при этом у макрофага. Карта печатает ту
+    // башню, которую назвала атрибуция, и читает ЕЁ колонку телеметрии, а не чужую.
+    const named = paramsOf(
+      candOf(GENE.group_size, 'T_GROUP', 1),
+      populationWithChild(GENE.group_size, 4),
+      child,
+      cardTelemetry(PARENT_ZONE_TICKS),
+      { tower: 'tower:neutrophil', share: 250 },
+      layout,
+    );
+    expect(named.tower_name).toBe('tower:neutrophil');
+    expect(named.retargets).toBe(3);
+
+    // Две башни ОДНОГО типа: `Attribution` несёт тип (объявление C6), а ориентир D148 считается от
+    // клетки экземпляра — того, у которого больше смертей. Северный макрофаг стоит у ряда 2,
+    // южный — у ряда 13, и ориентиры у них разные.
+    const twin = twinLayout();
+    const south = emptyTelemetry(twin, testBiome);
+    south.deathsByTower.set([1, 9]);
+    south.count = TELEMETRY_COUNT;
+    const gene = GENE.resist_enzymatic;
+    const cand = candOf(gene, 'T_RESIST', 200);
+    const population = populationWithChild(gene, 300);
+    expect(paramsOf(cand, population, south, south, attribute(south, twin, testBiome), twin).landmark).toBe(
+      'landmark:south_channel',
+    );
+
+    const north = emptyTelemetry(twin, testBiome);
+    north.deathsByTower.set([9, 1]);
+    north.count = TELEMETRY_COUNT;
+    expect(paramsOf(cand, population, north, north, attribute(north, twin, testBiome), twin).landmark).toBe(
+      'landmark:north_channel',
+    );
+
+    // Равные смерти у двух экземпляров одного типа: тай-брейк обязателен (§17.2 требует вторичный
+    // ключ у любого argmax), и он отдаёт МЕНЬШИЙ индекс — северный макрофаг. Без этого случая
+    // строгое сравнение и нестрогое неразличимы, а разойдясь, они дают разный `{landmark}` на одном
+    // входе, то есть течь детерминизма в карту и дальше в реплей.
+    const tie = emptyTelemetry(twin, testBiome);
+    tie.deathsByTower.set([5, 5]);
+    tie.count = TELEMETRY_COUNT;
+    expect(paramsOf(cand, population, tie, tie, attribute(tie, twin, testBiome), twin).landmark).toBe(
+      'landmark:north_channel',
+    );
+  });
+
+  it('Шаблоны: {sec} уходит целыми десятыми, знаменатель — 20 × count (D236)', () => {
+    const layout = testLayout();
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const attribution = attribute(child, layout, testBiome);
+    const speed = candOf(GENE.speed, 'T_SPEED', 150);
+    const population = populationWithChild(GENE.speed, 1150);
+
+    // Разница `zoneTicksByTower` до/после — 240 тиков на 24 существа: 240 / (20 × 24) = 0,5 с,
+    // то есть 5 десятых. Множитель `seeds` в знаменателе (буквальный D33) дал бы 1 десятую.
+    //
+    // Размер группы у родителя здесь ДРУГОЙ намеренно: `group_size` — такой же ген, как остальные,
+    // и группы родителя и потомка расходятся штатно. Знаменатель — `count` ПОТОМКА (D236), потому
+    // что карта объясняет потомка; родительский дал бы 240 / (20 × 48) = 0,25 с → 3 десятых, то
+    // есть секунды чужой группы.
+    parent.count = PARENT_COUNT;
+    const params = paramsOf(speed, population, child, parent, attribution, layout);
+    expect(params.sec).toBe(5);
+
+    // Зону называют два имени (D242): башня зоны и её ориентир, каждое — своим id с префиксом
+    // пространства (D37, D148: ближайший к клетке башни). Башня зоны — argmax `zoneTicksByTower`,
+    // то есть тучная клетка (5, 1), а не макрофаг, на которого указывает атрибуция.
+    expect(attribution.tower).toBe('tower:macrophage');
+    expect(params.tower_name).toBe('tower:mast_cell');
+    expect(params.landmark).toBe('landmark:north_channel');
+
+    // Экземпляр, а не тип: два макрофага одного типа стоят у разных ориентиров, смерти — у
+    // северного, тики зоны — у южного. Тип у обоих один, поэтому `{tower_name}` здесь ничего не
+    // различает, а `{landmark}` обязан назвать южный канал — ориентир башни ЗОНЫ.
+    const twin = twinLayout();
+    const twinChild = twinSplitTelemetry(CHILD_ZONE_TICKS);
+    const twinParent = twinSplitTelemetry(PARENT_ZONE_TICKS);
+    const twinParams = paramsOf(
+      speed,
+      population,
+      twinChild,
+      twinParent,
+      attribute(twinChild, twin, testBiome),
+      twin,
+    );
+    expect(twinParams.landmark).toBe('landmark:south_channel');
+    expect(twinParams.sec).toBe(5);
+
+    // Ненулевой числитель не вправе напечататься нулём: 1 тик на 24 существа — это 0,02 с, и
+    // карта, уже сказавшая «быстрее», называет наименьшее, что умеет, — 0,1 с.
+    const almost = cardTelemetry(CHILD_ZONE_TICKS + 1);
+    expect(paramsOf(speed, population, child, almost, attribution, layout).sec).toBe(1);
+
+    // Нулевой числитель остаётся нулём: `max(1, …)` не подменяет отсутствие разницы.
+    const same = cardTelemetry(CHILD_ZONE_TICKS);
+    expect(paramsOf(speed, population, child, same, attribution, layout).sec).toBe(0);
+
+    // Отрицательный числитель — такой же ненулевой: линия провела в зоне БОЛЬШЕ родителя, то есть
+    // 100 − 101 = −1 тик. Знака у `{sec}` нет ни в одном шаблоне, и минус карта прочитала бы как
+    // ускорение наоборот, поэтому правило D236 действует дословно и здесь: 0,1 с, а не 0 с.
+    const slower = cardTelemetry(CHILD_ZONE_TICKS + 1);
+    expect(paramsOf(speed, population, slower, child, attribution, layout).sec).toBe(1);
+
+    // Округление, а не усечение (D236, D81 — одна функция округления на всё ядро): 72 тика на 24
+    // существа — это `trunc(72 × 500 / 24)` = 1500 милли-десятых, ровно половина десятой, и она
+    // уходит ВВЕРХ — 2 десятых. Усечение напечатало бы 0,1 с вместо 0,2 с.
+    const half = cardTelemetry(CHILD_ZONE_TICKS + 72);
+    expect(paramsOf(speed, population, child, half, attribution, layout).sec).toBe(2);
+
+    // И с остатком: 73 тика — это `trunc(36500 / 24)` = 1520 милли-десятых, то есть те же 2
+    // десятых; усечение и здесь дало бы 1.
+    const remainder = cardTelemetry(CHILD_ZONE_TICKS + 73);
+    expect(paramsOf(speed, population, child, remainder, attribution, layout).sec).toBe(2);
+
+    // `T_CHOKE` считает тем же правилом от своего поля: 240 тиков ожидания → те же 5 десятых.
+    const choke = paramsOf(
+      candOf(GENE.choke_pause, 'T_CHOKE', 500),
+      populationWithChild(GENE.choke_pause, 500),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(choke.sec).toBe(5);
+    // Ориентир ожидания — argmax `chokeWaitTicksByLandmark`, то есть `north_bridge` (C6).
+    expect(choke.choke_name).toBe('landmark:north_bridge');
+
+    // Равные ожидания у двух ориентиров: §17.2 требует вторичного ключа у любого argmax, и он
+    // отдаёт МЕНЬШИЙ индекс — `north_bridge`, а не `south_bridge`. Без этого случая строгое
+    // сравнение и нестрогое неразличимы, а разойдясь, они дают разный `{choke_name}` на одном
+    // входе — то есть течь детерминизма в карту и дальше в реплей.
+    expect(testBiome.landmarks[2].id).toBe('north_bridge');
+    expect(testBiome.landmarks[3].id).toBe('south_bridge');
+    const tiedWaits = cardTelemetry(CHILD_ZONE_TICKS);
+    tiedWaits.chokeWaitTicksByLandmark[3] = tiedWaits.chokeWaitTicksByLandmark[2];
+    const tiedChoke = paramsOf(
+      candOf(GENE.choke_pause, 'T_CHOKE', 500),
+      populationWithChild(GENE.choke_pause, 500),
+      tiedWaits,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(tiedChoke.choke_name).toBe('landmark:north_bridge');
+  });
+
+  it('Шаблоны: зону называют башня зоны и её ориентир, а не атрибутированная башня (D242)', () => {
+    // ПЕРВАЯ половина D242: плейсхолдера `{zone_name}` нет ни у одного из пятнадцати шаблонов. Он
+    // был бы собранной фразой «зона {tower_name} у {landmark}» — конкатенацией, запрещённой §14.6,
+    // и парой id в одном значении, запрещённой D128. Слова «зону … у …» принадлежат строке
+    // шаблона, а ядро отдаёт два имени.
+    for (const id of TEMPLATE_IDS) {
+      expect([...TEMPLATE_PLACEHOLDERS[id]], id).not.toContain('zone_name');
+    }
+    expect([...TEMPLATE_PLACEHOLDERS.T_SPEED]).toContain('tower_name');
+    expect([...TEMPLATE_PLACEHOLDERS.T_SPEED]).toContain('landmark');
+
+    // ВТОРАЯ половина: башня зоны — argmax `zoneTicksByTower` с тай-брейком по меньшему индексу, а
+    // НЕ `attribution.tower`. Расстановка та же, что в прототипе: убивает макрофаг, замедляет
+    // тучная клетка, и стоят они у разных ориентиров.
+    const layout = zoneLayout();
+    const child = zoneTelemetry(CHILD_ZONE_TICKS, KILLER_CHILD_ZONE_TICKS);
+    const parent = zoneTelemetry(PARENT_ZONE_TICKS, KILLER_PARENT_ZONE_TICKS);
+    const attribution = attribute(child, layout, testBiome);
+    // Максимум смертей — у макрофага (9 из 10); карта про зону называть его не вправе.
+    expect(attribution.tower).toBe('tower:macrophage');
+
+    const params = paramsOf(
+      candOf(GENE.speed, 'T_SPEED', 150),
+      populationWithChild(GENE.speed, 1150),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    // Тучная клетка стоит у (2, 12) — это южный канал (D148), — и её колонку читает `{sec}`: 240
+    // тиков на 24 существа = 0,5 с. Атрибутированная башня дала бы «tower:macrophage»,
+    // «landmark:north_channel» и 48 тиков = 0,1 с, то есть три неверных значения сразу.
+    expect(params).toEqual({
+      gen: 2,
+      delta_signed: 15,
+      tower_name: 'tower:mast_cell',
+      landmark: 'landmark:south_channel',
+      sec: 5,
+    });
+
+    // Тай-брейк: равные тики зоны у двух башен оставляют МЕНЬШИЙ индекс (§17.2 требует вторичного
+    // ключа у любого argmax). Без этого случая строгое сравнение и нестрогое неразличимы, а
+    // разойдясь, дают на одном входе разную карту — то есть течь детерминизма в реплей.
+    const tieChild = zoneTelemetry(CHILD_ZONE_TICKS, CHILD_ZONE_TICKS);
+    const tieParent = zoneTelemetry(PARENT_ZONE_TICKS, PARENT_ZONE_TICKS);
+    const tie = paramsOf(
+      candOf(GENE.speed, 'T_SPEED', 150),
+      populationWithChild(GENE.speed, 1150),
+      tieChild,
+      tieParent,
+      attribute(tieChild, layout, testBiome),
+      layout,
+    );
+    expect(tie.tower_name).toBe('tower:macrophage');
+    expect(tie.landmark).toBe('landmark:north_channel');
+
+    // Argmax берётся по телеметрии ПОТОМКА: карта объясняет его, его же `count` стоит в
+    // знаменателе `{sec}` (D236), и тот же выбор делает канон C6 для `burrow`. Здесь argmax
+    // родителя указывает на другую башню — 900 тиков у макрофага против 340 у тучной клетки, — и
+    // родительское прочтение напечатало бы макрофага, северный канал и 890 тиков = 1,9 с.
+    const otherParent = zoneTelemetry(PARENT_ZONE_TICKS, 900);
+    const byChild = paramsOf(
+      candOf(GENE.speed, 'T_SPEED', 150),
+      populationWithChild(GENE.speed, 1150),
+      child,
+      otherParent,
+      attribution,
+      layout,
+    );
+    expect(byChild.tower_name).toBe('tower:mast_cell');
+    expect(byChild.landmark).toBe('landmark:south_channel');
+    expect(byChild.sec).toBe(5);
+  });
+
+  it('Шаблоны: отрицательная дельта уходит со знаком, а не по модулю (D238, D81)', () => {
+    const layout = testLayout();
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const attribution = attribute(child, layout, testBiome);
+
+    // Линия замедлилась: дельта −150 ‰ — это −15 п. п., и знак несёт само число (`signDisplay`
+    // слоя текста печатает тот знак, который пришёл, а не придумывает его). Модуль напечатал бы
+    // «+15 п. п.» — ту же карту наоборот, и ни один тест долей его бы не заметил: доли
+    // телеметрии неотрицательны по построению.
+    const speed = paramsOf(
+      candOf(GENE.speed, 'T_SPEED', -150),
+      populationWithChild(GENE.speed, 850),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(speed.delta_signed).toBe(-15);
+
+    // Ровная отрицательная половина — единственное место, где норма D81 («половина всегда к +∞»)
+    // расходится с округлением от нуля: −0,5 п. п. уходит в 0, а не в −1. Модуль дал бы +1.
+    const hp = paramsOf(
+      candOf(GENE.hp, 'T_HP', -5),
+      populationWithChild(GENE.hp, 995),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(hp.delta_signed).toBe(0);
+
+    // Стойкость: дельта −200 ‰ = −20 п. п. при значении гена 100 ‰ = 10 %. Знак есть у дельты и
+    // нет у значения — значит модуль ловится именно на дельте, а не на общем переводе единиц.
+    const resist = paramsOf(
+      candOf(GENE.resist_kinetic, 'T_RESIST', -200),
+      populationWithChild(GENE.resist_kinetic, 100),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(resist.delta_signed).toBe(-20);
+    expect(resist.value_pct).toBe(10);
+  });
+
+  it('Шаблоны: {leak_share} считается от утечек даже при определённой башне (D241)', () => {
+    // Штатный случай: положительны оба массива. Смерти дают 9 из 10 = 900 ‰, утечки — 3 из 6 =
+    // 500 ‰, и это РАЗНЫЕ числа: шаблон выбирается геном, а не атрибуцией, поэтому карта гена
+    // `path_preference` обязана напечатать долю утечек под словом «утекало».
+    //
+    // Нулевой элемент массива утечек здесь НЕ нулевой: знаменатель — сумма ВСЕГО массива (D231), и
+    // на `[0, …]` пропуск первого слагаемого был бы ненаблюдаем. Тег 0 при этом не тег входа, то
+    // есть маршрутом не становится (D233, D234) — но из знаменателя не выпадает.
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    child.deathsByTower.set([9, 1, 0, 0]);
+    child.leakByRoute.set([2, 1, 3, 0]);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+    expect(attribution.tower).toBe('tower:macrophage');
+    expect(attribution.route).toBe(2);
+    expect(attribution.share).toBe(900);
+
+    const gene = GENE.path_preference;
+    const params = paramsOf(
+      candOf(gene, 'T_ROUTE', -300),
+      populationWithChild(gene, -300),
+      child,
+      cardTelemetry(PARENT_ZONE_TICKS),
+      attribution,
+      layout,
+    );
+
+    // 3 утечки из 6 = 500 ‰ = 50 % (D231, D127).
+    expect(params).toEqual({ gen: 2, route_name: 'landmark:south_channel', leak_share: 50 });
+  });
+
+  it('Шаблоны: {route_name} — единственный ориентир вида route на этом теге (D233)', () => {
+    // Соответствие выводится из геометрии: на `bloodstream` тег 1 — `north_channel`, тег 2 —
+    // `south_channel`; теги входов ровно эти два (§5.4).
+    expect(routeLandmark(testBiome, 1)).toBe('north_channel');
+    expect(routeLandmark(testBiome, 2)).toBe('south_channel');
+    // Тег 0 покрыт ориентирами вида `choke`, но ни одним вида `route`: запасного имени нет.
+    expect(() => routeLandmark(testBiome, 0)).toThrow(/route/);
+    expect(() => routeLandmark(testBiome, 3)).toThrow(/route/);
+  });
+
+  it('Шаблоны: loadContent падает, когда тегу входа не отвечает ровно один ориентир route (D233)', () => {
+    // Вид `north_channel` подменён на `choke` — ориентира маршрута для тега 1 не осталось.
+    const withoutRoute = bloodstreamJson.landmarks.map((l, i) => (i === 0 ? { ...l, kind: 'choke' } : l));
+    expect(() => contentWithLandmarks(withoutRoute)).toThrow(/route/);
+
+    // Второй ориентир вида `route`, целиком лежащий на теге 1 (ряд 1 — полоса тега 1): их стало
+    // два, и соответствие перестало быть однозначным.
+    const twice = [
+      ...bloodstreamJson.landmarks,
+      { id: 'north_channel_2', kind: 'route', cells: [{ x0: 1, y0: 1, x1: 5, y1: 1 }] },
+    ];
+    expect(() => contentWithLandmarks(twice)).toThrow(/route/);
+
+    // Проверяется тег КАЖДОГО входа, а не только первого: у южного входа (0, 13) тег 2, и снятый
+    // вид `route` у `south_channel` роняет загрузку ровно так же. Незакрытый тег входа снял бы у
+    // `{route_name}` отказ при загрузке и уронил бы забег уже на построении карты.
+    const withoutSouthRoute = bloodstreamJson.landmarks.map((l) =>
+      l.id === 'south_channel' ? { ...l, kind: 'choke' } : l,
+    );
+    expect(() => contentWithLandmarks(withoutSouthRoute)).toThrow(/route/);
+
+    // Симметрично и «их два» на теге 2: второй маршрутный ориентир целиком на ряду 12 — полосе
+    // тега 2 (§24.3, `routeTagRules`).
+    const twiceSouth = [
+      ...bloodstreamJson.landmarks,
+      { id: 'south_channel_2', kind: 'route', cells: [{ x0: 1, y0: 12, x1: 5, y1: 12 }] },
+    ];
+    expect(() => contentWithLandmarks(twiceSouth)).toThrow(/route/);
+
+    // Граница прямоугольника по X — такая же клетка правила, как остальные: ориентир вида `route`,
+    // у которого ПОСЛЕДНИЙ столбец лежит на чужом теге, тегу не отвечает и маршрутом не
+    // становится. Полосы биома идут рядами во всю ширину, поэтому чужой тег правому столбцу даёт
+    // добавленное правило «столбец 23 — тег 3»; ориентиры самого биома его не задевают (их клетки
+    // кончаются на столбце 22). Пропущенный правый столбец сделал бы `north_channel_edge` вторым
+    // ответом на тег 1 — и `{route_name}` назвал бы игроку не тот маршрут.
+    const columnRules = [...bloodstreamJson.routeTagRules, { tag: 3, cols: [23, 23] }];
+    const overhang = [
+      ...bloodstreamJson.landmarks,
+      { id: 'north_channel_edge', kind: 'route', cells: [{ x0: 1, y0: 1, x1: 23, y1: 1 }] },
+    ];
+    expect(() => contentWithLandmarks(overhang, columnRules)).not.toThrow();
+    expect(routeLandmark(contentWithLandmarks(overhang, columnRules).biomes[TEST_BIOME], 1)).toBe('north_channel');
+
+    // Ориентир вида `route` без прямоугольников тега не несёт: пустое «все клетки» объявило бы его
+    // ответом на ЛЮБОЙ тег сразу — загрузка тега 1 упала бы ложным «их два», а в биоме без других
+    // маршрутных ориентиров `{route_name}` получил бы имя, ни одной клеткой не подкреплённое.
+    const phantom = [...bloodstreamJson.landmarks, { id: 'phantom_route', kind: 'route', cells: [] }];
+    expect(() => contentWithLandmarks(phantom)).not.toThrow();
+    // И на теге, где маршрутного ориентира нет вовсе, пустой не становится ответом: отказ, а не
+    // `phantom_route`.
+    expect(() => routeLandmark(contentWithLandmarks(phantom).biomes[TEST_BIOME], 3)).toThrow(/route/);
+
+    // Данные пакета проверку проходят: без этого предыдущие ожидания ничего не значат.
+    expect(() => contentWithLandmarks(bloodstreamJson.landmarks)).not.toThrow();
+  });
+
+  it('Шаблоны: T_HP берёт попадания, а T_GROUP — размер группы и перевыборы цели', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    // `{survive_share}` = `hitByTowerSurvived[t] / hitsByTower[t]` — попадания, а не выстрелы
+    // (C6): 3 из 4 = 750 ‰ = 75 %.
+    const hp = paramsOf(
+      candOf(GENE.hp, 'T_HP', 300),
+      populationWithChild(GENE.hp, 1300),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(hp).toEqual({ gen: 2, delta_signed: 30, survive_share: 75, tower_name: 'tower:macrophage' });
+
+    // `group_size` — целочисленный ген (`scale = 1`), и печатается как есть, без процентов (D238).
+    const group = paramsOf(
+      candOf(GENE.group_size, 'T_GROUP', 2),
+      populationWithChild(GENE.group_size, 4),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(group).toEqual({ gen: 2, n: 4, tower_name: 'tower:macrophage', retargets: 7 });
+  });
+
+  it('Шаблоны: T_CONSOLIDATE несёт поколение, имя линии и имя гена', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const layout = testLayout();
+    const params = paramsOf(
+      candOf(GENE.resist_kinetic, 'T_CONSOLIDATE', 0),
+      uniformPopulation(wildTypeGenome(testContent)),
+      child,
+      cardTelemetry(PARENT_ZONE_TICKS),
+      attribute(child, layout, testBiome),
+      layout,
+    );
+
+    // Линия из одних диких типов имени не получает — отклонение центроида ниже порога D115.
+    expect(params).toEqual({ gen: 2, niche_name: 'niche:generic', gene_name: 'gene:resist_kinetic' });
+  });
+
+  it('Шаблоны: плейсхолдер без данных роняет buildParams, а не печатает ноль (D234)', () => {
+    const layout = testLayout();
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+
+    // Смертей нет — башни в атрибуции нет, и `T_RESIST` заполнить нечем: «{death_share}% смертей
+    // были от {tower_name}» про группу, которую башня не видела, — ложь против столпа P-B.
+    const noDeaths = cardTelemetry(CHILD_ZONE_TICKS);
+    noDeaths.deathsByTower.set([0, 0, 0, 0]);
+    const withoutTower = attribute(noDeaths, layout, testBiome);
+    expect(withoutTower.tower).toBeUndefined();
+    expect(() =>
+      paramsOf(
+        candOf(GENE.resist_oxidative, 'T_RESIST', 200),
+        populationWithChild(GENE.resist_oxidative, 200),
+        noDeaths,
+        parent,
+        withoutTower,
+        layout,
+      ),
+    ).toThrow(/D234/);
+
+    // Утечек нет — маршрута нет, и `T_ROUTE` не заполняется по той же причине.
+    const noLeaks = cardTelemetry(CHILD_ZONE_TICKS);
+    noLeaks.leakByRoute.set([0, 0, 0, 0]);
+    expect(() =>
+      paramsOf(
+        candOf(GENE.path_preference, 'T_ROUTE', 300),
+        populationWithChild(GENE.path_preference, 300),
+        noLeaks,
+        parent,
+        attribute(noLeaks, layout, testBiome),
+        layout,
+      ),
+    ).toThrow(/D234/);
+
+    // `T_CHOKE` в фазе 0 недостижим ровно так же: `chokeWaitTicksByLandmark` тождественно нулевой
+    // (пункт 42), и argmax по нулям ориентира не даёт.
+    const noWait = cardTelemetry(CHILD_ZONE_TICKS);
+    noWait.chokeWaitTicksByLandmark.fill(0);
+    expect(() =>
+      paramsOf(
+        candOf(GENE.choke_pause, 'T_CHOKE', 500),
+        populationWithChild(GENE.choke_pause, 500),
+        noWait,
+        parent,
+        attribute(noWait, layout, testBiome),
+        layout,
+      ),
+    ).toThrow(/D234/);
+
+    // Нулевой `zoneTicksByTower` не даёт башни зоны: argmax по нулям вернул бы слот 0 — башню, под
+    // которой линия не провела ни тика, — и карта назвала бы игроку чужую зону, а `{sec}` к ней
+    // напечатал бы ноль. Шаблон, которому башни не нашлось, не выбирается (D234 в редакции D242).
+    const noZone = cardTelemetry(CHILD_ZONE_TICKS);
+    noZone.zoneTicksByTower.fill(0);
+    expect(() =>
+      paramsOf(
+        candOf(GENE.speed, 'T_SPEED', 150),
+        populationWithChild(GENE.speed, 1150),
+        noZone,
+        parent,
+        attribute(noZone, layout, testBiome),
+        layout,
+      ),
+    ).toThrow(/D234/);
+
+    // Та же порода отказа у знаменателя `{sec}`: группа из нуля существ секунд не определяет
+    // (D236). Без явной проверки деление на ноль дало бы `max(1, …)` = 1, то есть карта напечатала
+    // бы «на 0,1 с быстрее» про группу, которой не было.
+    const noCount = cardTelemetry(CHILD_ZONE_TICKS);
+    noCount.count = 0;
+    expect(() =>
+      paramsOf(
+        candOf(GENE.speed, 'T_SPEED', 150),
+        populationWithChild(GENE.speed, 1150),
+        noCount,
+        parent,
+        attribute(noCount, layout, testBiome),
+        layout,
+      ),
+    ).toThrow(/D236/);
+  });
+
+  it('Шаблоны: шаблон, который фаза 0 не наполняет, роняет buildParams явной ошибкой', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+
+    // Восемь шаблонов из пятнадцати в фазе 0 не наполняются: четыре ждут T-1.9, три — T-2.6,
+    // `T_CHAMPION` — D149. Тихий пустой набор превратил бы это в карту без текста.
+    for (const template of ['T_STAT', 'T_ARMOR', 'T_RESIST_SIGNAL', 'T_FEAR', 'T_BEHAVIOR_NEW', 'T_CHAMPION']) {
+      expect(() =>
+        paramsOf(
+          candOf(GENE.speed, template, 100),
+          populationWithChild(GENE.speed, 1100),
+          child,
+          parent,
+          attribution,
+          layout,
+        ),
+      ).toThrow(/фаз/);
+    }
+
+    // Шаблона, которого нет в таблице §8.14, не существует вовсе.
+    expect(() =>
+      paramsOf(
+        candOf(GENE.speed, 'T_NO_SUCH', 100),
+        populationWithChild(GENE.speed, 1100),
+        child,
+        parent,
+        attribution,
+        layout,
+      ),
+    ).toThrow(/T_NO_SUCH/);
   });
 });
