@@ -112,8 +112,8 @@
 | `apps/game/src/render/palette.ts` | Загрузка палитры и типизированный доступ к ролям цвета | 5 | `Palette`, `loadPalette` |
 | `apps/game/src/render/pathogen.ts` | Процедурная сборка спрайта патогена с кэшем GraphicsContext; LOD — фаза 1 | 5 | `PathogenView`, `CreatureState`, `buildPathogenView` |
 | `apps/game/src/render/playback.ts` | Воспроизведение потока events: позиции из MOVE, привязка к геному через SPAWN, линейная интерполяция с задержкой в один тик | 5 | `Playback`, `applyEvents`, `interpolate` |
-| `apps/game/src/state/store.ts` | Плоский стор UI без фреймворка и точечное обновление DOM | 5 | `createStore`, `Store`, `subscribe` |
-| `apps/game/src/ui/build-panel.ts` | DOM-UI фазы строительства: магазин, призрак постройки, отказ «Путь перекрыт» | 5 | `mountBuildPanel` |
+| `apps/game/src/state/store.ts` | Плоский стор UI: пара `get` + `subscribe`, которую читает `useSyncExternalStore` (D249) | 5 | `createStore`, `Store`, `subscribe` |
+| `apps/game/src/ui/build-panel.tsx` | Компоненты React фазы строительства: магазин, призрак постройки, отказ «Путь перекрыт»; корень React заводит и снимает `mountBuildPanel` (D249) | 5 | `mountBuildPanel` |
 | `apps/game/src/ui/layout.css` | CSS grid оверлея, z-индексы, pointer-events и переменные панели и масштаба UI | 5 | `#app`, `#hud`, `#panel`, `#screen`, `#modal`, `#toast` … |
 | `apps/game/tsconfig.json` | Наследник tsconfig.base.json для приложения с DOM-библиотеками | 5 | `extends`, `compilerOptions.lib` |
 | `apps/game/vite.config.ts` | Сборка приложения и подключение Worker как модуля | 5 | `default (config)` |
@@ -121,8 +121,8 @@
 | `packages/content/data/palette.json` | Палитра infographic; схема и вторая палитра bauhaus добавляются на дне 11 | 5 | `семь свотчей направления`, `kinetic`, `oxidative`, `enzymatic`, `signal` |
 | `packages/core/src/sim/build-actions.ts` | Размеченное объединение действий строительства и их применение к расстановке с проверкой пути | 5 | `BuildAction`, `applyBuildAction` |
 | `apps/game/src/state/run.ts` | Автомат состояний забега с флагом evolving и дедлайном эволюции | 6 | `RunState`, `RunMachine`, `transition` |
-| `apps/game/src/ui/cards.ts` | Панель mutation_preview: три карты из ядра, текст через t(); анимация появления — день 11 | 6 | `mountCards`, `renderCards` |
-| `apps/game/src/ui/hud.ts` | Оверлей run_hud: волна, поколение, HP ядра и сид на экране | 6 | `mountHud`, `renderHud` |
+| `apps/game/src/ui/cards.tsx` | Панель mutation_preview: три карты из ядра, текст через t(); анимация появления — день 11 | 6 | `mountCards`, `renderCards` |
+| `apps/game/src/ui/hud.tsx` | Оверлей run_hud: волна, поколение, HP ядра и сид на экране; разметка компонентом, значения каждого тика — через `ref`, без перерисовки (D249) | 6 | `mountHud`, `renderHud` |
 | `apps/game/src/ui/run-end.ts` | Минимальный выход из забега прототипа после 15 волн или поражения; на дне 12 получает кнопку «Скачать данные» | 6 | `mountRunEnd` |
 | `apps/game/src/ui/wave-report.ts` | Минимальное состояние report прототипа: итог волны и переход в build по evolved или дедлайну | 6 | `mountWaveReport` |
 | `apps/game/src/worker/client.ts` | Обёртка над Worker в главном потоке: меряет wallMs и msPerRun, выбирает ступень деградации, держит fallback срезами по 4 мс через MessageChannel | 6 | `WorkerClient`, `createWorkers`, `measureMsPerRun` |
@@ -904,7 +904,7 @@ flowchart LR
 
 Первый стык ядра с внешним слоем: ядро остаётся без DOM и Pixi, а картинка целиком восстанавливается из потока `events` — единственного канала от симуляции к представлению (GDD §17.5 + D116, D117). День заканчивается браузерной проверкой того, что прогон волны в представлении даёт тот же `hashWaveEnd` и тот же поток событий, что и прогон в Node (D129), — то есть оснастка проверки сама является работой дня и в строке плана не заложена.
 
-### T-0.5.1 · Каркас apps/game: Vite, PixiJS 8, слои оверлея
+### T-0.5.1 · Каркас apps/game: Vite, PixiJS 8, React, слои оверлея
 
 **Ядро:** нет · **ч:** 1,75 · **После:** T-0.1.1, T-0.1.10 (`loadContent`, `ContentIndex`) · **Открывает:** T-0.5.2, T-0.5.3, T-0.5.4, T-0.5.5, T-0.5.7, T-0.5.8, T-0.6
 
@@ -912,13 +912,13 @@ flowchart LR
 
 Спецификация. GDD §17.1 — состав `apps/game` и правило «ядро не импортирует DOM и Pixi»; §14.3 — таблица слоёв с `z` и `pointer-events`, CSS-раскладка дана дословно, формула масштаба канваса и `renderer.resolution`; `ANTIGEN_ART.md`, раздел 2.1 — типографика и три файла `woff2`; таблица «Умолчания по инструментам» — закреплённые версии `vite` и `pixi.js` и состав воркспейса Vitest (день 1 — три проекта `core`, `content`, `sim-cli`; `game` заводится здесь).
 
-В репозитории появится. `apps/game/package.json` (`@antigen/game`), `tsconfig.json`, `vite.config.ts`, `index.html` (`#field`, `#hud`, `#panel`, `#screen`, `#modal`, `#toast`), `src/main.ts` (`bootstrap`), `src/ui/layout.css`, `src/render/app.ts` (`createRenderApp`, `RenderApp`, `fieldScale`), `public/fonts/` (три `woff2`), `test/render-app.test.ts`; правка `vitest.workspace.ts` — проект `game` с окружением `jsdom`.
+В репозитории появится. `apps/game/package.json` (`@antigen/game`; зависимости `pixi.js`, `react`, `react-dom`, D249), `tsconfig.json`, `vite.config.ts` (плагин React), `index.html` (`#field`, `#hud`, `#panel`, `#screen`, `#modal`, `#toast`), `src/main.ts` (`bootstrap`), `src/ui/layout.css`, `src/render/app.ts` (`createRenderApp`, `RenderApp`, `fieldScale`), `public/fonts/` (три `woff2`), `test/render-app.test.ts`; правка `vitest.workspace.ts` — проект `game` с окружением `jsdom`.
 
 Контракт. `createRenderApp(canvas: HTMLCanvasElement, biome: BiomeData): Promise<RenderApp>`; `interface RenderApp { app: Application; field: Container; trails: Container; creatures: Container; icons: Container; resize(availW: number, availH: number): void }` — контейнеры перечислены снизу вверх в порядке `ANTIGEN_ART.md`, раздел 4.3. `fieldScale(availW, availH, cellsW, cellsH): number` — чистая функция по формуле §14.3, её же зовёт `resize`. `bootstrap(): Promise<void>`: чтение файлов контента через `fetch` и `loadContent` (T-0.1.10) → `createRenderApp` → монтирование UI; ввод-вывод живёт здесь, в ядре его нет (§17.1). Проект `game` в `vitest.workspace.ts` — окружение `jsdom` сразу: его требуют T-0.5.3, T-0.5.4 и T-0.5.7.
 
 Готово, когда. `pnpm vitest run apps/game/test/render-app.test.ts -t "масштаб канваса укладывает поле биома в доступную область"` зелёный (проверяются обе ориентации прямоугольника и потолок `resolution`) — и сам факт того, что файл найден, подтверждает заведённый проект `game`; `pnpm -F @antigen/game dev` открывает страницу без ошибок в консоли.
 
-Не входит. Полосы HUD — T-0.6.5 (`ui/hud.ts`); §14.1 относит `run_hud` к дням 5–6, но файл закреплён за днём 6. Узкие раскладки §14.7 — E1.5. Service Worker §17.11 — вне фазы 0 (D156).
+Не входит. Полосы HUD — T-0.6.5 (`ui/hud.tsx`); §14.1 относит `run_hud` к дням 5–6, но файл закреплён за днём 6. Узкие раскладки §14.7 — E1.5. Service Worker §17.11 — вне фазы 0 (D156).
 
 Грабли. §14.3: на корне `#hud` — `pointer-events: none`, `auto` только на кнопках и полосах; иначе оверлей съедает клики по полю и постройка из T-0.5.7 не работает. `resolution` считается по формуле §14.3, а не берётся голым `devicePixelRatio`. Проект Vitest не откладывается на T-0.5.7: без него `pnpm vitest run apps/game/test/...` даёт «No test files found» уже у следующей задачи.
 
@@ -1018,13 +1018,13 @@ flowchart LR
 
 Что и зачем. Игрок получает магазин, призрак постройки и внятный отказ. Здесь же появляется `t()` — единственное место, где ключ превращается в текст.
 
-Спецификация. GDD §14.2 — вайрфрейм `build_phase` (магазин, «ВЫБРАНО», отказ подсвечивает разорванный путь); §14.3 — плоский стор без фреймворка, `vanilla TS` и `<template>` (D47), клик по полю считает Pixi через `worldTransform`; §14.6 — сигнатура `t(key, params)`, плюрализация через `Intl.PluralRules`, запрет конкатенации; §5.2 — текст отказа и подсветка; D128 — пространства ключей.
+Спецификация. GDD §14.2 — вайрфрейм `build_phase` (магазин, «ВЫБРАНО», отказ подсвечивает разорванный путь); §14.3 — плоский стор и React-оверлей: панель, экраны, модалки и тосты компонентами, значения HUD через `ref` без перерисовки, поле за Pixi (D249, заменил D47), клик по полю считает Pixi через `worldTransform`; §14.6 — сигнатура `t(key, params)`, плюрализация через `Intl.PluralRules`, запрет конкатенации; §5.2 — текст отказа и подсветка; D128 — пространства ключей.
 
-В репозитории появится. `apps/game/src/state/store.ts` (`Store`, `createStore`, `subscribe`), `apps/game/src/i18n/index.ts` (`Locale`, `setLocale`, `t`), `apps/game/src/ui/build-panel.ts` (`mountBuildPanel`), `apps/game/test/build-panel.test.ts`.
+В репозитории появится. `apps/game/src/state/store.ts` (`Store`, `createStore`, `subscribe`), `apps/game/src/i18n/index.ts` (`Locale`, `setLocale`, `t`), `apps/game/src/ui/build-panel.tsx` (`mountBuildPanel`), `apps/game/test/build-panel.test.tsx`.
 
-Контракт. `createStore<S extends object>(init: S): Store<S>`; `interface Store<S> { get(): Readonly<S>; set(patch: Partial<S>): void; subscribe(fn: (s: Readonly<S>) => void): () => void }`. `t(key: string, params?: Record<string, string | number>): string` и `setLocale(l: Locale, bundle: Record<string, string>): void` — дословно §14.6. `mountBuildPanel(root: HTMLElement, deps: { store: Store<UiState>; content: ContentIndex; app: RenderApp; dispatch(a: BuildAction): void }): () => void`, где `UiState` фазы 0 — `{ selectedTower: string | null; hoverCell: number; refusal: string | null }`.
+Контракт. `createStore<S extends object>(init: S): Store<S>`; `interface Store<S> { get(): Readonly<S>; set(patch: Partial<S>): void; subscribe(fn: (s: Readonly<S>) => void): () => void }`. `t(key: string, params?: Record<string, string | number>): string` и `setLocale(l: Locale, bundle: Record<string, string>): void` — дословно §14.6. `mountBuildPanel(root: HTMLElement, deps: { store: Store<UiState>; content: ContentIndex; app: RenderApp; dispatch(a: BuildAction): void }): () => void`, где `UiState` фазы 0 — `{ selectedTower: string | null; hoverCell: number; refusal: string | null }`. Императивная граница сохранена намеренно (D249): `mountBuildPanel` заводит корень React внутри себя, а возвращённая функция его снимает, — так ни стор, ни `RenderApp`, ни Pixi о React не знают. Стор остаётся своим и в React-обёртку не превращается: пара `get` + `subscribe` — ровно то, что читает `useSyncExternalStore`, и второй источник состояния заводить нечем и незачем.
 
-Готово, когда. `pnpm vitest run apps/game/test/build-panel.test.ts -t "отказ кладёт в стор ключ, а текст собирает t()"` зелёный; вручную: выбор башни, призрак под курсором, постройка, тост при попытке перекрыть проход.
+Готово, когда. `pnpm vitest run apps/game/test/build-panel.test.tsx -t "отказ кладёт в стор ключ, а текст собирает t()"` зелёный; правило ESLint для `apps/game/**` роняет и склейку двух вызовов `t()`, и подстановку имени сущности в текстовый узел JSX (§14.6 в редакции D249) — проверяется тем же приёмом, что `lint:rules` дня 1: файл-фикстура, на котором линтер обязан упасть; вручную: выбор башни, призрак под курсором, постройка, тост при попытке перекрыть проход.
 
 Не входит. Улучшения, продажа, перестановка, приоритет — T-1.11 и T-1.14; вакцины — T-1.16; биопсия — E2.4; карты мутаций в правой колонке — T-0.6.5; проверка бюджета АТФ — см. раздел «Требует решения до начала». Проект `game` и окружение `jsdom` в `vitest.workspace.ts` — T-0.5.1: к этой задаче они уже действуют.
 
@@ -1127,7 +1127,7 @@ flowchart LR
 
 Спецификация. GDD §14.1 — `run_hud` и `mutation_preview` как объём фазы 0, `wave_report` полностью — фаза 1; §14.2 — вайрфрейм HUD (`АТФ · Волна w/N · Поколение · Ядро · сид`) и нижняя строка отчёта «Поколение N → N+1 · ⟳ Штамм готовится… · [ Дальше ] (неакт.)»; §12.6 — сид на экране как `#` и 8 hex; §14.6 — текст только через `t(key, params)`, конкатенация запрещена; §14.3 — слои `#hud`, `#panel`, `#screen` и `pointer-events`.
 
-В репозитории появится. `apps/game/src/ui/hud.ts` (`mountHud`, `renderHud`), `apps/game/src/ui/cards.ts` (`mountCards`, `renderCards`), `apps/game/src/ui/wave-report.ts` (`mountWaveReport`), недостающие ключи `ui.*` дописываются в `packages/content/i18n/ru.json` и `en.json` парой.
+В репозитории появится. `apps/game/src/ui/hud.tsx` (`mountHud`, `renderHud`), `apps/game/src/ui/cards.tsx` (`mountCards`, `renderCards`), `apps/game/src/ui/wave-report.tsx` (`mountWaveReport`), недостающие ключи `ui.*` дописываются в `packages/content/i18n/ru.json` и `en.json` парой.
 
 Контракт. `renderHud(model: RunModel)` пишет в `#hud`, `renderCards(cards: MutationCard[])` — в `#panel`, `mountWaveReport(root, store)` — в `#screen`; все три читают стор дня 5 и ничего не считают сами. Карты показываются в момент входа в `build` (§4.2), кнопка «Дальше» включается по `evolving === false`. Сид забега приходит из параметра `?seed=<hex>` (умолчание: имя параметра в документах не задано; документированы только `?record=1` (§20.2) и челлендж-строка `antigen://seed/…` (§12.6)), иначе выбирается при загрузке вне ядра и попадает в стор — ядро `Date` не видит (§17.2).
 
@@ -1801,6 +1801,7 @@ flowchart LR
 | Типы Node | `@types/node@22.10.7`, ставится в корень ради `sim-cli`. Ядро от них отгорожено: `packages/core/tsconfig.json` — `types: []`, и `process`/`Buffer` стоят в `no-restricted-globals` блока `packages/core/**` | День 2: корневой `package.json`, `packages/core/tsconfig.json`, `eslint.config.js` | Замена не предполагается: без типов Node не собирается `sim-cli`, а без забора глобалы Node видны и ядру |
 | Запуск TypeScript в Node | tsx@4.19.2; `pnpm sim-cli` равно `tsx packages/sim-cli/src/index.ts` | Дни 2, 8, 9, 10: bin в packages/sim-cli/package.json, шарды worker_threads дня 9 | Предсборка в JS через esbuild, если стоимость старта tsx в каждом шарде фаззинга окажется заметной |
 | Валидация JSON контента | ajv@8.17.1 и ajv-formats, draft-07 (версия задана GDD §24.3) | День 2: packages/content/test/schema.test.ts, дальше каждый новый файл data | Замена не предполагается: версия черновика схемы зафиксирована документом |
+| React и его плагин Vite | react@19.3.0, react-dom@19.3.0, @types/react@19.3.0, @types/react-dom@19.3.0, @vitejs/plugin-react@4.7.0; `"jsx": "react-jsx"` в `apps/game/tsconfig.json`. Версия плагина взята 4.7.0, а не 6.x: у шестой ветки в peer стоит vite ^7, а воркспейс закреплён на vite@6.0.11 — проверено `npm view` по обеим веткам | День 5: apps/game/package.json, apps/game/vite.config.ts, apps/game/tsconfig.json (D249) | Патч-версия React 19.x; мажорная — правка плагина и типов заодно |
 | Vite и PixiJS | vite@6.0.11, pixi.js@8.6.6 | День 5: apps/game/package.json, apps/game/vite.config.ts | Патч-версия Pixi 8.x; мажорная смена запрещена — GDD §17.1 фиксирует PixiJS 8 |
 | Prettier | prettier@3.4.2; printWidth 120, singleQuote true, semi true, trailingComma all | День 1: .prettierrc, job lint | Замена не предполагается; при споре о ширине строки правится только printWidth |
 | Имена пакетов и модульная система | Все пакеты `"type": "module"`; имена @antigen/core, @antigen/content, @antigen/sim-cli, @antigen/game; между пакетами импорт только по имени пакета | День 1 (core, content, sim-cli), день 5 (game): package.json каждого пакета, paths в tsconfig.base.json | Относительные пути, если Vite и Vitest разойдутся в разрешении workspace-имён |
