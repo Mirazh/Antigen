@@ -2,6 +2,7 @@
 
 exports[`T-0.4.5 · локализация RU/EN > наборы ключей ru и en совпадают: значения обоих словарей закреплены снапшотом > en 1`] = `
 [
+  "action.relocate.name = Relocate",
   "behavior.choke_pause.hint = They wait for each other before a chokepoint and break through as a group — area damage at the passage",
   "behavior.path_preference.hint = They prefer {route_name}: more leaked there",
   "card.T_ARMOR = Generation {gen}: shell {delta_signed} — hits from {tower_name} became {delta_pct}% weaker",
@@ -86,17 +87,28 @@ exports[`T-0.4.5 · локализация RU/EN > наборы ключей ru 
   "niche.speed.name = Runners",
   "tower.complement.gen = Complement",
   "tower.complement.name = Complement",
+  "tower.dendritic.name = Dendritic Cell",
+  "tower.eosinophil.name = Eosinophil",
+  "tower.fibroblast.name = Fibroblast",
   "tower.macrophage.gen = Macrophage",
   "tower.macrophage.name = Macrophage",
   "tower.mast_cell.gen = Mast Cell",
   "tower.mast_cell.name = Mast Cell",
   "tower.neutrophil.gen = Neutrophil",
   "tower.neutrophil.name = Neutrophil",
+  "tower.nk_cell.name = NK Cell",
+  "upgrade.b_cell.a1.name = Affinity Maturation",
+  "vaccine.adjuvant.name = Adjuvant",
+  "vaccine.chemokine_gradient.name = Chemokine Gradient",
+  "vaccine.memory_serum.name = Memory Serum",
+  "zone.edema.name = Edema",
+  "zone.fever_zone.name = Fever Zone",
 ]
 `;
 
 exports[`T-0.4.5 · локализация RU/EN > наборы ключей ru и en совпадают: значения обоих словарей закреплены снапшотом > ru 1`] = `
 [
+  "action.relocate.name = Перестановка",
   "behavior.choke_pause.hint = Ждут друг друга перед узким местом и прорываются группой — площадной урон у прохода",
   "behavior.path_preference.hint = Предпочитают {route_name}: там утекало больше",
   "card.T_ARMOR = Поколение {gen}: оболочка {delta_signed} — удары {tower_name} стали на {delta_pct}% слабее",
@@ -181,11 +193,21 @@ exports[`T-0.4.5 · локализация RU/EN > наборы ключей ru 
   "niche.speed.name = Бегуны",
   "tower.complement.gen = комплемента",
   "tower.complement.name = Комплемент",
+  "tower.dendritic.name = Дендритная клетка",
+  "tower.eosinophil.name = Эозинофил",
+  "tower.fibroblast.name = Фибробласт",
   "tower.macrophage.gen = макрофага",
   "tower.macrophage.name = Макрофаг",
   "tower.mast_cell.gen = тучной клетки",
   "tower.mast_cell.name = Тучная клетка",
   "tower.neutrophil.gen = нейтрофила",
   "tower.neutrophil.name = Нейтрофил",
+  "tower.nk_cell.name = NK-клетка",
+  "upgrade.b_cell.a1.name = Аффинное созревание",
+  "vaccine.adjuvant.name = Адъювант",
+  "vaccine.chemokine_gradient.name = Хемокиновый градиент",
+  "vaccine.memory_serum.name = Сыворотка памяти",
+  "zone.edema.name = Отёк",
+  "zone.fever_zone.name = Лихорадка",
 ]
 `;

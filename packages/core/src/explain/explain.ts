@@ -32,7 +32,7 @@ import type { Attribution, MutationCard } from '../sim/wave-spec';
 import type { Arsenal } from './attribution';
 import { attribute, counterHints } from './attribution';
 import type { Cand } from './templates';
-import { buildParams, pickTemplate } from './templates';
+import { buildParams, pickTemplate, retargetTowerIndex, zoneSpeedupTenths, zoneTowerIndex } from './templates';
 
 /** Карт на поколение — ровно три (§8.14, C6): столько же читает `composeWave` (D227). */
 const CARDS_PER_GENERATION = 3;
@@ -133,6 +133,9 @@ export function explain(
     const niche = population.niches[child];
     const gain = fitness[child].value - fitness[parent].value;
     const telemetry = telemetryOf(fitness, child);
+    // Телеметрия родителя нужна воротам: `{sec}` карты зоны — разность подушевых времён двух групп
+    // (D245), и «не ускорилась» решается до сортировки, а не в `buildParams`.
+    const parentTelemetry = telemetryOf(fitness, parent);
     const attribution = attributions[e];
     const childGenome = genomeAt(population, child);
     const parentGenome = genomeAt(population, parent);
@@ -143,7 +146,7 @@ export function explain(
       if (gene < 0) continue;
 
       const template = pickTemplate(content, gene, NO_BEHAVIOR_SEEN);
-      if (!fillable(template, attribution, telemetry, layout, biome)) continue;
+      if (!fillable(template, attribution, telemetry, parentTelemetry, layout, biome)) continue;
 
       const behavior = content.genes[gene].kind === 'behavior';
       const base = Math.trunc((gain * share[niche]) / PERMILLE);
@@ -344,26 +347,43 @@ function nicheSharesAfterSelect(population: Population, elite: Int16Array): Int3
  * требований у неё нет — ни телеметрии, ни родителя она не читает. Шаблоны, которые фаза 0 не
  * наполняет, остаются `true` и падают в `buildParams` громко: их гены заперты фазой контента, то
  * есть в живом конвейере такой карты не бывает, а молчаливый пропуск спрятал бы ошибку отбора.
+ * Исключение одно и названо решением: `T_RESIST_SIGNAL` стоит здесь рядом с `T_SPEED`, потому что
+ * ворота ускорения D245 заданы обоим шаблонам сразу, а не тому из них, который фаза 0 наполняет.
+ *
+ * Требования у шаблонов разные, и три из них называют РАЗНЫЕ башни: `T_RESIST` и `T_HP` — башню
+ * атрибуции (максимум смертей), `T_SPEED` и `T_RESIST_SIGNAL` — башню зоны (максимум
+ * `zoneTicksByTower`, D242), `T_GROUP` — башню переключений цели (максимум `retargetsByTower`,
+ * D246). Argmax по каждому массиву считает `templates.ts`, а не этот файл: вторая копия того же
+ * выбора разошлась бы с первой молча, и `buildParams` уронил бы `explain` на кандидате, который
+ * ворота пропустили.
  */
 function fillable(
   template: string,
   attribution: Attribution,
   tel: GroupTelemetry,
+  parent: GroupTelemetry,
   layout: Layout,
   biome: BiomeData,
 ): boolean {
   switch (template) {
-    // `{tower_name}` этих трёх — башня АТРИБУЦИИ, то есть максимум смертей (D242).
+    // `{tower_name}` этих двух — башня АТРИБУЦИИ, то есть максимум смертей (D242).
     case 'T_RESIST':
     case 'T_HP':
-    case 'T_GROUP':
       return attribution.tower !== undefined;
     case 'T_ROUTE':
       return attribution.route !== undefined;
-    // `{tower_name}` и `{landmark}` карты скорости — башня ЗОНЫ, максимум `zoneTicksByTower`
-    // (D242), и ищется она независимо от атрибуции.
+    // `{tower_name}` и `{landmark}` карты скорости — башня ЗОНЫ (D242), и ищется она независимо от
+    // атрибуции. Мало найти башню: строка утверждает «быстрее», поэтому шаблон требует ещё и
+    // положительной разности подушевых времён (D245) — иначе карта соврала бы о замедлившейся линии.
     case 'T_SPEED':
-      return hasPositive(tel.zoneTicksByTower, layout.towers.length);
+    case 'T_RESIST_SIGNAL': {
+      const tower = zoneTowerIndex(tel, layout);
+      return tower >= 0 && zoneSpeedupTenths(tel, parent, tower) > 0;
+    }
+    // `{tower_name}` и `{retargets}` карты группы — башня максимума `retargetsByTower` (D246), и
+    // смерти её не определяют вовсе: нулевой массив переключений шаблона не даёт.
+    case 'T_GROUP':
+      return retargetTowerIndex(tel, layout) >= 0;
     case 'T_CHOKE':
       return hasPositive(tel.chokeWaitTicksByLandmark, biome.landmarks.length);
     default:
@@ -372,10 +392,12 @@ function fillable(
 }
 
 /**
- * Есть ли в первых `limit` элементах счётчика хотя бы один положительный.
+ * Есть ли в первых `limit` элементах счётчика хотя бы один положительный. Остался один потребитель
+ * — `T_CHOKE`: остальные ворота спрашивают argmax у `templates.ts`, где он посчитан один раз.
  *
- * Обе длины в границе цикла — как в `attribute` и `zoneTower`: телеметрия приходит из `Fitness`, то
- * есть от другого вызова, и победитель за пределами расстановки назвал бы башню, которой нет.
+ * Обе длины в границе цикла — как в `attribute` и `chokeLandmark`: телеметрия приходит из
+ * `Fitness`, то есть от другого вызова, и победитель за пределами списка ориентиров биома назвал бы
+ * место, которого нет.
  */
 function hasPositive(counter: Int32Array, limit: number): boolean {
   for (let i = 0; i < counter.length && i < limit; i++) if (counter[i] > 0) return true;

@@ -47,7 +47,7 @@ import { describe, expect, it } from 'vitest';
 import enJson from '@antigen/content/i18n/en.json';
 import ruJson from '@antigen/content/i18n/ru.json';
 
-import { TEMPLATE_IDS, TEMPLATE_PLACEHOLDERS } from '../src/explain/templates';
+import { CARD_HEADER_PLACEHOLDERS, TEMPLATE_IDS, TEMPLATE_PLACEHOLDERS } from '../src/explain/templates';
 
 /** Словарь локали: плоские ключи `namespace.entity.field` → готовая строка (§14.6). */
 type Bundle = Record<string, string>;
@@ -62,10 +62,17 @@ const CARD_PREFIX = 'card.';
 const COUNTER_NAME_PREFIX = 'counter_name';
 
 /**
- * Плейсхолдеры ключей, которых таблица пятнадцати не покрывает, — эталон выписан здесь потому, что
- * в коде их нет нигде: эти строки наполняет панель карт (T-0.6.5), а не `buildParams`.
+ * Плейсхолдеры ключей, которых таблица пятнадцати не покрывает. Эталон выписан здесь для тех из
+ * них, которых в коде нет нигде: эти строки наполняет панель карт (T-0.6.5), а не `buildParams`.
  *
- * - `card.header` — «Поколение {gen} · линия „{niche_name}“»: заголовок отделён от шаблона D230.
+ * Исключение одно — заголовок. Его плейсхолдеры в коде ЕСТЬ (D244: `params` несёт плейсхолдеры
+ * шаблона и заголовка сразу), поэтому эталоном ему служит `CARD_HEADER_PLACEHOLDERS` ядра, а не
+ * список, выписанный рядом: второй список разъехался бы с первым молча, и строка заголовка просила
+ * бы у панели значение, которого `buildParams` не кладёт.
+ *
+ * - `card.header` — «Поколение {gen} · линия „{niche_name}“»: заголовок отделён от шаблона D230, но
+ *   значения обоих его плейсхолдеров кладёт ядро (D244) — имя линии считается по центроидам
+ *   предэволюционной популяции, которой у панели уже нет.
  * - `card.counter.one`/`.two` — блок «Чем ответить», собираемый из `counterHints[]` (D230); вторая
  *   контрмера названа своим именем, потому что их ровно две и они разные (D232).
  * - `behavior.<ген>.hint` — колонка «Подсказка игроку» канона C5 дословно: у `path_preference` там
@@ -78,7 +85,7 @@ const COUNTER_NAME_PREFIX = 'counter_name';
  * подстановки не ведут вовсе.
  */
 const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
-  'card.header': ['gen', 'niche_name'],
+  'card.header': CARD_HEADER_PLACEHOLDERS,
   'card.counter.one': ['counter_name', 'price'],
   'card.counter.two': ['counter_name', 'price', 'counter_name_2'],
   'behavior.path_preference.hint': ['route_name'],
@@ -209,6 +216,27 @@ describe('T-0.4.5 · локализация RU/EN', () => {
   it('плейсхолдеры card.T_ совпадают с таблицей: у ключей вне таблицы плейсхолдеры заданы эталоном', () => {
     expect(otherKeyErrors(ru)).toEqual([]);
     expect(otherKeyErrors(en)).toEqual([]);
+  });
+
+  it('плейсхолдеры card.T_ совпадают с таблицей: card.header просит ровно то, что кладёт ядро (D244)', () => {
+    // Заголовок таблицей пятнадцати не покрыт (D230), но его значения кладёт `buildParams` — у
+    // КАЖДОЙ карты, независимо от шаблона (D244). Значит у строки заголовка и у ядра один эталон:
+    // разойдись они, панель напечатала бы игроку «линия „{niche_name}“» с именем плейсхолдера
+    // вместо имени линии, а паритет ru/en этого не увидел бы — переименование симметрично.
+    for (const [language, bundle] of [
+      ['ru', ru],
+      ['en', en],
+    ] as const) {
+      expect(placeholdersOf(bundle['card.header']), `${language} card.header`).toEqual(
+        [...CARD_HEADER_PLACEHOLDERS].sort(),
+      );
+    }
+
+    // Плейсхолдер, который заголовок просит, а ядро не кладёт, роняет сверку.
+    const broken: Bundle = { ...ru, 'card.header': `${ru['card.header']} ({niche})` };
+    expect(otherKeyErrors(broken)).toEqual([
+      'у строки «card.header» плейсхолдеры «gen,niche,niche_name» против эталона «gen,niche_name»',
+    ]);
   });
 
   it('плейсхолдеры card.T_ совпадают с таблицей: переименованный {price} в card.counter.one роняет сверку', () => {

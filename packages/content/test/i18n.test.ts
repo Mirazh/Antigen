@@ -13,9 +13,9 @@
  * 1. **Инвентарь** — какие ключи обязаны существовать. Он выведен из данных, а не выписан второй
  *    копией: id башен и генов приходят из `data/towers.json` и `data/genes.json`, ориентиры — из
  *    `landmarks` биомов, типы урона — из перечисления `schema/tower.schema.json`, шаблоны карт — из
- *    поля `gene.template`. Руками выписан только тот хвост, которого в данных нет вовсе, и каждая
- *    его строка объяснена ниже. Сравнение строгое в обе стороны: пропавший ключ и лишний ключ вне
- *    инвентаря падают одинаково.
+ *    поля `gene.template`, имена контрмер — из `requiresAny` генов прототипа (D243). Руками выписан
+ *    только тот хвост, которого в данных нет вовсе, и каждая его строка объяснена ниже. Сравнение
+ *    строгое в обе стороны: пропавший ключ и лишний ключ вне инвентаря падают одинаково.
  * 2. **Формы** — падежные ключи D239: в `ru.json` формы одной сущности обязаны различаться (кроме
  *    единственной пары, которой русский язык разрешает совпадение), в `en.json` — наоборот,
  *    повторять `.name` (D240).
@@ -63,6 +63,7 @@ interface GeneRow {
   prototype: boolean;
   phenotypeFeature: boolean;
   template: string;
+  requiresAny: string[];
 }
 
 interface BiomeRow {
@@ -107,6 +108,13 @@ const LANDMARK_FORMS: readonly string[] = ['name', 'gen', 'ins', 'acc'];
 const NICHE_FORMS: readonly string[] = ['name'];
 /** `behavior.<ген>.hint` — не падеж, а колонка «Подсказка игроку» канона C5 (D128, D166). */
 const BEHAVIOR_FORMS: readonly string[] = ['hint'];
+/**
+ * У имени контрмеры падежных форм нет (D243): подстановка идёт только в `{counter_name}` и
+ * `{counter_name_2}` ключей `card.counter.one` и `card.counter.two`, где имя стоит именительным.
+ * Четыре башни прототипа получают `.gen` не как контрмеры, а как `{tower_name}` шаблонов §8.14, и
+ * формы двух групп складываются: пространство ключей у сущности одно.
+ */
+const COUNTER_FORMS: readonly string[] = ['name'];
 
 /**
  * Единственная пара форм, которой русский язык разрешает совпадение: винительный неодушевлённого
@@ -182,21 +190,73 @@ function templateIds(): string[] {
   return [...new Set([...named, ...TEMPLATES_OUTSIDE_GENES])].sort();
 }
 
+/**
+ * Контрмеры, которые `counterHints` способен назвать в фазе 0, — объединение `requiresAny` восьми
+ * генов прототипа (D243): пятнадцать id, из них восемь башен, три вакцины, одно улучшение, одно
+ * действие и две зоны.
+ *
+ * Выводится ИЗ ДАННЫХ, а не выписывается списком, и это требование самого решения: `counterHints`
+ * берёт id из колонки C5 своего гена и расстановкой не ограничен — ген открывается контрмерой,
+ * которой в расстановке может не быть вовсе. Список руками разошёлся бы с `genes.json` на первом
+ * же новом гене, а инвентарь роняет сверку на ключе вне себя, то есть дописать строку позже было
+ * бы нельзя, не тронув тест.
+ */
+function counterIds(): string[] {
+  const ids: string[] = [];
+  for (const gene of prototypeGenes()) {
+    for (const id of gene.requiresAny) ids.push(id);
+  }
+  return [...new Set(ids)].sort();
+}
+
+/**
+ * Пространство ключей контрмеры: `tower:mast_cell` → `tower.mast_cell`, `upgrade:b_cell.a1` →
+ * `upgrade.b_cell.a1` (D243, §14.6).
+ *
+ * `biopsy` идёт без префикса (C5, §7.3) и контрмерой прототипного гена в фазе 0 не бывает; появись
+ * он здесь — инвентарь обязан упасть, а не угадать пространство за данные.
+ */
+function counterPrefix(id: string): string {
+  const colon = id.indexOf(':');
+  if (colon < 0) throw new Error(`инвентарь: у контрмеры «${id}» нет пространства id (D37, D243)`);
+  return `${id.slice(0, colon)}.${id.slice(colon + 1)}`;
+}
+
 /** Пространство ключей одной сущности: общий префикс и список полей (§14.6). */
 interface KeyGroup {
   prefix: string;
   forms: readonly string[];
 }
 
-/** Все сущности, у которых есть строки, — выведены из данных и схем, в стабильном порядке. */
+/**
+ * Все сущности, у которых есть строки, — выведены из данных и схем, в стабильном порядке.
+ *
+ * Пространства двух групп пересекаются: четыре башни прототипа стоят и в расстановке (`{tower_name}`
+ * с родительным падежом), и в колонке контрмер (`{counter_name}` именительным). Формы такой
+ * сущности СКЛАДЫВАЮТСЯ — `add` дописывает недостающие к уже заведённой группе, — потому что ключи
+ * у неё одни: две записи с одним префиксом дали бы по две строки отчёта на каждом расхождении.
+ */
 function keyGroups(): KeyGroup[] {
   const groups: KeyGroup[] = [];
-  for (const tower of prototypeTowers()) groups.push({ prefix: `tower.${tower}`, forms: TOWER_FORMS });
-  for (const gene of prototypeGenes()) groups.push({ prefix: `gene.${entityOf(gene.id)}`, forms: GENE_FORMS });
-  for (const type of damageTypes()) groups.push({ prefix: `damage.${type}`, forms: DAMAGE_FORMS });
-  for (const landmark of landmarkIds()) groups.push({ prefix: `landmark.${landmark}`, forms: LANDMARK_FORMS });
-  for (const trait of nicheTraits()) groups.push({ prefix: `niche.${trait}`, forms: NICHE_FORMS });
-  for (const gene of behaviorGenes()) groups.push({ prefix: `behavior.${gene}`, forms: BEHAVIOR_FORMS });
+  const add = (prefix: string, forms: readonly string[]): void => {
+    let at = -1;
+    for (let i = 0; i < groups.length; i++) if (groups[i].prefix === prefix) at = i;
+    if (at < 0) {
+      groups.push({ prefix, forms: [...forms] });
+      return;
+    }
+    const merged = [...groups[at].forms];
+    for (const form of forms) if (!merged.includes(form)) merged.push(form);
+    groups[at] = { prefix, forms: merged };
+  };
+
+  for (const tower of prototypeTowers()) add(`tower.${tower}`, TOWER_FORMS);
+  for (const id of counterIds()) add(counterPrefix(id), COUNTER_FORMS);
+  for (const gene of prototypeGenes()) add(`gene.${entityOf(gene.id)}`, GENE_FORMS);
+  for (const type of damageTypes()) add(`damage.${type}`, DAMAGE_FORMS);
+  for (const landmark of landmarkIds()) add(`landmark.${landmark}`, LANDMARK_FORMS);
+  for (const trait of nicheTraits()) add(`niche.${trait}`, NICHE_FORMS);
+  for (const gene of behaviorGenes()) add(`behavior.${gene}`, BEHAVIOR_FORMS);
   return groups;
 }
 
@@ -397,8 +457,29 @@ describe('T-0.4.5 · локализация RU/EN', () => {
   });
 
   it('наборы ключей ru и en совпадают: ключ вне инвентаря роняет сверку', () => {
-    const extra: Bundle = { ...ru, 'tower.nk_cell.name': 'NK-клетка' };
-    expect(inventoryErrors(extra)).toEqual(['ключ «tower.nk_cell.name» не назван инвентарём']);
+    // Т-киллер не стоит ни в расстановке прототипа, ни в `requiresAny` ни одного гена фазы 0, то
+    // есть назвать его `counterHints` не может ничем: перевода у него в фазе 0 нет и быть не должно.
+    const extra: Bundle = { ...ru, 'tower.t_killer.name': 'Т-киллер' };
+    expect(inventoryErrors(extra)).toEqual(['ключ «tower.t_killer.name» не назван инвентарём']);
+  });
+
+  it('наборы ключей ru и en совпадают: имя есть у каждой контрмеры, которую называет фаза 0 (D243)', () => {
+    // Пятнадцать id объединения `requiresAny` — восемь башен, три вакцины, одно улучшение, одно
+    // действие, две зоны (D243). Число выписано намеренно: без него «все контрмеры» удержалось бы и
+    // на пустом объединении, то есть на потерянном поле `requiresAny`.
+    const ids = counterIds();
+    expect(ids).toHaveLength(15);
+    for (const id of ids) {
+      const key = `${counterPrefix(id)}.name`;
+      expect(ru[key], `RU-имя контрмеры «${id}»`).toBeTypeOf('string');
+      expect(en[key], `EN-имя контрмеры «${id}»`).toBeTypeOf('string');
+    }
+    // И обратная сторона: имя ровно одной из них, пропавшее из ОБОИХ словарей, роняет инвентарь —
+    // паритет такого не видит вовсе. Без вывода группы из данных здесь пришлось бы править список
+    // руками, и блок «Чем ответить» напечатал бы игроку сырой id.
+    const victim = 'action.relocate.name';
+    expect(parityErrors(without(ru, victim), without(en, victim))).toEqual([]);
+    expect(inventoryErrors(without(ru, victim))).toEqual([`ключа «${victim}» нет в словаре`]);
   });
 
   it('наборы ключей ru и en совпадают: падежные формы ru различны, а en повторяет .name', () => {

@@ -8,6 +8,11 @@
  * «Поколение {gen} · линия „{niche_name}“» и блок «Чем ответить» панель собирает сама из
  * `MutationCard.niche` и `counterHints[]`, поэтому плейсхолдера `{counter}` не существует.
  *
+ * **Значения заголовка при этом кладёт ядро** (D244): панель собирает заголовок из полей карты, а
+ * имя линии из номера ниши не выводится — его считает `nicheName` по центроидам ПРЕДЭВОЛЮЦИОННОЙ
+ * популяции, которой у панели уже нет. Отсюда `CARD_HEADER_PLACEHOLDERS`: `params` несёт
+ * плейсхолдеры шаблона И заголовка, и `niche_name` есть у каждой карты.
+ *
  * **Дробей ядро не выпускает.** Доли — целые проценты через единственное округление `roundHalfUp`
  * (D127, D81), `{sec}` — целые десятые доли секунды (D236), а деление на десять и разделитель
  * дробной части принадлежат `t()` с его `Intl.NumberFormat`. Знак `{delta_signed}` тоже ставит
@@ -102,6 +107,25 @@ export const TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
 };
 
 /**
+ * Плейсхолдеры ЗАГОЛОВКА карты — ключа `card.header` «Поколение {gen} · линия „{niche_name}“».
+ *
+ * Таблицей пятнадцати они не покрыты и покрыты быть не могут: заголовок отделён от шаблона D230, и
+ * `card.header` — отдельный ключ i18n со своей строкой. Но `params` несёт плейсхолдеры ШАБЛОНА И
+ * ЗАГОЛОВКА сразу (D244), поэтому список живёт рядом с таблицей: `buildParams` обязан вернуть
+ * объединение двух наборов, а сверка «ключи `params` против `TEMPLATE_PLACEHOLDERS`» обязана
+ * различать эти два источника, а не считать `niche_name` лишним.
+ *
+ * Почему имя кладёт ядро, а не панель: `MutationCard.niche` несёт НОМЕР ниши, а имя считает
+ * `nicheName` по центроидам предэволюционной популяции — той, которой у панели уже нет (карта
+ * живёт дольше популяции: она уходит в состав волны, в снапшот реплея и в отчёт).
+ *
+ * `{gen}` стоит здесь же, хотя его несут и четырнадцать шаблонов из пятнадцати: его просит СВОИМ
+ * ключом заголовок, и из таблицы шаблонов эта обязанность не следует — `T_CHAMPION` единственный
+ * написан без `{gen}`.
+ */
+export const CARD_HEADER_PLACEHOLDERS: readonly string[] = ['gen', 'niche_name'];
+
+/**
  * Кандидат карты — запись псевдокода §8.17 (`{ e, child, parent, gene, gain, score, behavior,
  * niche }`) плюс два поля, без которых `buildParams` неисполним.
  *
@@ -178,10 +202,11 @@ export function pickTemplate(content: ContentIndex, gene: number, seenBehaviors:
  * `{choke_name}`) уходят id с префиксом `landmark:` (D37, D128), потому что в контенте они лежат
  * голыми.
  *
- * **Карта называет ДВЕ разные башни, и путать их нельзя** (D242). `{tower_name}` шаблонов
- * `T_RESIST`, `T_HP` и `T_GROUP` — башня атрибуции, то есть максимум СМЕРТЕЙ; `{tower_name}` и
- * `{landmark}` шаблона `T_SPEED` — башня зоны, то есть максимум `zoneTicksByTower`. Совпадают они
- * только случайно: замедляет одна башня, убивает другая.
+ * **Карта называет ТРИ разные башни, и путать их нельзя** (D242, D246). `{tower_name}` шаблонов
+ * `T_RESIST` и `T_HP` — башня атрибуции, то есть максимум СМЕРТЕЙ; `{tower_name}` и `{landmark}`
+ * шаблона `T_SPEED` — башня зоны, то есть максимум `zoneTicksByTower`; `{tower_name}` и
+ * `{retargets}` шаблона `T_GROUP` — башня максимума `retargetsByTower`. Совпадают они только
+ * случайно: замедляет одна башня, убивает другая, а цель чаще всего переключает третья.
  *
  * **Плейсхолдер, которому нет данных, роняет вызов.** D234 говорит: нет положительного элемента —
  * нет поля атрибуции, и шаблон, который его требует, не выбирается. Значит вызов `buildParams` на
@@ -192,6 +217,13 @@ export function pickTemplate(content: ContentIndex, gene: number, seenBehaviors:
  * `T_RESIST_SIGNAL` и `T_FEAR` ждут T-1.9, `T_BEHAVIOR_NEW`, `T_BEHAVIOR_MORE` и `T_DECOY` —
  * T-2.6, `T_CHAMPION` в фазе 0 не выпускается вовсе (D149). Их гены заперты фазой контента, то
  * есть в живом конвейере такой карты не бывает; пустой набор вместо отказа дал бы карту без текста.
+ *
+ * **Двум из восьми отказ предписан отдельно и бессрочно** (D248). `T_STAT` и `T_BEHAVIOR_MORE`
+ * несут `{attribution}` — последний фразовый плейсхолдер, — и значение ему ядро не собирает
+ * НИКОГДА: собранная фраза в значении ключа запрещена §14.6, а пара id в одном значении — D128.
+ * Варианты `{attribution}` расписаны каноном C6 по генам фаз 1 и 2, и разложить их на отдельные
+ * плейсхолдеры обязаны T-1.9 и T-2.6 — в тот же день, когда шаблоны получат свои параметры. До
+ * разложения оба падают здесь, в ветке `default`, и это часть решения, а не недоделка.
  *
  * @param cand кандидат с уже выбранным шаблоном и дельтой
  * @param population популяция ДО `evolve`: `{gen}` равен `generation + 1` (§8.2, §8.4)
@@ -213,14 +245,17 @@ export function buildParams(
     throw new RangeError(`buildParams: шаблона «${cand.template}» нет в таблице пятнадцати (§8.14)`);
   }
 
-  // Поколение карты: `explain` работает ДО `evolve`, а карта показывается в `build` следующей
-  // волны, то есть объясняет переход «поколение N → N+1» (§8.2, §8.4, §9.3).
-  const gen = population.generation + 1;
+  // Плейсхолдеры ЗАГОЛОВКА — у каждой карты, независимо от шаблона (D244). Поколение: `explain`
+  // работает ДО `evolve`, а карта показывается в `build` следующей волны, то есть объясняет переход
+  // «поколение N → N+1» (§8.2, §8.4, §9.3). Имя линии считается здесь, пока предэволюционная
+  // популяция ещё на руках: панели её не достаётся.
+  const header = { gen: population.generation + 1, niche_name: nicheName(population, content, cand.niche) };
 
   // Карта закрепления не читает ни телеметрии, ни родителя: гену не с чем сравниваться — он не
-  // менялся (D125, D237).
+  // менялся (D125, D237). Имя линии у неё стоит и в самой строке шаблона, и это один и тот же
+  // ключ: второго значения `niche_name` не бывает.
   if (cand.template === 'T_CONSOLIDATE') {
-    return { gen, niche_name: nicheName(population, content, cand.niche), gene_name: geneName(content, cand.gene) };
+    return { ...header, gene_name: geneName(content, cand.gene) };
   }
 
   const child = telemetryOf(fitness, cand.child, 'потомка');
@@ -230,7 +265,7 @@ export function buildParams(
     case 'T_RESIST': {
       const tower = attributedTower(child, attribution, layout, cand.template);
       return {
-        gen,
+        ...header,
         gene_name: geneName(content, cand.gene),
         value_pct: display(content, cand.gene, childGenome[cand.gene]),
         damage_type_ru: damageTypeOf(content, cand.gene),
@@ -248,23 +283,22 @@ export function buildParams(
       const tower = zoneTower(child, layout, cand.template);
       const parent = telemetryOf(fitness, cand.parent, 'родителя');
       return {
-        gen,
+        ...header,
         delta_signed: display(content, cand.gene, cand.delta),
         // «Зону {tower_name} у {landmark}» — два имени и два id (D242): слова «зону … у …»
         // принадлежат строке шаблона, потому что §14.6 отдаёт порядок слов ей, а не ядру.
         tower_name: layout.towers[tower].type,
         landmark: landmarkId(nearestLandmark(biome, layout.towers[tower].x, layout.towers[tower].y)),
-        // Разница `zoneTicksByTower` до/после (§8.14, D33): линия стала быстрее — значит провела в
-        // зоне меньше тиков, и числитель считается от родителя к потомку. Знаменатель — `count`
-        // ПОТОМКА: формула D33 несёт один `count`, а карта объясняет потомка, и его же телеметрия
-        // стоит во всех остальных плейсхолдерах карты.
-        sec: secTenths(parent.zoneTicksByTower[tower] - child.zoneTicksByTower[tower], child.count),
+        // Разность ПОДУШЕВЫХ времён в зоне, от родителя к потомку (D245): каждая сторона делится на
+        // `count` СВОЕЙ группы, потому что группы родителя и потомка разного размера штатно —
+        // `group_size` мутирует, и цена генома у потомка другая.
+        sec: speedup(child, parent, tower, cand.template),
       };
     }
     case 'T_HP': {
       const tower = attributedTower(child, attribution, layout, cand.template);
       return {
-        gen,
+        ...header,
         delta_signed: display(content, cand.gene, cand.delta),
         // Попадания, а не выстрелы: у AoE и снарядов они различаются (C6).
         survive_share: pct(permilleOf(child.hitByTowerSurvived[tower], child.hitsByTower[tower])),
@@ -277,7 +311,7 @@ export function buildParams(
         throw new Error(`buildParams: шаблон «${cand.template}» требует маршрут, а атрибуция его не назвала (D234)`);
       }
       return {
-        gen,
+        ...header,
         route_name: landmarkId(routeLandmark(biome, route)),
         // Доля СВОЕГО массива, а не `attribution.share`: при определённой башне доля атрибуции —
         // это доля смертей, и она уехала бы в карту под словом «утекало» (D241).
@@ -287,15 +321,17 @@ export function buildParams(
     case 'T_CHOKE': {
       const landmark = chokeLandmark(child, biome, cand.template);
       return {
-        gen,
+        ...header,
         choke_name: landmarkId(biome.landmarks[landmark].id),
         sec: secTenths(child.chokeWaitTicksByLandmark[landmark], child.count),
       };
     }
     case 'T_GROUP': {
-      const tower = attributedTower(child, attribution, layout, cand.template);
+      // Башня ПЕРЕКЛЮЧЕНИЙ, а не атрибуции (D246): «переключений цели у {tower_name}: {retargets}»
+      // — одно придаточное об одной башне, и это та, чьё число карта печатает.
+      const tower = retargetTower(child, layout, cand.template);
       return {
-        gen,
+        ...header,
         // Размер группы — целочисленный ген, и печатается как есть (D238).
         n: display(content, cand.gene, childGenome[cand.gene]),
         tower_name: layout.towers[tower].type,
@@ -345,28 +381,81 @@ function sumOf(values: Int32Array): number {
 }
 
 /**
- * Тики в целые десятые доли секунды: `secTenths(ticks, count) = roundHalfUp(trunc(ticks × 500 /
- * count))` (D236), то есть `ticks / (20 × count)` секунд, выраженные десятыми.
+ * Тики ОДНОЙ группы в целые десятые доли секунды: `secTenths(ticks, count) = roundHalfUp(trunc(ticks
+ * × 500 / count))` (D236), то есть `ticks / (20 × count)` секунд, выраженные десятыми.
  *
  * Знаменатель — `20 × telemetry.count` и ни разу не `× seeds` (D236 уточняет D33): телеметрия
  * суммируется по сидам вместе с `count` (D173), и множитель сидов делил бы на них дважды — замер
  * D236 показал, что 25 значений из 27 напечатались бы тогда нулём.
  *
- * Ненулевой числитель не вправе напечататься нулём: карта, уже сказавшая «быстрее», называет
+ * Ненулевой числитель не вправе напечататься нулём: карта, уже сказавшая «ждут», называет
  * наименьшее, что умеет, — 0.1 с (D236). Отсюда `max(1, …)` при ненулевом числителе и ровный ноль
- * при нулевом. Правило применяется дословно и к отрицательному числителю — он тоже отличен от
- * нуля: у `{sec}` знака нет ни в одном шаблоне («на {sec} с быстрее», «на {sec} с меньше»), и
- * минус в этом месте карта прочитала бы как ускорение наоборот.
+ * при нулевом.
+ *
+ * Разностей эта функция не считает: `{sec}` шаблонов `T_SPEED` и `T_RESIST_SIGNAL` — разность
+ * ПОДУШЕВЫХ времён двух групп (D245), и живёт она в `zoneSpeedupTenths`. Здесь остался `T_CHOKE`,
+ * у которого группа одна и вычитать не из чего.
  *
  * Второго деления (на десять) здесь нет и не будет: §17.2 не выпускает дробей из ядра, печатает
  * их `t()` через `Intl.NumberFormat` с одним знаком после запятой (D236).
  */
 function secTenths(ticks: number, count: number): number {
-  if (count <= 0) {
-    throw new RangeError(`buildParams: {sec} при count = ${count} не определён (D236: знаменатель 20 × count)`);
-  }
+  requireCount(count, 'группы');
   if (ticks === 0) return 0;
   return Math.max(1, roundHalfUp(Math.trunc((ticks * TENTHS_PER_TICK_MILLI) / count)));
+}
+
+/**
+ * Насколько линия стала быстрее в зоне башни `tower`, целые десятые доли секунды (D245).
+ *
+ * Считается разность ПОДУШЕВЫХ времён, а не подушевая разность сумм: `roundHalfUp(trunc(parent ×
+ * 500 / parent.count) − trunc(child × 500 / child.count))`, каждая сторона делится на `count` своей
+ * группы. Размеры групп расходятся штатно — замер D245 на фикстуре дня 4 нашёл 7 записей элиты из
+ * 16, где `count` потомка и родителя различаются вдвое-втрое (12 против 24, 40 против 24), потому
+ * что `group_size` мутирует и цена генома у потомка другая. Деление разности сумм на один `count`
+ * на таких записях врёт систематически: при равном подушевом времени и вдвое меньшей группе
+ * потомка разность сумм равна половине родительской суммы, то есть карта печатает ускорение там,
+ * где линия не ускорилась ни на тик.
+ *
+ * **Ноль означает «шаблон не выбирается»**, а не «ускорение нулевое». Строка шаблона утверждает
+ * «быстрее», значит её условие — ускорение (D245 в редакции D234): неположительная разность карты
+ * не даёт вовсе, и `max(1, …)` D236 применяется только к положительной — правило написано против
+ * нуля, а не против отрицательного числа. Иначе карта сказала бы «на 0.1 с быстрее» про линию,
+ * которая стала МЕДЛЕННЕЕ, и противоречила бы собственному `{delta_signed}` со знаком минус.
+ *
+ * Нулевой `count` даёт тот же ноль: у группы из нуля существ подушевого времени нет. Отказ по D236
+ * ставит `buildParams` (`speedup`) — ворота `fillable` падать не вправе.
+ *
+ * Экспортируется ради этих ворот: `explain` (T-0.4.4) отбраковывает кандидата ДО сортировки, и
+ * второй счёт той же разности в `explain.ts` разошёлся бы с этим молча.
+ */
+export function zoneSpeedupTenths(child: GroupTelemetry, parent: GroupTelemetry, tower: number): number {
+  if (child.count <= 0 || parent.count <= 0) return 0;
+  const raw =
+    Math.trunc((parent.zoneTicksByTower[tower] * TENTHS_PER_TICK_MILLI) / parent.count) -
+    Math.trunc((child.zoneTicksByTower[tower] * TENTHS_PER_TICK_MILLI) / child.count);
+  if (raw <= 0) return 0;
+  return Math.max(1, roundHalfUp(raw));
+}
+
+/** `{sec}` карты зоны с отказами вместо нуля: вызов на невыбираемом шаблоне — ошибка отбора. */
+function speedup(child: GroupTelemetry, parent: GroupTelemetry, tower: number, template: string): number {
+  requireCount(child.count, 'потомка');
+  requireCount(parent.count, 'родителя');
+  const tenths = zoneSpeedupTenths(child, parent, tower);
+  if (tenths <= 0) {
+    throw new Error(
+      `buildParams: шаблон «${template}» говорит «быстрее», а подушевое время линии в зоне не упало (D245)`,
+    );
+  }
+  return tenths;
+}
+
+/** Знаменатель `{sec}` — `20 × count` (D236), и на нуле он не определён. */
+function requireCount(count: number, who: string): void {
+  if (count <= 0) {
+    throw new RangeError(`buildParams: {sec} при count ${who} = ${count} не определён (D236: знаменатель 20 × count)`);
+  }
 }
 
 /**
@@ -466,18 +555,60 @@ function attributedTower(tel: GroupTelemetry, attribution: Attribution, layout: 
  * Нулевой массив башни не даёт (D234 в редакции D242): argmax по нулям вернул бы индекс 0 — башню,
  * под которой линия не провела ни тика, — и карта назвала бы игроку чужую зону. Шаблон, которому
  * башни не нашлось, не выбирается, и вызов на нём — ошибка отбора кандидатов.
+ *
+ * Экспортируется `zoneTowerIndex` — та же функция без отказа: её зовут ворота `fillable` в
+ * `explain` (T-0.4.4), а второй argmax по тому же массиву разошёлся бы с этим молча.
  */
+export function zoneTowerIndex(tel: GroupTelemetry, layout: Layout): number {
+  return argmaxByTower(tel.zoneTicksByTower, layout);
+}
+
 function zoneTower(tel: GroupTelemetry, layout: Layout, template: string): number {
-  const ticks = tel.zoneTicksByTower;
-  let best = -1;
-  // Обе длины в условии — как в `attribute`: телеметрия приходит из `Fitness`, то есть от другого
-  // вызова, и победитель без башни дал бы `layout.towers[i].type` из воздуха.
-  for (let i = 0; i < ticks.length && i < layout.towers.length; i++) {
-    // Сравнение строгое: при равенстве остаётся меньший индекс (§17.2 требует вторичного ключа).
-    if (ticks[i] > 0 && (best < 0 || ticks[i] > ticks[best])) best = i;
-  }
+  const best = zoneTowerIndex(tel, layout);
   if (best < 0) {
     throw new Error(`buildParams: шаблон «${template}» требует башню зоны, а zoneTicksByTower пуст (D234, D242)`);
+  }
+  return best;
+}
+
+/**
+ * Позиция башни, чьи ПЕРЕКЛЮЧЕНИЯ ЦЕЛИ называет карта `T_GROUP`, — argmax `retargetsByTower` с
+ * тай-брейком по меньшему индексу (D246).
+ *
+ * Это ТРЕТЬЯ башня карты, и она не атрибутированная: §8.14 читается «идут группами по {n} —
+ * переключений цели у {tower_name}: {retargets}», то есть имя и число стоят в одном придаточном и
+ * об одной башне. Замер D246 на фикстуре дня 4: у 4 записей элиты из 16 argmax `retargetsByTower` и
+ * максимум смертей — разные башни, и у записи 15 атрибутированная башня имеет 7 переключений при
+ * максимуме 21, то есть карта назвала бы не ту башню и занизила число втрое.
+ *
+ * Нулевой массив башни не даёт (D234): argmax по нулям вернул бы индекс 0 — башню, которая цель не
+ * переключала ни разу. Шаблон, которому башни не нашлось, не выбирается.
+ */
+export function retargetTowerIndex(tel: GroupTelemetry, layout: Layout): number {
+  return argmaxByTower(tel.retargetsByTower, layout);
+}
+
+function retargetTower(tel: GroupTelemetry, layout: Layout, template: string): number {
+  const best = retargetTowerIndex(tel, layout);
+  if (best < 0) {
+    throw new Error(
+      `buildParams: шаблон «${template}» требует башню переключений, а retargetsByTower пуст (D234, D246)`,
+    );
+  }
+  return best;
+}
+
+/**
+ * Argmax счётчика по башням расстановки; `−1` — положительного элемента нет (D234).
+ *
+ * Обе длины в границе цикла — как в `attribute`: телеметрия приходит из `Fitness`, то есть от
+ * другого вызова, и победитель за пределами расстановки дал бы `layout.towers[i].type` из воздуха.
+ * Сравнение строгое: при равенстве остаётся меньший индекс (§17.2 требует вторичного ключа).
+ */
+function argmaxByTower(counter: Int32Array, layout: Layout): number {
+  let best = -1;
+  for (let i = 0; i < counter.length && i < layout.towers.length; i++) {
+    if (counter[i] > 0 && (best < 0 || counter[i] > counter[best])) best = i;
   }
   return best;
 }

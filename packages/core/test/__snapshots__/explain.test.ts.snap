@@ -29,6 +29,7 @@ exports[`T-0.4.4 · explain: три карты, закрепление, снап
     "params": {
       "gen": 2,
       "leak_share": 100,
+      "niche_name": "niche:generic",
       "route_name": "landmark:south_channel",
     },
     "template": "T_ROUTE",
@@ -61,6 +62,7 @@ exports[`T-0.4.4 · explain: три карты, закрепление, снап
     "params": {
       "delta_signed": -50,
       "gen": 2,
+      "niche_name": "niche:generic",
       "survive_share": 0,
       "tower_name": "tower:macrophage",
     },
@@ -97,6 +99,7 @@ exports[`T-0.4.4 · explain: три карты, закрепление, снап
       "gen": 2,
       "gene_name": "gene:resist_enzymatic",
       "landmark": "landmark:north_channel",
+      "niche_name": "niche:generic",
       "tower_name": "tower:macrophage",
       "value_pct": 0,
     },

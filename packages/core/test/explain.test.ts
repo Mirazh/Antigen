@@ -50,7 +50,13 @@ import { loadContent } from '../src/content/index';
 import type { Arsenal } from '../src/explain/attribution';
 import { attribute, counterHints, nearestLandmark, nicheName } from '../src/explain/attribution';
 import type { Cand } from '../src/explain/templates';
-import { buildParams, pickTemplate, TEMPLATE_IDS, TEMPLATE_PLACEHOLDERS } from '../src/explain/templates';
+import {
+  buildParams,
+  CARD_HEADER_PLACEHOLDERS,
+  pickTemplate,
+  TEMPLATE_IDS,
+  TEMPLATE_PLACEHOLDERS,
+} from '../src/explain/templates';
 import { consolidation, explain } from '../src/explain/explain';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import { evalBiomass, evalMaxCost, evalSeeds, evaluate } from '../src/evolve/evaluate';
@@ -1074,6 +1080,17 @@ const TEMPLATE_TABLE: readonly (readonly [string, readonly string[]])[] = [
 ];
 
 /**
+ * Плейсхолдеры ЗАГОЛОВКА карты — ключа `card.header` «Поколение {gen} · линия „{niche_name}“»
+ * (§14.6, D230), выписанные ЗАНОВО по документу: `CARD_HEADER_PLACEHOLDERS` в `templates.ts` и есть
+ * предмет проверки.
+ *
+ * Таблицей пятнадцати они не покрыты — заголовок отделён от шаблона D230, — но в `params` стоят у
+ * КАЖДОЙ карты (D244): панель собирает заголовок сама, а имя линии из `MutationCard.niche` не
+ * выводится, его считает `nicheName` по центроидам предэволюционной популяции.
+ */
+const HEADER_TABLE: readonly string[] = ['gen', 'niche_name'];
+
+/**
  * Восемь генов прототипа со своими шаблонами — таблица «Выбор шаблона» C6, выписанная заново.
  *
  * Две последние строки и есть грабли карточки: `path_preference` и `choke_pause` объявлены в
@@ -1126,13 +1143,18 @@ const TELEMETRY_COUNT = 24;
 /**
  * Размер группы РОДИТЕЛЯ там, где он обязан отличаться от потомкова: 48 = 12 существ × 4 сида.
  *
- * Нужен потому, что `{sec}` нормируется знаменателем `20 × count` ПОТОМКА (D236), а на равных
- * `count` подмена одной телеметрии другой ненаблюдаема; расходятся они штатно — `group_size` тоже
- * мутирует.
+ * Нужен потому, что `{sec}` карты зоны — разность ПОДУШЕВЫХ времён, и каждая сторона делится на
+ * `count` своей группы (D245): на равных `count` это правило неотличимо от прежнего «разность сумм
+ * на один `count` потомка». Расходятся группы штатно — `group_size` мутирует, и замер D245 нашёл
+ * такое расхождение у 7 записей элиты из 16.
  */
 const PARENT_COUNT = 48;
 
-/** Тиков в зоне у потомка и у родителя: разница 340 − 100 = 240 тиков (§8.14, `zoneTicksByTower`). */
+/**
+ * Тиков в зоне у потомка и у родителя (§8.14, `zoneTicksByTower`). На равных группах по 24 существа
+ * это `trunc(340 × 500 / 24)` = 7083 милли-десятых против `trunc(100 × 500 / 24)` = 2083, то есть
+ * ускорение на 5000 милли-десятых = 0,5 с (D245, D236).
+ */
 const CHILD_ZONE_TICKS = 100,
   PARENT_ZONE_TICKS = 340;
 
@@ -1309,6 +1331,20 @@ function sortedNames(names: readonly string[]): string[] {
   return [...names].sort(compareStrings);
 }
 
+/**
+ * Ключи, которые `buildParams` обязан вернуть на этом шаблоне, — объединение плейсхолдеров ШАБЛОНА
+ * и ЗАГОЛОВКА (D244).
+ *
+ * Объединение, а не сумма: `{gen}` несут и заголовок, и четырнадцать шаблонов из пятнадцати, и
+ * ключ в `params` от этого не удваивается. `{niche_name}` тот же у `T_CONSOLIDATE` и `T_CHAMPION` —
+ * значение у него одно, и второго `niche_name` у карты не бывает.
+ */
+function expectedParams(template: string): string[] {
+  const names = [...TEMPLATE_PLACEHOLDERS[template]];
+  for (const name of HEADER_TABLE) if (!names.includes(name)) names.push(name);
+  return sortedNames(names);
+}
+
 /** Сравнение по кодовым единицам: порядок сортировки не должен зависеть от локали (§17.2). */
 function compareStrings(a: string, b: string): number {
   if (a === b) return 0;
@@ -1358,6 +1394,10 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     const layout = testLayout();
     const attribution = attribute(child, layout, testBiome);
 
+    // Эталон — объединение таблицы шаблона с плейсхолдерами ЗАГОЛОВКА (D244): `params` несёт и те,
+    // и другие, потому что заголовок собирает панель, а имя линии из номера ниши не выводится.
+    // Сверка с одной таблицей шаблонов объявила бы `niche_name` лишним у тринадцати шаблонов.
+    //
     // Шесть шаблонов фазы 0 приходят своими генами, седьмой — `T_CONSOLIDATE` — геном не
     // выбирается вовсе: его ставит `consolidation` при нехватке кандидатов (D125, D227).
     for (const [name] of PROTO_TEMPLATES) {
@@ -1371,7 +1411,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
         attribution,
         layout,
       );
-      expect(sortedKeys(params), template).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS[template]));
+      expect(sortedKeys(params), template).toEqual(expectedParams(template));
     }
 
     const consolidation = paramsOf(
@@ -1382,7 +1422,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       attribution,
       layout,
     );
-    expect(sortedKeys(consolidation)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+    expect(sortedKeys(consolidation)).toEqual(expectedParams('T_CONSOLIDATE'));
 
     // Дискриминатор карты закрепления — `template`, и только он (D237). Два кандидата разводят
     // шаблон и дельту, потому что на остальной оснастке они совпадают: у всех не-закрепительных
@@ -1397,7 +1437,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       attribution,
       layout,
     );
-    expect(sortedKeys(zeroDelta)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_RESIST));
+    expect(sortedKeys(zeroDelta)).toEqual(expectedParams('T_RESIST'));
 
     // И наоборот: дельта карты закрепления равна нулю по D237, но набор плейсхолдеров держит
     // шаблон, а не она.
@@ -1409,7 +1449,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       attribution,
       layout,
     );
-    expect(sortedKeys(nonZeroConsolidation)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+    expect(sortedKeys(nonZeroConsolidation)).toEqual(expectedParams('T_CONSOLIDATE'));
   });
 
   it('Шаблоны: пятнадцать идентификаторов в порядке таблицы §8.14', () => {
@@ -1423,6 +1463,65 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     for (const [id, placeholders] of TEMPLATE_TABLE) {
       expect([...TEMPLATE_PLACEHOLDERS[id]], id).toEqual([...placeholders]);
     }
+  });
+
+  it('Шаблоны: плейсхолдеры заголовка карты — из ключа card.header (D244)', () => {
+    // Заголовок отделён от шаблона (D230), поэтому его плейсхолдеры не входят и не могут входить в
+    // таблицу пятнадцати. Но `params` их несёт, и список обязан жить в коде одним местом: вторая
+    // копия разошлась бы со строкой `card.header` молча.
+    expect([...CARD_HEADER_PLACEHOLDERS]).toEqual([...HEADER_TABLE]);
+    for (const id of TEMPLATE_IDS) {
+      expect(expectedParams(id), id).toContain('niche_name');
+    }
+  });
+
+  it('Шаблоны: имя линии стоит в params КАЖДОЙ карты, а не только у T_CONSOLIDATE (D244)', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    // Линия поднята по стойкости к огню у ВСЕХ слотов: центроид уходит от дикого типа на 1000 ‰,
+    // то есть имя у неё есть и отличается от запасного. На популяции из диких типов `niche:generic`
+    // вернулся бы и от пропущенного имени, и от посчитанного — эти два случая надо различать.
+    const fireproof = uniformPopulation(wildWith(GENE.resist_oxidative, 800));
+    expect(nicheName(fireproof, testContent, 0)).toBe('niche:resist_oxidative');
+
+    for (const [name] of PROTO_TEMPLATES) {
+      const gene = GENE[name];
+      const template = pickTemplate(testContent, gene, NO_BEHAVIOR_SEEN);
+      const params = paramsOf(candOf(gene, template, 200), fireproof, child, parent, attribution, layout);
+      // Значение — ключ i18n с префиксом пространства (D128), а не номер ниши и не готовая фраза.
+      expect(params.niche_name, template).toBe('niche:resist_oxidative');
+    }
+
+    // И у карты закрепления оно то же самое: `{niche_name}` её шаблона и `{niche_name}` заголовка —
+    // один ключ и одно значение, а не два разных имени одной линии.
+    const consolidation = paramsOf(
+      candOf(GENE.speed, 'T_CONSOLIDATE', 0),
+      fireproof,
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(consolidation.niche_name).toBe('niche:resist_oxidative');
+  });
+
+  it('Шаблоны: имя линии в params — имя СВОЕЙ ниши карты (D244)', () => {
+    // Две линии в одной популяции: ниша 0 — кинетическая стойкость на потолке, ниша 1 — ферментная.
+    // Номер ниши берётся из кандидата, и подстановка чужой строки таблицы центроидов даёт имя
+    // соседней линии — на однонишевой оснастке это неразличимо.
+    const population = twoNichePopulation(wildWith(GENE.resist_kinetic, 800), wildWith(GENE.resist_enzymatic, 800));
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    const first = { ...candOf(GENE.hp, 'T_HP', 300), niche: 0 };
+    const second = { ...candOf(GENE.hp, 'T_HP', 300), niche: 1 };
+    expect(paramsOf(first, population, child, parent, attribution, layout).niche_name).toBe('niche:resist_kinetic');
+    expect(paramsOf(second, population, child, parent, attribution, layout).niche_name).toBe('niche:resist_enzymatic');
   });
 
   it('Шаблоны: шаблон каждого гена контента входит в таблицу пятнадцати', () => {
@@ -1463,6 +1562,10 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     expect(params).toEqual({
       // Поколение популяции — первое, карта объясняет переход к второму (§8.4).
       gen: 2,
+      // Имя линии стоит в `params` КАЖДОЙ карты, а не только у закрепления (D244): заголовок
+      // «Поколение {gen} · линия „{niche_name}“» панель собирает сама, а вывести имя из номера
+      // ниши ей нечем. Линия из диких типов имени не получает — отклонение центроида ниже D115.
+      niche_name: 'niche:generic',
       gene_name: 'gene:resist_oxidative',
       // Значение гена у ПОТОМКА, 300 ‰ → 30 % (D238: `pct(x) = roundHalfUp(x × 100)`).
       value_pct: 30,
@@ -1523,20 +1626,25 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
   it('Шаблоны: карта называет башню атрибуции и её экземпляр, а не argmax по всей телеметрии', () => {
     const layout = testLayout();
     const child = cardTelemetry(CHILD_ZONE_TICKS);
-    child.retargetsByTower.set([7, 3, 0, 0]);
+    // Попадания у нейтрофила и у макрофага дают РАЗНЫЕ доли: 2 из 10 = 20 % против 3 из 4 = 75 %.
+    // На равных долях подмена колонки ненаблюдаема.
+    child.hitsByTower[1] = 10;
+    child.hitByTowerSurvived[1] = 2;
 
     // Атрибуция назвала нейтрофила; максимум смертей при этом у макрофага. Карта печатает ту
-    // башню, которую назвала атрибуция, и читает ЕЁ колонку телеметрии, а не чужую.
+    // башню, которую назвала атрибуция, и читает ЕЁ колонку телеметрии, а не чужую. Шаблон взят
+    // `T_HP`, а не `T_GROUP`: башню группы с D246 называет максимум `retargetsByTower`, и
+    // атрибуция её не определяет вовсе (отдельный тест ниже).
     const named = paramsOf(
-      candOf(GENE.group_size, 'T_GROUP', 1),
-      populationWithChild(GENE.group_size, 4),
+      candOf(GENE.hp, 'T_HP', 300),
+      populationWithChild(GENE.hp, 1300),
       child,
       cardTelemetry(PARENT_ZONE_TICKS),
       { tower: 'tower:neutrophil', share: 250 },
       layout,
     );
     expect(named.tower_name).toBe('tower:neutrophil');
-    expect(named.retargets).toBe(3);
+    expect(named.survive_share).toBe(20);
 
     // Две башни ОДНОГО типа: `Attribution` несёт тип (объявление C6), а ориентир D148 считается от
     // клетки экземпляра — того, у которого больше смертей. Северный макрофаг стоит у ряда 2,
@@ -1579,14 +1687,11 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     const speed = candOf(GENE.speed, 'T_SPEED', 150);
     const population = populationWithChild(GENE.speed, 1150);
 
-    // Разница `zoneTicksByTower` до/после — 240 тиков на 24 существа: 240 / (20 × 24) = 0,5 с,
-    // то есть 5 десятых. Множитель `seeds` в знаменателе (буквальный D33) дал бы 1 десятую.
-    //
-    // Размер группы у родителя здесь ДРУГОЙ намеренно: `group_size` — такой же ген, как остальные,
-    // и группы родителя и потомка расходятся штатно. Знаменатель — `count` ПОТОМКА (D236), потому
-    // что карта объясняет потомка; родительский дал бы 240 / (20 × 48) = 0,25 с → 3 десятых, то
-    // есть секунды чужой группы.
-    parent.count = PARENT_COUNT;
+    // Группы здесь равны (по 24 существа), и на равных группах разность подушевых времён D245
+    // совпадает с прежней подушевой разностью сумм: `trunc(340 × 500 / 24)` = 7083 милли-десятых у
+    // родителя против `trunc(100 × 500 / 24)` = 2083 у потомка, то есть 5000 милли-десятых = 0,5 с
+    // = 5 десятых. Множитель `seeds` в знаменателе (буквальный D33) дал бы 1 десятую. Случай
+    // неравных групп — предмет отдельного теста D245, здесь проверяется ЕДИНИЦА.
     const params = paramsOf(speed, population, child, parent, attribution, layout);
     expect(params.sec).toBe(5);
 
@@ -1607,29 +1712,21 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     expect(twinParams.landmark).toBe('landmark:south_channel');
     expect(twinParams.sec).toBe(5);
 
-    // Ненулевой числитель не вправе напечататься нулём: 1 тик на 24 существа — это 0,02 с, и
-    // карта, уже сказавшая «быстрее», называет наименьшее, что умеет, — 0,1 с.
+    // Положительная, но мелкая разность не вправе напечататься нулём: 1 тик на 24 существа — это
+    // 0,02 с, и карта, уже сказавшая «быстрее», называет наименьшее, что умеет, — 0,1 с (D236 в
+    // редакции D245: `max(1, …)` применяется к ПОЛОЖИТЕЛЬНОЙ разности).
     const almost = cardTelemetry(CHILD_ZONE_TICKS + 1);
     expect(paramsOf(speed, population, child, almost, attribution, layout).sec).toBe(1);
 
-    // Нулевой числитель остаётся нулём: `max(1, …)` не подменяет отсутствие разницы.
-    const same = cardTelemetry(CHILD_ZONE_TICKS);
-    expect(paramsOf(speed, population, child, same, attribution, layout).sec).toBe(0);
-
-    // Отрицательный числитель — такой же ненулевой: линия провела в зоне БОЛЬШЕ родителя, то есть
-    // 100 − 101 = −1 тик. Знака у `{sec}` нет ни в одном шаблоне, и минус карта прочитала бы как
-    // ускорение наоборот, поэтому правило D236 действует дословно и здесь: 0,1 с, а не 0 с.
-    const slower = cardTelemetry(CHILD_ZONE_TICKS + 1);
-    expect(paramsOf(speed, population, slower, child, attribution, layout).sec).toBe(1);
-
-    // Округление, а не усечение (D236, D81 — одна функция округления на всё ядро): 72 тика на 24
-    // существа — это `trunc(72 × 500 / 24)` = 1500 милли-десятых, ровно половина десятой, и она
-    // уходит ВВЕРХ — 2 десятых. Усечение напечатало бы 0,1 с вместо 0,2 с.
+    // Округление, а не усечение (D236, D81 — одна функция округления на всё ядро): 172 тика против
+    // 100 на 24 существа — это `trunc(86000 / 24)` = 3583 против `trunc(50000 / 24)` = 2083, то
+    // есть 1500 милли-десятых, ровно половина десятой, и она уходит ВВЕРХ — 2 десятых. Усечение
+    // напечатало бы 0,1 с вместо 0,2 с.
     const half = cardTelemetry(CHILD_ZONE_TICKS + 72);
     expect(paramsOf(speed, population, child, half, attribution, layout).sec).toBe(2);
 
-    // И с остатком: 73 тика — это `trunc(36500 / 24)` = 1520 милли-десятых, то есть те же 2
-    // десятых; усечение и здесь дало бы 1.
+    // И с остатком: 173 тика — это `trunc(86500 / 24)` = 3604, то есть 1521 милли-десятая и те же
+    // 2 десятых; усечение и здесь дало бы 1.
     const remainder = cardTelemetry(CHILD_ZONE_TICKS + 73);
     expect(paramsOf(speed, population, child, remainder, attribution, layout).sec).toBe(2);
 
@@ -1663,6 +1760,58 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       layout,
     );
     expect(tiedChoke.choke_name).toBe('landmark:north_bridge');
+  });
+
+  it('Шаблоны: {sec} карты зоны — разность ПОДУШЕВЫХ времён двух групп (D245)', () => {
+    const layout = testLayout();
+    const attribution = attribute(cardTelemetry(CHILD_ZONE_TICKS), layout, testBiome);
+    const speed = candOf(GENE.speed, 'T_SPEED', 150);
+    const population = populationWithChild(GENE.speed, 1150);
+
+    // Замер D245 на фикстуре дня 4: у 7 записей элиты из 16 `count` потомка и родителя различаются
+    // вдвое-втрое — 12 против 24 и 40 против 24. Оснастка повторяет вторую пару наоборот: 24 у
+    // потомка против 48 у родителя, то есть группы того же порядка расхождения.
+    //
+    // 340 тиков на 48 существ — `trunc(170000 / 48)` = 3541 милли-десятых на существо; 100 тиков на
+    // 24 — `trunc(50000 / 24)` = 2083. Разность 1458 → `roundHalfUp` → 1 десятая, то есть 0,1 с.
+    // Прежнее правило (разность СУММ на один `count` потомка) дало бы `trunc(240 × 500 / 24)` =
+    // 5000, то есть 0,5 с — впятеро больше, и это то самое выдуманное ускорение, против которого
+    // написано решение.
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const biggerParent = cardTelemetry(PARENT_ZONE_TICKS);
+    biggerParent.count = PARENT_COUNT;
+    expect(paramsOf(speed, population, child, biggerParent, attribution, layout).sec).toBe(1);
+
+    // Вырожденный случай того же счёта: подушевое время РАВНО (по 10 тиков на существо), а сумма у
+    // родителя вдвое больше — 480 тиков на 48 существ против 240 на 24. Линия не ускорилась ни на
+    // тик, и карты быть не должно; деление разности сумм на один `count` напечатало бы
+    // `trunc(240 × 500 / 24)` = 0,5 с.
+    const evenChild = cardTelemetry(240);
+    const evenParent = cardTelemetry(480);
+    evenParent.count = PARENT_COUNT;
+    expect(() => paramsOf(speed, population, evenChild, evenParent, attribution, layout)).toThrow(/D245/);
+
+    // Ноль разности шаблона не даёт: строка утверждает «быстрее», а карта, которой нечего сказать,
+    // не печатается вовсе (D245, механизм D234). Прежнее правило возвращало ровный ноль, то есть
+    // карту «на 0 с быстрее».
+    const same = cardTelemetry(CHILD_ZONE_TICKS);
+    expect(() => paramsOf(speed, population, child, same, attribution, layout)).toThrow(/D245/);
+
+    // Отрицательная разность — тем более: линия провела в зоне БОЛЬШЕ родителя (101 тик против
+    // 100). `max(1, …)` D236 написано против нуля, а не против минуса, и его дословное применение
+    // печатало бы «на 0,1 с быстрее» про замедлившуюся линию — в одной строке с `{delta_signed}`
+    // со знаком минус.
+    const slower = cardTelemetry(CHILD_ZONE_TICKS + 1);
+    expect(() => paramsOf(speed, population, slower, child, attribution, layout)).toThrow(/D245/);
+
+    // Группа из нуля существ подушевого времени не имеет — и у родителя тоже (D236). Проверяются
+    // обе стороны: односторонняя проверка оставила бы деление на ноль во второй.
+    const noChildCount = cardTelemetry(CHILD_ZONE_TICKS);
+    noChildCount.count = 0;
+    expect(() => paramsOf(speed, population, noChildCount, biggerParent, attribution, layout)).toThrow(/D236/);
+    const noParentCount = cardTelemetry(PARENT_ZONE_TICKS);
+    noParentCount.count = 0;
+    expect(() => paramsOf(speed, population, child, noParentCount, attribution, layout)).toThrow(/D236/);
   });
 
   it('Шаблоны: зону называют башня зоны и её ориентир, а не атрибутированная башня (D242)', () => {
@@ -1699,6 +1848,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     // «landmark:north_channel» и 48 тиков = 0,1 с, то есть три неверных значения сразу.
     expect(params).toEqual({
       gen: 2,
+      niche_name: 'niche:generic',
       delta_signed: 15,
       tower_name: 'tower:mast_cell',
       landmark: 'landmark:south_channel',
@@ -1813,7 +1963,12 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     );
 
     // 3 утечки из 6 = 500 ‰ = 50 % (D231, D127).
-    expect(params).toEqual({ gen: 2, route_name: 'landmark:south_channel', leak_share: 50 });
+    expect(params).toEqual({
+      gen: 2,
+      niche_name: 'niche:generic',
+      route_name: 'landmark:south_channel',
+      leak_share: 50,
+    });
   });
 
   it('Шаблоны: {route_name} — единственный ориентир вида route на этом теге (D233)', () => {
@@ -1898,7 +2053,13 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       attribution,
       layout,
     );
-    expect(hp).toEqual({ gen: 2, delta_signed: 30, survive_share: 75, tower_name: 'tower:macrophage' });
+    expect(hp).toEqual({
+      gen: 2,
+      niche_name: 'niche:generic',
+      delta_signed: 30,
+      survive_share: 75,
+      tower_name: 'tower:macrophage',
+    });
 
     // Нулевой знаменатель доли печатается НУЛЁМ, а не сотней (D231, §17.2: `trunc` на нуле не
     // определён, и ветка возвращает 0). Вход синтетический: в живом конвейере он недостижим —
@@ -1928,7 +2089,71 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
       attribution,
       layout,
     );
-    expect(group).toEqual({ gen: 2, n: 4, tower_name: 'tower:macrophage', retargets: 7 });
+    expect(group).toEqual({
+      gen: 2,
+      niche_name: 'niche:generic',
+      n: 4,
+      // Башня переключений цели — argmax `retargetsByTower` (D246): у оснастки он стоит в слоте 0,
+      // и с башней атрибуции здесь совпадает. Расхождение двух правил держит отдельный тест.
+      tower_name: 'tower:macrophage',
+      retargets: 7,
+    });
+  });
+
+  it('Шаблоны: T_GROUP называет башню максимума переключений цели, а не атрибутированную (D246)', () => {
+    const layout = testLayout();
+    const group = candOf(GENE.group_size, 'T_GROUP', 2);
+    const population = populationWithChild(GENE.group_size, 4);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+
+    // Числа — запись 15 элиты фикстуры `buildExplainInput(12345)` из замера D246: смерти 3/13/5
+    // отдают атрибуцию нейтрофилу, а переключений у него 7 при максимуме 21 у комплемента. Карта
+    // обязана назвать комплемент и его 21; атрибутированная башня дала бы нейтрофила и 7, то есть
+    // не ту башню и число втрое меньше.
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    child.deathsByTower.set([3, 13, 5, 0]);
+    child.retargetsByTower.set([15, 7, 21, 0]);
+    const attribution = attribute(child, layout, testBiome);
+    expect(attribution.tower).toBe('tower:neutrophil');
+
+    const params = paramsOf(group, population, child, parent, attribution, layout);
+    expect(params.tower_name).toBe('tower:complement');
+    expect(params.retargets).toBe(21);
+
+    // Имя и число — об ОДНОЙ башне: §8.14 читается «переключений цели у {tower_name}: {retargets}»,
+    // и разведи их по двум правилам — карта назовёт одну башню и напечатает колонку другой.
+    for (let i = 0; i < layout.towers.length; i++) {
+      if (layout.towers[i].type !== params.tower_name) continue;
+      expect(child.retargetsByTower[i]).toBe(params.retargets);
+    }
+
+    // Тай-брейк: равные переключения у двух башен оставляют МЕНЬШИЙ индекс (§17.2 требует
+    // вторичного ключа у любого argmax). Без этого случая строгое сравнение и нестрогое
+    // неразличимы, а разойдясь, дают на одном входе разную карту — течь детерминизма в реплей.
+    const tied = cardTelemetry(CHILD_ZONE_TICKS);
+    tied.deathsByTower.set([0, 0, 9, 0]);
+    tied.retargetsByTower.set([21, 21, 0, 0]);
+    const tiedParams = paramsOf(group, population, tied, parent, attribute(tied, layout, testBiome), layout);
+    expect(tiedParams.tower_name).toBe('tower:macrophage');
+    expect(tiedParams.retargets).toBe(21);
+
+    // Нулевой массив башни не даёт: argmax по нулям вернул бы слот 0 — башню, которая цель не
+    // переключала ни разу, — и карта напечатала бы «переключений цели у макрофага: 0». Смерти при
+    // этом есть, то есть атрибуция башню называет: ворота у `T_GROUP` теперь СВОИ (D246).
+    const noRetargets = cardTelemetry(CHILD_ZONE_TICKS);
+    noRetargets.retargetsByTower.fill(0);
+    const deathsOnly = attribute(noRetargets, layout, testBiome);
+    expect(deathsOnly.tower).toBe('tower:macrophage');
+    expect(() => paramsOf(group, population, noRetargets, parent, deathsOnly, layout)).toThrow(/D246/);
+
+    // И наоборот: смертей нет вовсе — карта группы всё равно печатается, потому что переключения
+    // цели есть. Прежнее правило требовало башню атрибуции и уронило бы вызов.
+    const noDeaths = cardTelemetry(CHILD_ZONE_TICKS);
+    noDeaths.deathsByTower.fill(0);
+    noDeaths.retargetsByTower.set([0, 0, 21, 0]);
+    const withoutTower = attribute(noDeaths, layout, testBiome);
+    expect(withoutTower.tower).toBeUndefined();
+    expect(paramsOf(group, population, noDeaths, parent, withoutTower, layout).tower_name).toBe('tower:complement');
   });
 
   it('Шаблоны: T_CONSOLIDATE несёт поколение, имя линии и имя гена', () => {
@@ -2037,8 +2262,18 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     const parent = cardTelemetry(PARENT_ZONE_TICKS);
 
     // Восемь шаблонов из пятнадцати в фазе 0 не наполняются: четыре ждут T-1.9, три — T-2.6,
-    // `T_CHAMPION` — D149. Тихий пустой набор превратил бы это в карту без текста.
-    for (const template of ['T_STAT', 'T_ARMOR', 'T_RESIST_SIGNAL', 'T_FEAR', 'T_BEHAVIOR_NEW', 'T_CHAMPION']) {
+    // `T_CHAMPION` — D149. Тихий пустой набор превратил бы это в карту без текста. Перечислены все
+    // восемь: список короче своего же счёта оставлял бы часть из них непроверенной.
+    for (const template of [
+      'T_STAT',
+      'T_ARMOR',
+      'T_RESIST_SIGNAL',
+      'T_FEAR',
+      'T_BEHAVIOR_NEW',
+      'T_BEHAVIOR_MORE',
+      'T_DECOY',
+      'T_CHAMPION',
+    ]) {
       expect(() =>
         paramsOf(
           candOf(GENE.speed, template, 100),
@@ -2062,6 +2297,60 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
         layout,
       ),
     ).toThrow(/T_NO_SUCH/);
+  });
+
+  it('Шаблоны: {attribution} ядро не собирает никогда, а его шаблоны падают (D248)', () => {
+    const child = cardTelemetry(CHILD_ZONE_TICKS);
+    const parent = cardTelemetry(PARENT_ZONE_TICKS);
+    const layout = testLayout();
+    const attribution = attribute(child, layout, testBiome);
+
+    // `{attribution}` — последний фразовый плейсхолдер: его варианты канон C6 расписывает по генам
+    // фаз 1 и 2 (`regen`, `size`, `swarm`, `camouflage`, `burrow`), то есть это заготовка ТЕКСТА
+    // будущей строки, а не значение, которое кто-то собирает. Собранная фраза в значении ключа
+    // запрещена §14.6, пара id в одном значении — D128. Разложить его на отдельные плейсхолдеры
+    // обязаны T-1.9 (`T_STAT`) и T-2.6 (`T_BEHAVIOR_MORE`), и до тех пор оба шаблона падают.
+    for (const template of ['T_STAT', 'T_BEHAVIOR_MORE']) {
+      expect([...TEMPLATE_PLACEHOLDERS[template]], template).toContain('attribution');
+      expect(
+        () =>
+          paramsOf(
+            candOf(GENE.speed, template, 100),
+            populationWithChild(GENE.speed, 1100),
+            child,
+            parent,
+            attribution,
+            layout,
+          ),
+        template,
+      ).toThrow(/фаз/);
+    }
+
+    // И ни одна карта, которую фаза 0 ВЫПУСКАЕТ, значения `attribution` не несёт: запрет — на
+    // сборку, а не на конкретные две ветки `switch`. Проверяются все семь наполняемых шаблонов
+    // разом, потому что «падает на двух» и «не собирает нигде» — разные утверждения.
+    for (const [name] of PROTO_TEMPLATES) {
+      const gene = GENE[name];
+      const template = pickTemplate(testContent, gene, NO_BEHAVIOR_SEEN);
+      const params = paramsOf(
+        candOf(gene, template, 200),
+        populationWithChild(gene, 200),
+        child,
+        parent,
+        attribution,
+        layout,
+      );
+      expect(sortedKeys(params), template).not.toContain('attribution');
+    }
+    const consolidation = paramsOf(
+      candOf(GENE.speed, 'T_CONSOLIDATE', 0),
+      populationWithChild(GENE.speed, 1000),
+      child,
+      parent,
+      attribution,
+      layout,
+    );
+    expect(sortedKeys(consolidation)).not.toContain('attribution');
   });
 });
 
@@ -2556,8 +2845,21 @@ const BEYOND_CHOKE_TICKS = 240;
 /** `choke_pause` потомка в единицах хранения: дикий тип 0, максимум 3 при `scale` = 1000 (§7.2). */
 const RAISED_CHOKE_PAUSE = 1500;
 
-/** `{sec}` карты зоны: `(340 − 100) × 500 / 24` = 5000 милли-десятых, то есть 0,5 с (D236). */
+/**
+ * `{sec}` карты зоны: `trunc(340 × 500 / 24) − trunc(100 × 500 / 24)` = 7083 − 2083 = 5000
+ * милли-десятых, то есть 0,5 с (D236 в редакции D245).
+ */
 const ZONE_CARD_SEC = 5;
+
+/**
+ * Тики зоны и размер группы потомка, у которого подушевое время в зоне РАВНО родительскому.
+ *
+ * Родитель синтетического входа несёт `cardTelemetry(340)` при группе 24, то есть 14,16 тика на
+ * существо; 170 тиков на 12 существ — ровно столько же. Разность подушевых времён нулевая, а
+ * разность СУММ — 170 тиков, и на ней прежнее правило печатало 0,7 с (D245).
+ */
+const HALVED_ZONE_TICKS = 170,
+  HALVED_COUNT = 12;
 
 /**
  * Вход, где единственный положительный `zoneTicksByTower` лежит ЗА длиной расстановки.
@@ -2733,7 +3035,7 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     const hpData = testContent.genes[GENE.hp];
     expect(cards.map((card) => card.delta)).toEqual([RAISED_HP - toStorage(hpData.default, hpData.scale), 0, 0]);
     // Плейсхолдеры закрепления — ровно три (§8.14): поколение, имя линии и имя гена.
-    expect(sortedKeys(cards[1].params)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+    expect(sortedKeys(cards[1].params)).toEqual(expectedParams('T_CONSOLIDATE'));
   });
 
   it('Карты детерминированы из телеметрии: ниш и элит не осталось — explain падает явной ошибкой', () => {
@@ -2785,6 +3087,36 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     const templates = explainSynthetic(withoutZone).map((card) => card.template);
     expect(templates).not.toContain('T_SPEED');
     expect(templates).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+  });
+
+  it('Карты детерминированы из телеметрии: линия без ускорения карты скорости не получает (D245)', () => {
+    // Тики зоны у потомка вдвое меньше родительских, но и группа вдвое меньше: подушевое время
+    // РАВНО — `trunc(170 × 500 / 12)` = 7083 милли-десятых против `trunc(340 × 500 / 24)` = 7083.
+    // Линия не ускорилась ни на тик, и карты быть не должно. Прежнее правило делило разность СУММ
+    // на один `count` потомка — `trunc(170 × 500 / 12)` = 7083, то есть 0,7 с выдуманного
+    // ускорения, — и кандидат с приростом 2000 отобрал бы карту у кандидата с приростом 200.
+    const noSpeedup = cardTelemetry(HALVED_ZONE_TICKS);
+    noSpeedup.count = HALVED_COUNT;
+    const templates = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.speed, RAISED_SPEED, CANDIDATE_NICHE, REJECTED_GAIN, noSpeedup),
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_A, SURVIVING_GAIN),
+      ]),
+    ).map((card) => card.template);
+    expect(templates).not.toContain('T_SPEED');
+    expect(templates).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+
+    // Контроль: та же оснастка с настоящим ускорением карту скорости выпускает — иначе проверка
+    // выше держалась бы и на шаблоне, отключённом целиком.
+    const withSpeedup = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.speed, RAISED_SPEED, CANDIDATE_NICHE, REJECTED_GAIN, cardTelemetry(CHILD_ZONE_TICKS)),
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_A, SURVIVING_GAIN),
+      ]),
+    );
+    expect(withSpeedup.map((card) => card.template)).toEqual(['T_SPEED', 'T_HP', 'T_CONSOLIDATE']);
+    // 340 тиков на 24 против 100 на 24 — 5000 милли-десятых, то есть 0,5 с (D245, D236).
+    expect(withSpeedup[0].params.sec).toBe(ZONE_CARD_SEC);
   });
 
   it('Карты детерминированы из телеметрии: consolidation дописывает нишу, ген и элиту в свои наборы (D227)', () => {
@@ -2839,7 +3171,7 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
       // Атрибуция карты — та же, из которой считались её плейсхолдеры: башня и маршрут фикстуры
       // определены оба (D234), доля — доля первичного поля, то есть смертей (D241).
       expect(card.attribution.share).toBeGreaterThan(0);
-      expect(sortedKeys(card.params)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS[card.template]));
+      expect(sortedKeys(card.params)).toEqual(expectedParams(card.template));
     }
   });
 
@@ -2971,11 +3303,12 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     );
     expect(withoutDeaths.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
 
-    // Башню атрибуции требует не одна стойкость: у `T_GROUP` та же башня стоит в `{tower_name}`, а
-    // её же колонку читает `{retargets}`. Строка стража у каждого шаблона своя, и снятая у одного
-    // она молчит у остальных: кандидат с нулевым `deathsByTower` прошёл бы отбор ПЕРВЫМ — его
-    // прирост в десять раз выше выжившего, — и `buildParams` уронил бы весь шаг поколения вместо
-    // того, чтобы отдать три карты.
+    // Башню атрибуции требует не одна стойкость. Строка стража у каждого шаблона своя, и снятая у
+    // одного она молчит у остальных: кандидат с нулевым `deathsByTower` прошёл бы отбор ПЕРВЫМ —
+    // его прирост в десять раз выше выжившего, — и `buildParams` уронил бы весь шаг поколения
+    // вместо того, чтобы отдать три карты. У `T_GROUP` страж с D246 СВОЙ (нулевые переключения
+    // цели, а не нулевые смерти), и проверяется он тут же: смертей нет, переключения есть — карта
+    // группы обязана пройти, а не выпасть вместе с картами атрибуции.
     const groupWithoutDeaths = explainSynthetic(
       syntheticInput([
         firstCandidate(GENE.group_size, RAISED_GROUP_SIZE, CANDIDATE_NICHE, REJECTED_GAIN, telemetryWithoutDeaths()),
@@ -2988,7 +3321,25 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
         ),
       ]),
     );
-    expect(groupWithoutDeaths.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    expect(groupWithoutDeaths.map((card) => card.template)).toEqual(['T_GROUP', 'T_ROUTE', 'T_CONSOLIDATE']);
+
+    // А без переключений цели она выпадает — и место уходит карте маршрута и закреплению, а не
+    // отказу `buildParams`.
+    const groupTelemetry = telemetryWithoutDeaths();
+    groupTelemetry.retargetsByTower.fill(0);
+    const groupWithoutRetargets = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.group_size, RAISED_GROUP_SIZE, CANDIDATE_NICHE, REJECTED_GAIN, groupTelemetry),
+        secondCandidate(
+          GENE.path_preference,
+          RAISED_PATH_PREFERENCE,
+          FILLER_NICHE_A,
+          SURVIVING_GAIN,
+          telemetryWithoutDeaths(),
+        ),
+      ]),
+    );
+    expect(groupWithoutRetargets.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
 
     // Третий шаблон той же строки — `T_HP`: «{survive_share}% попаданий от {tower_name} она
     // пережила» про башню, которая не убила никого, непечатаемо ровно так же.
