@@ -65,6 +65,7 @@ import { TARGET_PRIORITIES, targetPriorityCode } from '../../src/sim/layout';
 import { simulateWave } from '../../src/sim/simulate';
 import type { WaveSpec } from '../../src/sim/wave-spec';
 
+import { protoArsenal } from './explain-input';
 import { testBiome, testContent } from './wave';
 
 /**
@@ -474,6 +475,7 @@ export function evolutionLine(layout: Layout, seed: number, generations: number 
     const result = stepGeneration(
       testContent,
       layout,
+      protoArsenal(layout),
       population,
       prevCentroids,
       completedWave,

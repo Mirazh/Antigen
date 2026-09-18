@@ -51,6 +51,7 @@ import type { Arsenal } from '../src/explain/attribution';
 import { attribute, counterHints, nearestLandmark, nicheName } from '../src/explain/attribution';
 import type { Cand } from '../src/explain/templates';
 import { buildParams, pickTemplate, TEMPLATE_IDS, TEMPLATE_PLACEHOLDERS } from '../src/explain/templates';
+import { consolidation, explain } from '../src/explain/explain';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import { evalBiomass, evalMaxCost, evalSeeds, evaluate } from '../src/evolve/evaluate';
 import type { Fitness } from '../src/evolve/fitness';
@@ -64,7 +65,7 @@ import { stream } from '../src/rng/sfc32';
 import type { Layout } from '../src/sim/layout';
 import type { GeneName, Genome } from '../src/genome/genome';
 import { GENE, toStorage, wildTypeGenome } from '../src/genome/genome';
-import type { Attribution } from '../src/sim/wave-spec';
+import type { Attribution, MutationCard } from '../src/sim/wave-spec';
 import type { GroupTelemetry } from '../src/sim/telemetry';
 import { emptyTelemetry } from '../src/sim/telemetry';
 import { PROTO_TOWER_IDS } from '../src/sim/proto-layout';
@@ -396,6 +397,22 @@ describe('T-0.4.1 · атрибуция, имя линии, ориентир, к
     // То же у южного моста: (16, 11) — внутри его второго прямоугольника, `d²` = 0 против 4 у
     // `south_channel`.
     expect(nearestLandmark(testBiome, 16, 11)).toBe('south_bridge');
+
+    // Кламп нулём стоит на ОБЕИХ осях, а не на одной. У клетки, чей `y` лежит внутри диапазона
+    // прямоугольника, обе разности `y0 − y` и `y − y1` отрицательны, и без нуля в `max` вклад оси
+    // получился бы отрицательным, а его квадрат — положительным: «внутри» перестало бы означать
+    // ноль. Все клетки выше смещены только по y, поэтому потерю клампа по этой оси они не видят.
+    //
+    // `core_gate` — столбец 20 в рядах 2–13, и клетка (20, 5) лежит В НЁМ: `d²` = 0 против 2 у
+    // `center_chamber` (ряды 6–9 до столбца 19: `dx` = 1, `dy` = 1). Без нижнего клампа по y у
+    // ворот `dy` = `max(2 − 5, 5 − 13)` = −3, то есть `d²` = 9, и ближайшей стала бы центральная
+    // камера — карта назвала бы игроку чужое место.
+    expect(nearestLandmark(testBiome, 20, 5)).toBe('core_gate');
+    // Зеркальное положение: `x` ВНЕ прямоугольника, `y` внутри его диапазона. У клетки (19, 4) до
+    // `core_gate` `dx` = 1 и `dy` = 0, то есть `d²` = 1 против 4 у `north_channel` (ряд 2) и 4 у
+    // `center_chamber` (ряд 6). Потерянный кламп по y даёт воротам 1 + 4 = 5, и ближайшим
+    // становится `north_channel` — первый по списку из двух равных четвёрок.
+    expect(nearestLandmark(testBiome, 19, 4)).toBe('core_gate');
   });
 
   it('Атрибуция и имена: контрмера вне арсенала недоступна по причине locked (D232)', () => {
@@ -1586,14 +1603,7 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     const twin = twinLayout();
     const twinChild = twinSplitTelemetry(CHILD_ZONE_TICKS);
     const twinParent = twinSplitTelemetry(PARENT_ZONE_TICKS);
-    const twinParams = paramsOf(
-      speed,
-      population,
-      twinChild,
-      twinParent,
-      attribute(twinChild, twin, testBiome),
-      twin,
-    );
+    const twinParams = paramsOf(speed, population, twinChild, twinParent, attribute(twinChild, twin, testBiome), twin);
     expect(twinParams.landmark).toBe('landmark:south_channel');
     expect(twinParams.sec).toBe(5);
 
@@ -1890,6 +1900,25 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
     );
     expect(hp).toEqual({ gen: 2, delta_signed: 30, survive_share: 75, tower_name: 'tower:macrophage' });
 
+    // Нулевой знаменатель доли печатается НУЛЁМ, а не сотней (D231, §17.2: `trunc` на нуле не
+    // определён, и ветка возвращает 0). Вход синтетический: в живом конвейере он недостижим —
+    // `hitsByTower[t]++` и `state.killerTower[slot] = t` стоят в одной итерации `fire()`
+    // (`src/sim/step.ts`), то есть у башни, названной атрибуцией, попадание есть всегда. Кламп от
+    // этого не лишний, а тест его и держит: разведи `step.ts` эти два счётчика — и карта сказала
+    // бы «100 % попаданий от макрофага она пережила» про башню, которая не попала ни разу, то есть
+    // соврала бы против столпа P-B.
+    const withoutHits = cardTelemetry(CHILD_ZONE_TICKS);
+    withoutHits.hitsByTower[0] = 0;
+    const noHits = paramsOf(
+      candOf(GENE.hp, 'T_HP', 300),
+      populationWithChild(GENE.hp, 1300),
+      withoutHits,
+      parent,
+      attribute(withoutHits, layout, testBiome),
+      layout,
+    );
+    expect(noHits.survive_share).toBe(0);
+
     // `group_size` — целочисленный ген (`scale = 1`), и печатается как есть, без процентов (D238).
     const group = paramsOf(
       candOf(GENE.group_size, 'T_GROUP', 2),
@@ -2033,5 +2062,1097 @@ describe('T-0.4.3 · шаблоны T_* и плейсхолдеры', () => {
         layout,
       ),
     ).toThrow(/T_NO_SUCH/);
+  });
+});
+
+// ── T-0.4.4 · `explain`: три карты, закрепление, снапшоты ─────────────────────────────────────
+
+/**
+ * Карт на поколение ровно три — контракт C6 и вход `composeWave` (§8.14, D227): укороченный массив
+ * запрещён решением, поэтому число выписано именем, а не подразумевается длиной ожидания.
+ */
+const CARDS_PER_GENERATION = 3;
+
+/**
+ * Эталон трёх карт фикстуры, посчитанный ЗДЕСЬ по псевдокоду §8.17 и D231, а не снятый с кода.
+ *
+ * Снапшот сам себя не удостоверяет: он фиксирует то, что вернула функция, и первый же прогон
+ * объявит правильным любой её ответ. Поэтому рядом со снапшотом стоят числа, выведенные из
+ * документов при помощи распечатки входа (гены, приросты и ниши элиты — свойства фикстуры T-0.4.2,
+ * а не этой карточки):
+ *
+ * - доли ниш после отбора (`p_c` в промилле, C6): элита фикстуры лежит в нишах
+ *   `3,3,1,3,3,1,3,3,3,1,2,2,2,0,0,1`, то есть 7 мест у ниши 3, 4 у ниши 1, 3 у ниши 2 и 2 у ниши 0;
+ *   `7 × 1000 / 16` = 437 ‰, `4 × 1000 / 16` = 250 ‰, `3 × 1000 / 16` = 187 ‰, `2 × 1000 / 16` = 125 ‰
+ *   (деление усечением, §17.2);
+ * - `score = trunc(trunc(gain × p_c / 1000) × (behavior ? 15 : 10) / 10)`: у элиты 0 (`path_preference`,
+ *   `gain` = 2173, ниша 3) — `trunc(2173 × 437 / 1000)` = 949 и `trunc(949 × 15 / 10)` = 1423; у элиты 2
+ *   (`hp`, `gain` = 1037, ниша 1) — `trunc(1037 × 250 / 1000)` = 259; у элиты 13 (`resist_enzymatic`,
+ *   `gain` = 114, ниша 0) — `trunc(114 × 125 / 1000)` = 14;
+ * - `must` — первый по порядку сортировки поведенческий ген с `gain > 300`: это элита 0, она же и
+ *   первая по `score`;
+ * - дальше правило «≤ 1 карта на ген, ≤ 1 на нишу» снимает всё, что идёт в нишах 3 и 1 по гену
+ *   `path_preference`, и первым проходит `hp` элиты 2 (score 259), затем `resist_enzymatic` элиты 13
+ *   (score 14);
+ * - **все кандидаты по гену `speed` выпадают до сортировки** (D234): `zoneTicksByTower` фикстуры
+ *   нулевой во всех шестнадцати записях элиты, а `T_SPEED` требует башню зоны — «шаблон, который
+ *   требует плейсхолдер без данных, не выбирается». Без этого правила элита 10 (score 52) отняла бы
+ *   у `resist_enzymatic` третью карту, а `buildParams` уронил бы `explain`;
+ * - `id` карты — `w{wave}-e{eliteIndex}` целевой волны `w + 1` = 2 (D26, D228).
+ */
+const FIXTURE_CARD_IDS: readonly string[] = ['w2-e0', 'w2-e2', 'w2-e13'];
+
+/** Шаблоны тех же трёх карт: ген карты выбирает шаблон, а не атрибуция (C6 «Выбор шаблона»). */
+const FIXTURE_CARD_TEMPLATES: readonly string[] = ['T_ROUTE', 'T_HP', 'T_RESIST'];
+
+/** Гены тех же трёх карт в том же порядке (§7.2: 6 — `path_preference`, 1 — `hp`, 4 — `resist_enzymatic`). */
+const FIXTURE_CARD_GENES: readonly GeneName[] = ['path_preference', 'hp', 'resist_enzymatic'];
+
+/** Ниши тех же трёх карт: правило «≤ 1 карта на нишу» делает их попарно разными (§8.14). */
+const FIXTURE_CARD_NICHES: readonly number[] = [3, 1, 0];
+
+/** Приспособленность лучшего элита синтетического входа; шаг между соседними слотами — 10. */
+const TOP_FITNESS = 1000,
+  FITNESS_STEP = 10;
+
+/** Приспособленность потомка-кандидата: прирост над родителем из слота 0 — ровно 200 (§8.14). */
+const CHILD_FITNESS = 1200;
+
+/** Ниш в синтетическом входе — четыре, как на «Вспышке» (D201): ниша 0 у кандидата, 1–3 у элиты. */
+const SYNTH_NICHE_COUNT = 4;
+
+/** Второй слот потомка синтетического входа: два кандидата — два слота 16–63 (§8.3). */
+const SECOND_CHILD_SLOT = 17;
+
+/** Второй слот родителя: `parentIndex` указывает только в элиту прошлого отбора 0–15 (§8.3). */
+const SECOND_PARENT_SLOT = 1;
+
+/** Прирост кандидата с меньшим приростом: он обязан остаться ниже первого по `score`. */
+const LOWER_CHILD_FITNESS = 1100;
+
+/** Значение `hp` потомка в единицах хранения: дикий тип 1000, сдвиг вверх на 200 (§7.2). */
+const RAISED_HP = 1200;
+
+/** Значение `speed` потомка в единицах хранения: дикий тип 1000, сдвиг вверх на 100 (§7.2). */
+const RAISED_SPEED = 1100;
+
+/**
+ * Вход `explain`, собранный руками: четыре из семи параметров функции, остальные три —
+ * `testContent`, арсенал §6.2 и целевая волна — одни на все синтетические случаи.
+ */
+interface SyntheticInput {
+  population: Population;
+  fitness: Fitness[];
+  elite: Int16Array;
+  layout: Layout;
+}
+
+/** Потомок синтетического входа: одна строка журнала мутаций и одна запись `Fitness`. */
+interface CandidateSpec {
+  /** Слот потомка 16–63; порядок массива — порядок элиты, то есть будущий `eliteIndex`. */
+  child: number;
+  /** Слот родителя 0–15 (`Population.parentIndex`). */
+  parent: number;
+  /** Индекс сдвинутого гена — единственная запись строки `mutatedGenes`. */
+  gene: number;
+  /** Значение того же гена у потомка в единицах хранения: разность с родителем и есть `delta`. */
+  storage: number;
+  /** Ниша потомка: правило «≤ 1 карта на нишу» читает её. */
+  niche: number;
+  /** Приспособленность потомка; `gain` — разность с приспособленностью родителя. */
+  value: number;
+  /** Телеметрия потомка: из неё считаются атрибуция и плейсхолдеры. */
+  telemetry: GroupTelemetry;
+}
+
+/** Запись `Fitness` с данным значением и телеметрией: карты читают из неё только эти два поля. */
+function fitnessOf(value: number, telemetry: GroupTelemetry): Fitness {
+  return { value, coreDamage: 0, progress: 0, lifetime: 0, absorbed: 0, penalty: 0, telemetry };
+}
+
+/**
+ * Синтетический вход `explain`: перечисленные потомки становятся кандидатами, остальные места
+ * элиты занимают дикие типы прошлого отбора (`parentIndex = −1`, объяснять нечего).
+ *
+ * Приспособленность убывает по слоту (`1000 − 10 × slot`), поэтому «лучший по `value` элит»
+ * закрепления — это элит с наименьшим слотом среди подходящих, и проверять его можно числом, а не
+ * перебором. Ниши мест-заполнителей идут по кругу `1 + slot mod 3`: ниша 0 остаётся кандидатам,
+ * чтобы карта закрепления не могла взять её случайно.
+ */
+function syntheticInput(candidates: readonly CandidateSpec[]): SyntheticInput {
+  const population = uniformPopulation(wildTypeGenome(testContent));
+  const fitness = new Array<Fitness>(POPULATION_SIZE);
+  for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+    fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(PARENT_ZONE_TICKS));
+  }
+
+  const elite = new Int16Array(ELITE_COUNT);
+  for (let i = 0; i < candidates.length; i++) {
+    const spec = candidates[i];
+    elite[i] = spec.child;
+    population.parentIndex[spec.child] = spec.parent;
+    population.mutatedGenes[spec.child * MUTATED_STRIDE] = spec.gene;
+    population.genomes[spec.child * GENE_COUNT + spec.gene] = spec.storage;
+    population.niches[spec.child] = spec.niche;
+    fitness[spec.child] = fitnessOf(spec.value, spec.telemetry);
+  }
+  for (let e = candidates.length; e < ELITE_COUNT; e++) {
+    const slot = e - candidates.length;
+    elite[e] = slot;
+    population.niches[slot] = 1 + (slot % (SYNTH_NICHE_COUNT - 1));
+  }
+  return { population, fitness, elite, layout: testLayout() };
+}
+
+/** Единственный кандидат входа: потомок с поднятым `hp` — шаблон `T_HP`, ниша 0 (§8.14). */
+function singleCandidate(): CandidateSpec {
+  return {
+    child: CHILD_SLOT,
+    parent: PARENT_SLOT,
+    gene: GENE.hp,
+    storage: RAISED_HP,
+    niche: 0,
+    value: CHILD_FITNESS,
+    telemetry: cardTelemetry(0),
+  };
+}
+
+/** Слот элиты, чей геном поднят под карту закрепления: второе место элиты после кандидата. */
+const CONSOLIDATED_SLOT = 1;
+
+/**
+ * Вход, где кандидат один, а второй элит закрепления поднят по `resist_oxidative` до максимума.
+ *
+ * Поднятый ген у слота 1 несущий: закрепление берёт ген с максимальным `|v − d| / range` среди
+ * неиспользованных (D227), и у дикого типа все отклонения нулевые — тогда правило вырождается в
+ * «меньший индекс» и подмену argmax на первый попавшийся ген было бы не поймать.
+ */
+function oneCandidateInput(): SyntheticInput {
+  const input = syntheticInput([singleCandidate()]);
+  input.population.genomes.set(wildAtMax(GENE.resist_oxidative), CONSOLIDATED_SLOT * GENE_COUNT);
+  return input;
+}
+
+/**
+ * Вход, где закреплять уже нечем: два элита одной ниши и ни одного кандидата.
+ *
+ * `uniformPopulation` оставляет всю разметку в нише 0, поэтому после первой карты неиспользованных
+ * ниш не остаётся, после второй — не остаётся и элит. Третьей карте взяться неоткуда, и по D227 это
+ * явная ошибка, а не массив из двух карт.
+ */
+function exhaustedInput(): SyntheticInput {
+  const population = uniformPopulation(wildTypeGenome(testContent));
+  const fitness = new Array<Fitness>(POPULATION_SIZE);
+  for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+    fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
+  }
+  return { population, fitness, elite: new Int16Array([0, 1]), layout: testLayout() };
+}
+
+// ── Входы, на которых правила отбора §8.14 расходятся между собой ────────────────────────────
+
+/**
+ * Ниша кандидатов синтетического входа — нулевая: места-заполнители идут по нишам 1–3.
+ *
+ * Названа именем потому, что на ней держатся обе арифметики долей: одинокая ниша 0 даёт `p_c` =
+ * `1 × 1000 / 16` = 62 ‰, а населённая — 375 ‰, и на паре 62/375 видно, длиной ЧЕГО делится доля.
+ */
+const CANDIDATE_NICHE = 0;
+
+/**
+ * Ниши мест-заполнителей: `syntheticInput` раздаёт их по кругу `1 + slot mod 3`.
+ *
+ * Кандидат, вставший в такую нишу, делает её населённой — шесть мест элиты из шестнадцати, то есть
+ * `p_c` = `6 × 1000 / 16` = 375 ‰ против 62 ‰ у одинокой нулевой. На этой паре и держится вся
+ * арифметика долей блока.
+ */
+const FILLER_NICHE_A = 1,
+  FILLER_NICHE_B = 2,
+  FILLER_NICHE_C = 3;
+
+/**
+ * Приспособленность второго родителя (слот 1): ряд `syntheticInput` — `1000 − 10 × slot`.
+ *
+ * Выписана именем потому, что `gain` считается от приспособленности ЕГО родителя, и кандидат со
+ * вторым родителем при том же значении получает прирост на десять меньше.
+ */
+const SECOND_PARENT_FITNESS = TOP_FITNESS - FITNESS_STEP;
+
+/** Прирост поведенческого кандидата ВЫШЕ порога `gain > 300` (§8.14): правило обязано сработать. */
+const BEHAVIOR_GAIN_OVER = 301;
+
+/** Он же РОВНО на пороге: сравнение строгое, и 300 карты не даёт (§8.14). */
+const BEHAVIOR_GAIN_EDGE = 300;
+
+/**
+ * Прирост статистического кандидата, чей `score` выше поведенческого при любом множителе.
+ *
+ * В одной нише с поведенческим (`p_c` = `2 × 1000 / 16` = 125 ‰) счёт таков:
+ * `trunc(trunc(301 × 125 / 1000) × 15 / 10)` = 55 у поведенческого против
+ * `trunc(500 × 125 / 1000)` = 62 у статистического. Правило «поведенческий ген с `gain > 300`
+ * обязан войти» — единственное, что ставит карту маршрута первой.
+ */
+const PLAIN_GAIN_HIGH = 500;
+
+/**
+ * Пара приростов, на которой порядок карт задаёт ТОЛЬКО множитель 1,5 (§8.14, C6).
+ *
+ * Ниши обоих кандидатов населены одинаково (по шесть мест элиты из шестнадцати, `p_c` = 375 ‰),
+ * поэтому `score` различают лишь прирост и множитель: `trunc(200 × 375 / 1000)` = 75 и
+ * `trunc(75 × 15 / 10)` = 112 у поведенческого против `trunc(250 × 375 / 1000)` = 93 у
+ * статистического. С множителем 10/10 поведенческий даёт 75 и уходит вторым. Порог `must` оба
+ * прироста проходят снизу — правило трёх карт здесь молчит.
+ */
+const WEIGHTED_BEHAVIOR_GAIN = 200,
+  WEIGHTED_PLAIN_GAIN = 250;
+
+/**
+ * Пара приростов, на которой порядок карт задаёт ТОЛЬКО знаменатель доли ниши (C6: «популяция
+ * ПОСЛЕ отбора»).
+ *
+ * Ниша 0 занимает одно место элиты, ниша 1 — шесть. При знаменателе 16 доли равны 62 ‰ и 375 ‰:
+ * `trunc(6100 × 62 / 1000)` = 378 против `trunc(1000 × 375 / 1000)` = 375, и первой идёт карта
+ * одинокой ниши. При знаменателе 64, то есть при доле от всей оценённой популяции, те же доли
+ * становятся 15 ‰ и 93 ‰: `trunc(6100 × 15 / 1000)` = 91 против `trunc(1000 × 93 / 1000)` = 93 —
+ * и порядок карт переворачивается.
+ */
+const LONELY_NICHE_GAIN = 6100,
+  CROWDED_NICHE_GAIN = 1000;
+
+/**
+ * Прирост, дающий тот же `score`, что и `CROWDED_NICHE_GAIN` при доле 375 ‰:
+ * `trunc(1002 × 375 / 1000)` = 375 и `trunc(1000 × 375 / 1000)` = 375.
+ *
+ * Ничья здесь построена, а не поймана: без неё вторичный и третичный ключи сортировки
+ * ненаблюдаемы, а §8.17 объявляет их обязательными. Она же ловит пропущенное деление на промилле —
+ * произведения `1002 × 375` и `1000 × 375` не равны, и порядок задал бы больший прирост.
+ */
+const TIED_SCORE_GAIN = 1002;
+
+/** Прирост кандидата, который обязан выбыть ДО сортировки: ворота D234 сильнее любого `score`. */
+const REJECTED_GAIN = 2000;
+
+/** Прирост кандидата, остающегося после ворот D234: он и даёт единственную карту отбора. */
+const SURVIVING_GAIN = 200;
+
+/** `path_preference` потомка в единицах хранения: дикий тип 0, диапазон −1000…1000 (§7.2). */
+const RAISED_PATH_PREFERENCE = 700;
+
+/** `resist_enzymatic` потомка: дикий тип 0, максимум 800 (§7.2). */
+const RAISED_RESIST = 400;
+
+/** `group_size` потомка: дикий тип 2, максимум 8; ген целочисленный (§7.2). */
+const RAISED_GROUP_SIZE = 4;
+
+/** Второе значение `hp` потомка: две карты одного гена различимы дельтой (§7.2). */
+const SECOND_RAISED_HP = 1300;
+
+/**
+ * Кандидат на ПЕРВОМ месте элиты: слот потомка 16, родитель — слот 0 с приспособленностью 1000.
+ *
+ * Собирается функцией, а не литералом по месту, потому что различие между входами этого блока — в
+ * двух-трёх числах, и литерал на двадцать строк прятал бы их среди неизменного.
+ */
+function firstCandidate(
+  gene: number,
+  storage: number,
+  niche: number,
+  gain: number,
+  telemetry: GroupTelemetry = cardTelemetry(0),
+): CandidateSpec {
+  return { child: CHILD_SLOT, parent: PARENT_SLOT, gene, storage, niche, value: TOP_FITNESS + gain, telemetry };
+}
+
+/** Кандидат на ВТОРОМ месте элиты: слот потомка 17, родитель — слот 1, он же на шаг ниже по оценке. */
+function secondCandidate(
+  gene: number,
+  storage: number,
+  niche: number,
+  gain: number,
+  telemetry: GroupTelemetry = cardTelemetry(0),
+): CandidateSpec {
+  return {
+    child: SECOND_CHILD_SLOT,
+    parent: SECOND_PARENT_SLOT,
+    gene,
+    storage,
+    niche,
+    value: SECOND_PARENT_FITNESS + gain,
+    telemetry,
+  };
+}
+
+/**
+ * Телеметрия без смертей при ненулевых утечках — штатный вход, а не выдуманный (D234).
+ *
+ * Линия, которую ни одна башня не убила, но которая утекла, в оценке обычна: замер D234 нашёл
+ * одиночный ноль у половины записей элиты. Атрибуция такой телеметрии башни не называет, и
+ * шаблоны, которые её требуют, не выбираются — иначе `buildParams` уронил бы весь `explain`.
+ */
+function telemetryWithoutDeaths(): GroupTelemetry {
+  const tel = cardTelemetry(0);
+  tel.deathsByTower.fill(0);
+  return tel;
+}
+
+/** Зеркальный случай: смерти есть, утечек нет — атрибуция не называет маршрута (D234). */
+function telemetryWithoutLeaks(): GroupTelemetry {
+  const tel = cardTelemetry(0);
+  tel.leakByRoute.fill(0);
+  return tel;
+}
+
+/**
+ * Значения `speed`, `hp` и `resist_kinetic` элита закрепления: три прочтения D227 расходятся.
+ *
+ * Отклонения от дикого типа в единицах хранения и в долях своего диапазона (`GENE_RANGE`, §8.17):
+ *
+ * - `speed` — ВНИЗ на 400 при диапазоне 1400: `trunc(400 × 1000 / 1400)` = 285 ‰;
+ * - `hp` — вверх на 700 при диапазоне 3500: `trunc(700 × 1000 / 3500)` = 200 ‰;
+ * - `resist_kinetic` — вверх на 200 при диапазоне 800: `trunc(200 × 1000 / 800)` = 250 ‰.
+ *
+ * Правило D227 («argmax `|v − d| / range` среди генов вне `usedGene`») называет `speed`. Снятая
+ * нормировка на диапазон назвала бы `hp` — 700 единиц есть наибольшее сырое отклонение; снятый
+ * модуль назвал бы `resist_kinetic` — у ушедшего вниз `speed` отклонение отрицательное и не
+ * выигрывает никогда.
+ */
+const LOWERED_SPEED = 600,
+  WIDE_RAISED_HP = 1700,
+  NARROW_RAISED_RESIST = 200;
+
+/** Геном элиты закрепления: дикий тип с тремя уведёнными генами (D227). */
+function consolidationGenome(): Genome {
+  const genome = wildTypeGenome(testContent);
+  genome[GENE.speed] = LOWERED_SPEED;
+  genome[GENE.hp] = WIDE_RAISED_HP;
+  genome[GENE.resist_kinetic] = NARROW_RAISED_RESIST;
+  return genome;
+}
+
+/** Место элиты, которое берёт ПЕРВАЯ карта закрепления: лучший по `value` элит свободной ниши. */
+const FIRST_CONSOLIDATED_SLOT = 0;
+
+/**
+ * Вход, где ген карты закрепления решается нормировкой и модулем: у элита слота 0 уведены три гена.
+ *
+ * Карта основного отбора берёт `group_size`, поэтому `usedGene` закрепления не содержит ни одного
+ * из трёх — иначе правило вырождалось бы в «первый свободный индекс», как на диком типе.
+ */
+function consolidationGeneInput(): SyntheticInput {
+  const input = syntheticInput([firstCandidate(GENE.group_size, RAISED_GROUP_SIZE, CANDIDATE_NICHE, SURVIVING_GAIN)]);
+  input.population.genomes.set(consolidationGenome(), FIRST_CONSOLIDATED_SLOT * GENE_COUNT);
+  return input;
+}
+
+/**
+ * Вход, где лучший по `value` элит лежит в нише, которую основная карта уже назвала (D125, D227).
+ *
+ * Первый проход `consolidation` предпочитает элит НЕИСПОЛЬЗОВАННОЙ ниши, а не просто неназванный
+ * элит, и различить два правила можно только здесь: слот 0 с оценкой 1000 переставлен в нишу
+ * кандидата, а следующий по оценке слот 1 (990) остаётся в свободной нише 2.
+ */
+function bestEliteInUsedNicheInput(): SyntheticInput {
+  const input = syntheticInput([singleCandidate()]);
+  input.population.niches[FIRST_CONSOLIDATED_SLOT] = CANDIDATE_NICHE;
+  return input;
+}
+
+/** Слот, чья оценка приравнена к оценке слота 0: второе и третье места элиты идут вровень. */
+const TIED_SLOT = 1;
+
+/**
+ * Вход, где два элита свободных ниш идут вровень по `value` (§17.2).
+ *
+ * Сравнение в `consolidation` строгое, поэтому при равенстве обязано остаться МЕНЬШЕЕ место в
+ * элите. Без равных оценок ветка не исполняется вовсе: ряд `1000 − 10 × slot` различает все слоты.
+ */
+function tiedEliteInput(): SyntheticInput {
+  const input = syntheticInput([singleCandidate()]);
+  input.fitness[TIED_SLOT] = fitnessOf(TOP_FITNESS, cardTelemetry(PARENT_ZONE_TICKS));
+  return input;
+}
+
+/** Слот третьего места элиты: его оценка приравнена к оценке второго — вход второго прохода. */
+const SECOND_PASS_TIED_SLOT = 2;
+
+/**
+ * Вход, где все места элиты, кроме кандидата, лежат в ОДНОЙ нише.
+ *
+ * Держит два правила сразу. После двух карт (кандидат в нише 0, закрепление в нише 1) свободных
+ * ниш не остаётся, и третья карта идёт ВТОРЫМ проходом `consolidation` — тем, который ниши
+ * обходит и держится только на наборе `usedElite`: без него лучшим по `value` там оказался бы
+ * кандидат основной карты, и две карты получили бы один `id` (D26). Там же стоит вторичный ключ
+ * §17.2 — слотам 1 и 2 дана одна оценка, и остаться обязано меньшее место.
+ */
+function oneNicheEliteInput(): SyntheticInput {
+  const input = syntheticInput([singleCandidate()]);
+  for (let e = 1; e < input.elite.length; e++) input.population.niches[input.elite[e]] = FILLER_NICHE_A;
+  input.fitness[SECOND_PASS_TIED_SLOT] = fitnessOf(TOP_FITNESS - FITNESS_STEP, cardTelemetry(PARENT_ZONE_TICKS));
+  return input;
+}
+
+/**
+ * Волна, заведомо не равная `population.generation + 1`: седьмая при поколении 1.
+ *
+ * В фазе 0 два независимых входа `explain` идут в ногу — целевая волна фикстуры равна двум, и
+ * номер поколения плюс один равен двум же, — поэтому подмена одного другим не меняет ни одной
+ * карты ни на фикстуре, ни на синтетике. Связь эта временная: `stepGeneration` получает целевую
+ * волну и популяцию порознь (T-0.3.6), а лаборатория без игрока (T-0.10.6) и fallback-волна
+ * (T-0.9.4) двигают одно, не двигая другого. Число выбрано так, чтобы не совпасть ни с волной
+ * фикстуры (2), ни с номером поколения (1), ни с их суммой.
+ */
+const FOREIGN_WAVE = 7;
+
+/** Второе и третье места строки журнала мутаций: мест ровно три (`MUTATED_STRIDE`, §8.3). */
+const SECOND_PLACE = 1,
+  THIRD_PLACE = 2;
+
+/**
+ * Прирост кандидата с тремя сдвинутыми генами — ниже порога `must` (§8.14: «gain > 300»).
+ *
+ * Порог обойдён намеренно: порядок карт этого входа обязан задавать один только `score`, иначе
+ * правило «поведенческий ген обязан войти» подняло бы третью мутацию наверх и по нему, и различить
+ * «третье место прочитано» от «третье место прочитано правилом must» стало бы нечем.
+ */
+const THREE_GENE_GAIN = 250;
+
+/** Дописывает потомку ещё одно место строки `mutatedGenes` и значение того же гена (§8.3, §8.8). */
+function alsoMutated(input: SyntheticInput, place: number, gene: number, storage: number): void {
+  input.population.mutatedGenes[CHILD_SLOT * MUTATED_STRIDE + place] = gene;
+  input.population.genomes[CHILD_SLOT * GENE_COUNT + gene] = storage;
+}
+
+/**
+ * Вход, где у кандидата заполнена ВСЯ строка журнала мутаций: три места из трёх (§8.3, §8.8).
+ *
+ * `mutateInto` берёт бюджет 1…3, то есть элит с тремя сдвинутыми генами — штатный вход, а не
+ * редкость. Без него внутренний цикл `explain` по местам строки читается двумя итерациями из трёх:
+ * кандидат от третьей мутации не строится ни разу, и ошибка в границе цикла молча вырезала бы
+ * часть кандидатов из отбора.
+ *
+ * Третье место несёт поведенческий ген, и это единственный способ дать ему наибольший `score`:
+ * все три кандидата одного потомка делят прирост, нишу и долю ниши, поэтому различает их только
+ * множитель 1,5 (§8.14). Ниша кандидата одинока (`p_c` = `1 × 1000 / 16` = 62 ‰), прирост 250, и
+ * счёт таков: `trunc(250 × 62 / 1000)` = 15 у обеих статистик против `trunc(15 × 15 / 10)` = 22 у
+ * поведения. Читай `explain` только два первых места — первой картой стала бы `T_HP` (ген 1
+ * впереди гена 4 по вторичному ключу), а `T_ROUTE` не появилась бы вовсе.
+ */
+function threeMutationsInput(): SyntheticInput {
+  const input = syntheticInput([firstCandidate(GENE.hp, RAISED_HP, CANDIDATE_NICHE, THREE_GENE_GAIN)]);
+  alsoMutated(input, SECOND_PLACE, GENE.resist_enzymatic, RAISED_RESIST);
+  alsoMutated(input, THIRD_PLACE, GENE.path_preference, RAISED_PATH_PREFERENCE);
+  return input;
+}
+
+/** Слот тучной клетки в `zoneLayout()`: вторая из двух её башен (C4). */
+const ZONE_LAYOUT_MAST_CELL = 1;
+
+/** Тики зоны ЗА длиной расстановки: больше любого счётчика внутри неё, чтобы подмена была видна. */
+const BEYOND_ZONE_TICKS = 9000;
+
+/** Ожидание у ориентира ЗА длиной списка ориентиров биома — единственный положительный элемент. */
+const BEYOND_CHOKE_TICKS = 240;
+
+/** `choke_pause` потомка в единицах хранения: дикий тип 0, максимум 3 при `scale` = 1000 (§7.2). */
+const RAISED_CHOKE_PAUSE = 1500;
+
+/** `{sec}` карты зоны: `(340 − 100) × 500 / 24` = 5000 милли-десятых, то есть 0,5 с (D236). */
+const ZONE_CARD_SEC = 5;
+
+/**
+ * Вход, где единственный положительный `zoneTicksByTower` лежит ЗА длиной расстановки.
+ *
+ * Телеметрия размерена по эталонной расстановке (четыре башни), а `explain` зовётся на
+ * `zoneLayout()` — двух: тики зоны стоят у слота 3, то есть у башни, которой в этой расстановке
+ * нет. Случай не выдуманный — два массива приходят из разных вызовов, телеметрию собирал
+ * `evaluate`, — и граница цикла обязана нести ОБЕ длины, как в `attribute` (T-0.4.1). Без клампа
+ * `hasPositive` объявит `T_SPEED` наполнимым, `zoneTower` не найдёт башни внутри расстановки и
+ * уронит весь `explain` — вместо того чтобы отдать место карте закрепления.
+ */
+function zoneBeyondLayoutInput(): SyntheticInput {
+  const input = syntheticInput([
+    { ...singleCandidate(), gene: GENE.speed, storage: RAISED_SPEED, telemetry: cardTelemetry(CHILD_ZONE_TICKS) },
+  ]);
+  input.layout = zoneLayout();
+  return input;
+}
+
+/**
+ * Тот же перекос длин, но положительные тики есть и ВНУТРИ расстановки, а за её длиной — больше.
+ *
+ * Здесь карта зоны выбирается, то есть `zoneTower` действительно зовётся, и кламп наблюдаем именем
+ * башни: внутри расстановки максимум у тучной клетки (слот 1 `zoneLayout`), за её длиной — 9000
+ * тиков у слота 3. Снятый кламп назвал бы `layout.towers[3]`, которого нет.
+ */
+function zoneWithinAndBeyondInput(): SyntheticInput {
+  const child = cardTelemetry(0);
+  child.zoneTicksByTower.set([0, CHILD_ZONE_TICKS, 0, BEYOND_ZONE_TICKS]);
+  const parent = cardTelemetry(0);
+  parent.zoneTicksByTower.set([0, PARENT_ZONE_TICKS, 0, BEYOND_ZONE_TICKS]);
+
+  const input = syntheticInput([{ ...singleCandidate(), gene: GENE.speed, storage: RAISED_SPEED, telemetry: child }]);
+  input.layout = zoneLayout();
+  input.fitness[PARENT_SLOT] = fitnessOf(TOP_FITNESS, parent);
+  return input;
+}
+
+/**
+ * Вход, где единственное ожидание у перемычки стоит ЗА длиной списка ориентиров биома.
+ *
+ * Перекос тот же, что у зоны, только по второму массиву: запись телеметрии на семь ориентиров при
+ * шести у биома расстановки. Без клампа `hasPositive` пропустит `T_CHOKE` в отбор, а `chokeLandmark`
+ * (он границу держит) уронит `explain` на `buildParams`.
+ */
+function chokeBeyondBiomeInput(): SyntheticInput {
+  const waits = new Int32Array(testBiome.landmarks.length + 1);
+  waits[testBiome.landmarks.length] = BEYOND_CHOKE_TICKS;
+  const telemetry: GroupTelemetry = { ...cardTelemetry(0), chokeWaitTicksByLandmark: waits };
+  return syntheticInput([{ ...singleCandidate(), gene: GENE.choke_pause, storage: RAISED_CHOKE_PAUSE, telemetry }]);
+}
+
+/**
+ * Вызов `explain` с подменой одного параметра: четыре входные проверки различаются ровно одним.
+ *
+ * Остальные параметры берутся из синтетического входа, поэтому каждая проверка ловится своим
+ * аргументом, а не общей негодностью входа.
+ */
+function explainWith(
+  input: SyntheticInput,
+  over: { fitness?: Fitness[]; elite?: Int16Array; wave?: number },
+): MutationCard[] {
+  return explain(
+    input.population,
+    over.fitness ?? input.fitness,
+    over.elite ?? input.elite,
+    testContent,
+    input.layout,
+    { unlocked: STARTING_ARSENAL, placed: [] },
+    over.wave ?? TARGET_WAVE,
+  );
+}
+
+/**
+ * Отказ входа: проверяются и класс ошибки, и её сообщение.
+ *
+ * Класса мало: слот вне популяции роняет `telemetryOf` и без входной проверки — тем же
+ * `RangeError`, — то есть одно `toThrow(RangeError)` зеленело бы и на снятой проверке. Сообщение
+ * называет ту строку, которая обязана сработать первой.
+ */
+function expectInputRejected(call: () => MutationCard[], message: RegExp): void {
+  expect(call).toThrow(RangeError);
+  expect(call).toThrow(message);
+}
+
+/** Элита синтетического входа, у которой первое место указывает на данный слот. */
+function elitePointingAt(input: SyntheticInput, slot: number): Int16Array {
+  const elite = Int16Array.from(input.elite);
+  elite[0] = slot;
+  return elite;
+}
+
+/**
+ * Вызов `explain` на синтетическом входе: контент и арсенал — общие на все случаи (D114).
+ *
+ * Волна параметром с умолчанием, а не константой в теле: целевая волна и номер поколения — два
+ * независимых входа карты (D26, D228), и различить их можно только вызовом, где они разошлись.
+ */
+function explainSynthetic(input: SyntheticInput, wave: number = TARGET_WAVE): MutationCard[] {
+  return explain(
+    input.population,
+    input.fitness,
+    input.elite,
+    testContent,
+    input.layout,
+    { unlocked: STARTING_ARSENAL, placed: [] },
+    wave,
+  );
+}
+
+/** Вызов `explain` на фикстуре T-0.4.2: все семь параметров лежат в `ExplainInput` (D114, D228). */
+function explainFixture(input: ReturnType<typeof buildExplainInput>): MutationCard[] {
+  return explain(input.population, input.fitness, input.elite, input.content, input.layout, input.arsenal, input.wave);
+}
+
+describe('T-0.4.4 · explain: три карты, закрепление, снапшоты', () => {
+  it('Карты детерминированы из телеметрии: карты фикстуры совпадают со снапшотом', () => {
+    expect(explainFixture(buildExplainInput(FIXTURE_SEED))).toMatchSnapshot();
+  });
+
+  it('Карты детерминированы из телеметрии: три карты фикстуры посчитаны по псевдокоду §8.17', () => {
+    const cards = explainFixture(buildExplainInput(FIXTURE_SEED));
+
+    expect(cards).toHaveLength(CARDS_PER_GENERATION);
+    expect(cards.map((card) => card.id)).toEqual(FIXTURE_CARD_IDS);
+    expect(cards.map((card) => card.template)).toEqual(FIXTURE_CARD_TEMPLATES);
+    expect(cards.map((card) => card.gene)).toEqual(FIXTURE_CARD_GENES.map((name) => GENE[name]));
+    expect(cards.map((card) => card.niche)).toEqual(FIXTURE_CARD_NICHES);
+    // `eliteIndex` — место в элите, а не слот популяции: `composeWave` находит геном карты по нему
+    // без поиска (D26).
+    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 2, 13]);
+    // Поколение карты — `generation + 1`: карта объясняет переход и показывается в `build` волны 2
+    // (§8.2, §8.4).
+    expect(cards.map((card) => card.gen)).toEqual([2, 2, 2]);
+  });
+
+  it('Карты детерминированы из телеметрии: повторный вызов с тем же входом даёт тот же массив', () => {
+    const input = buildExplainInput(FIXTURE_SEED);
+
+    // Тот же экземпляр входа: `explain` не имеет права накапливать состояние между вызовами.
+    expect(explainFixture(input)).toEqual(explainFixture(input));
+    // И тот же вход, собранный заново из того же сида: карты детерминированы сидом, а не ссылкой.
+    expect(explainFixture(buildExplainInput(FIXTURE_SEED))).toEqual(explainFixture(buildExplainInput(FIXTURE_SEED)));
+  });
+
+  it('Карты детерминированы из телеметрии: ни ген, ни ниша не повторяются между картами', () => {
+    for (const cards of [explainFixture(buildExplainInput(FIXTURE_SEED)), explainSynthetic(oneCandidateInput())]) {
+      expect(cards).toHaveLength(CARDS_PER_GENERATION);
+      for (let i = 0; i < cards.length; i++) {
+        for (let j = i + 1; j < cards.length; j++) {
+          expect(cards[i].gene, `гены карт ${i} и ${j}`).not.toBe(cards[j].gene);
+          expect(cards[i].niche, `ниши карт ${i} и ${j}`).not.toBe(cards[j].niche);
+          // `id` карты собран из `eliteIndex`, и повтор элиты дал бы две карты с одним id (D26).
+          expect(cards[i].eliteIndex, `элита карт ${i} и ${j}`).not.toBe(cards[j].eliteIndex);
+        }
+      }
+    }
+  });
+
+  it('Карты детерминированы из телеметрии: вход с одним кандидатом даёт две карты T_CONSOLIDATE из разных ниш', () => {
+    const cards = explainSynthetic(oneCandidateInput());
+
+    expect(cards.map((card) => card.template)).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    // Ниши закрепления — ниши двух лучших по `value` элит среди неиспользованных (D125, D227):
+    // слот 0 в нише 1 и слот 1 в нише 2.
+    expect(cards.map((card) => card.niche)).toEqual([0, 1, 2]);
+    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 1, 2]);
+    // Ген закрепления — argmax `|v − d| / range` среди генов вне `usedGene` (D227): у дикого типа
+    // слота 0 все отклонения нулевые, и правило вырождается в меньший индекс — `speed`; у слота 1
+    // поднят `resist_oxidative`, и он же назван картой.
+    expect(cards.map((card) => card.gene)).toEqual([GENE.hp, GENE.speed, GENE.resist_oxidative]);
+    // Дельта карты закрепления равна нулю, а дискриминатором служит шаблон (D237).
+    const hpData = testContent.genes[GENE.hp];
+    expect(cards.map((card) => card.delta)).toEqual([RAISED_HP - toStorage(hpData.default, hpData.scale), 0, 0]);
+    // Плейсхолдеры закрепления — ровно три (§8.14): поколение, имя линии и имя гена.
+    expect(sortedKeys(cards[1].params)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS.T_CONSOLIDATE));
+  });
+
+  it('Карты детерминированы из телеметрии: ниш и элит не осталось — explain падает явной ошибкой', () => {
+    expect(() => explainSynthetic(exhaustedInput())).toThrow(/D227/);
+  });
+
+  it('Карты детерминированы из телеметрии: шаблон без данных телеметрии не выбирается (D234)', () => {
+    // Два кандидата: `speed` с бо́льшим приростом и `hp` с меньшим. При ненулевых тиках зоны карту
+    // берут оба, при нулевых `T_SPEED` требует башню зоны, которой нет, — и место уходит
+    // закреплению, а не падению `buildParams`.
+    const withZone = syntheticInput([
+      {
+        child: CHILD_SLOT,
+        parent: PARENT_SLOT,
+        gene: GENE.speed,
+        storage: RAISED_SPEED,
+        niche: 0,
+        value: CHILD_FITNESS,
+        telemetry: cardTelemetry(CHILD_ZONE_TICKS),
+      },
+      {
+        child: SECOND_CHILD_SLOT,
+        parent: SECOND_PARENT_SLOT,
+        gene: GENE.hp,
+        storage: RAISED_HP,
+        niche: 1,
+        value: LOWER_CHILD_FITNESS,
+        telemetry: cardTelemetry(CHILD_ZONE_TICKS),
+      },
+    ]);
+    // Порядок карт — порядок `score`, а не приростов: `score = gain × p_c`, и ниши у кандидатов
+    // разной населённости. Ниша 0 занимает одно место элиты из шестнадцати (`1 × 1000 / 16` = 62 ‰),
+    // ниша 1 — шесть (`6 × 1000 / 16` = 375 ‰), поэтому `trunc(200 × 62 / 1000)` = 12 у `speed`
+    // против `trunc(110 × 375 / 1000)` = 41 у `hp`, и первой идёт карта живучести.
+    expect(explainSynthetic(withZone).map((card) => card.template)).toEqual(['T_HP', 'T_SPEED', 'T_CONSOLIDATE']);
+
+    const withoutZone = syntheticInput([
+      { ...singleCandidate(), gene: GENE.speed, storage: RAISED_SPEED },
+      {
+        child: SECOND_CHILD_SLOT,
+        parent: SECOND_PARENT_SLOT,
+        gene: GENE.hp,
+        storage: RAISED_HP,
+        niche: 1,
+        value: LOWER_CHILD_FITNESS,
+        telemetry: cardTelemetry(0),
+      },
+    ]);
+    const templates = explainSynthetic(withoutZone).map((card) => card.template);
+    expect(templates).not.toContain('T_SPEED');
+    expect(templates).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+  });
+
+  it('Карты детерминированы из телеметрии: consolidation дописывает нишу, ген и элиту в свои наборы (D227)', () => {
+    const input = exhaustedInput();
+    const usedNiche = new Set<number>();
+    const usedGene = new Set<number>();
+    const usedElite = new Set<number>();
+
+    const first = consolidation(
+      input.population,
+      input.fitness,
+      input.elite,
+      testContent,
+      usedNiche,
+      usedGene,
+      usedElite,
+    );
+
+    expect(first.template).toBe('T_CONSOLIDATE');
+    expect(first.delta).toBe(0);
+    expect(usedNiche.has(first.niche)).toBe(true);
+    expect(usedGene.has(first.gene)).toBe(true);
+    expect(usedElite.has(first.e)).toBe(true);
+
+    // Второй вызов не имеет права повторить ни ген, ни элиту: наборы для того и общие (D125, D227).
+    const second = consolidation(
+      input.population,
+      input.fitness,
+      input.elite,
+      testContent,
+      usedNiche,
+      usedGene,
+      usedElite,
+    );
+    expect(second.gene).not.toBe(first.gene);
+    expect(second.e).not.toBe(first.e);
+    // Неиспользованных ниш не осталось — берётся следующий по `value` элит той же ниши (D227).
+    expect(second.niche).toBe(first.niche);
+  });
+
+  it('Карты детерминированы из телеметрии: карта несёт атрибуцию и одну-две контрмеры (C6)', () => {
+    const cards = explainFixture(buildExplainInput(FIXTURE_SEED));
+
+    for (const card of cards) {
+      expect(card.counterHints.length).toBeGreaterThanOrEqual(1);
+      expect(card.counterHints.length).toBeLessThanOrEqual(2);
+      for (const hint of card.counterHints) {
+        // Причина есть тогда и только тогда, когда контрмера недоступна (D232).
+        if (hint.available) expect(hint.reason).toBeUndefined();
+        else expect(hint.reason === 'locked' || hint.reason === 'placed').toBe(true);
+      }
+      // Атрибуция карты — та же, из которой считались её плейсхолдеры: башня и маршрут фикстуры
+      // определены оба (D234), доля — доля первичного поля, то есть смертей (D241).
+      expect(card.attribution.share).toBeGreaterThan(0);
+      expect(sortedKeys(card.params)).toEqual(sortedNames(TEMPLATE_PLACEHOLDERS[card.template]));
+    }
+  });
+
+  it('Карты детерминированы из телеметрии: поведенческий ген с приростом больше 300 входит вопреки score', () => {
+    // Оба кандидата в ОДНОЙ нише, поэтому правило «≤ 1 карта на нишу» пропускает ровно одного, а
+    // `score` у поведенческого ниже: 55 против 62. Без правила «поведенческий ген с `gain > 300`
+    // обязан войти» (§8.14) карта живучести вытеснила бы карту маршрута целиком.
+    const sameNiche = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.path_preference, RAISED_PATH_PREFERENCE, CANDIDATE_NICHE, BEHAVIOR_GAIN_OVER),
+        secondCandidate(GENE.hp, RAISED_HP, CANDIDATE_NICHE, PLAIN_GAIN_HIGH),
+      ]),
+    );
+    expect(sameNiche.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    expect(sameNiche[0].gene).toBe(GENE.path_preference);
+
+    // В разных нишах обе карты проходят, но порядок задаёт то же правило: `must` кладёт
+    // поведенческую ПЕРВОЙ, хотя её `score` (27) втрое ниже статистического (187).
+    const otherNiche = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.path_preference, RAISED_PATH_PREFERENCE, CANDIDATE_NICHE, BEHAVIOR_GAIN_OVER),
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_B, PLAIN_GAIN_HIGH),
+      ]),
+    );
+    expect(otherNiche.map((card) => card.template)).toEqual(['T_ROUTE', 'T_HP', 'T_CONSOLIDATE']);
+
+    // Порог строгий: ровно 300 карты не даёт, и место уходит статистике (§8.14 — «gain > 300»).
+    const atEdge = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.path_preference, RAISED_PATH_PREFERENCE, CANDIDATE_NICHE, BEHAVIOR_GAIN_EDGE),
+        secondCandidate(GENE.hp, RAISED_HP, CANDIDATE_NICHE, PLAIN_GAIN_HIGH),
+      ]),
+    );
+    expect(atEdge.map((card) => card.template)).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+  });
+
+  it('Карты детерминированы из телеметрии: множитель поведения решает порядок карт (§8.14)', () => {
+    // Ниши обоих кандидатов населены одинаково (по 375 ‰), приросты ниже порога `must`, гены и
+    // ниши разные — то есть кроме множителя 1,5 порядок задать нечему: 112 против 93. С множителем
+    // 10/10 поведенческий кандидат даёт 75 и уходит вторым.
+    const cards = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.path_preference, RAISED_PATH_PREFERENCE, FILLER_NICHE_A, WEIGHTED_BEHAVIOR_GAIN),
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_B, WEIGHTED_PLAIN_GAIN),
+      ]),
+    );
+
+    expect(cards.map((card) => card.template)).toEqual(['T_ROUTE', 'T_HP', 'T_CONSOLIDATE']);
+    expect(cards.map((card) => card.gene)).toEqual([GENE.path_preference, GENE.hp, cards[2].gene]);
+  });
+
+  it('Карты детерминированы из телеметрии: доля ниши делится на длину элиты, а не на популяцию (C6)', () => {
+    // 378 против 375 при знаменателе 16 и 91 против 93 при знаменателе 64: единственное, что
+    // различает два прочтения «популяции после отбора», — порядок этих двух карт.
+    const cards = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.hp, RAISED_HP, CANDIDATE_NICHE, LONELY_NICHE_GAIN),
+        secondCandidate(GENE.resist_enzymatic, RAISED_RESIST, FILLER_NICHE_A, CROWDED_NICHE_GAIN),
+      ]),
+    );
+
+    expect(cards.map((card) => card.template)).toEqual(['T_HP', 'T_RESIST', 'T_CONSOLIDATE']);
+    expect(cards.map((card) => card.niche)).toEqual([CANDIDATE_NICHE, FILLER_NICHE_A, cards[2].niche]);
+  });
+
+  it('Карты детерминированы из телеметрии: равный score разводится по индексу гена и слоту потомка', () => {
+    // Ничья первого ключа построена: `trunc(1000 × 375 / 1000)` = `trunc(1002 × 375 / 1000)` = 375.
+    // Ниши разные, поэтому проходят обе карты, и порядок задаёт ТОЛЬКО `a.gene − b.gene`: живучесть
+    // (ген 1) впереди размера группы (ген 5). Обратный ключ поменял бы их местами, а пропущенное
+    // деление на промилле поставило бы первым больший прирост.
+    const byGene = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_A, CROWDED_NICHE_GAIN),
+        secondCandidate(GENE.group_size, RAISED_GROUP_SIZE, FILLER_NICHE_B, TIED_SCORE_GAIN),
+      ]),
+    );
+    expect(byGene.map((card) => card.template)).toEqual(['T_HP', 'T_GROUP', 'T_CONSOLIDATE']);
+    expect(byGene.map((card) => card.gene)).toEqual([GENE.hp, GENE.group_size, byGene[2].gene]);
+
+    // Тот же приём на третьем ключе: `score` и ген совпадают, поэтому решает слот потомка. Первое
+    // место элиты отдано БОЛЬШЕМУ слоту (17), и правило `a.child − b.child` обязано выбрать второе.
+    const byChild = explainSynthetic(
+      syntheticInput([
+        secondCandidate(GENE.hp, SECOND_RAISED_HP, FILLER_NICHE_A, TIED_SCORE_GAIN),
+        firstCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_B, CROWDED_NICHE_GAIN),
+      ]),
+    );
+    const hpData = testContent.genes[GENE.hp];
+    expect(byChild[0].eliteIndex).toBe(1);
+    expect(byChild[0].niche).toBe(FILLER_NICHE_B);
+    expect(byChild[0].delta).toBe(RAISED_HP - toStorage(hpData.default, hpData.scale));
+    // Второй кандидат несёт тот же ген, и правило «≤ 1 карта на ген» снимает его целиком (§8.14).
+    expect(byChild.map((card) => card.template)).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+
+    // Оба ключа поочерёдно ещё не говорят об их ПОРЯДКЕ: пока в каждом входе различается ровно
+    // один, перестановка второго ключа с третьим ненаблюдаема. Здесь ключи спорят: у кандидата
+    // живучести ген МЕНЬШЕ (1 против 5), а слот потомка БОЛЬШЕ (17 против 16), `score` у обоих та
+    // же ничья 375. Порядок §8.17 («score, затем ген, затем слот») ставит первой живучесть;
+    // порядок «score, затем слот, затем ген» поставил бы первым размер группы — и `composeWave`
+    // взял бы обещание другой группы (T-0.3.7).
+    const geneBeforeChild = explainSynthetic(
+      syntheticInput([
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_A, CROWDED_NICHE_GAIN),
+        firstCandidate(GENE.group_size, RAISED_GROUP_SIZE, FILLER_NICHE_B, TIED_SCORE_GAIN),
+      ]),
+    );
+    expect(geneBeforeChild.map((card) => card.template)).toEqual(['T_HP', 'T_GROUP', 'T_CONSOLIDATE']);
+    expect(geneBeforeChild.map((card) => card.gene)).toEqual([GENE.hp, GENE.group_size, geneBeforeChild[2].gene]);
+    // Слоты потомков названы прямо: без них ожидание выше читалось бы как повтор случая `byGene`,
+    // где меньшему гену достался и меньший слот.
+    expect(geneBeforeChild.map((card) => card.eliteIndex)).toEqual([0, 1, geneBeforeChild[2].eliteIndex]);
+  });
+
+  it('Карты детерминированы из телеметрии: шаблон без башни атрибуции и без маршрута не выбирается (D234)', () => {
+    // Смертей нет, утечки есть: карта стойкости непечатаема («{death_share}% смертей были от
+    // {tower_name}» про группу, которую башня не видела), а карта маршрута — печатаема. Место
+    // стойкости уходит закреплению, и `explain` не падает.
+    const withoutDeaths = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.resist_enzymatic, RAISED_RESIST, CANDIDATE_NICHE, REJECTED_GAIN, telemetryWithoutDeaths()),
+        secondCandidate(
+          GENE.path_preference,
+          RAISED_PATH_PREFERENCE,
+          FILLER_NICHE_A,
+          SURVIVING_GAIN,
+          telemetryWithoutDeaths(),
+        ),
+      ]),
+    );
+    expect(withoutDeaths.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+
+    // Башню атрибуции требует не одна стойкость: у `T_GROUP` та же башня стоит в `{tower_name}`, а
+    // её же колонку читает `{retargets}`. Строка стража у каждого шаблона своя, и снятая у одного
+    // она молчит у остальных: кандидат с нулевым `deathsByTower` прошёл бы отбор ПЕРВЫМ — его
+    // прирост в десять раз выше выжившего, — и `buildParams` уронил бы весь шаг поколения вместо
+    // того, чтобы отдать три карты.
+    const groupWithoutDeaths = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.group_size, RAISED_GROUP_SIZE, CANDIDATE_NICHE, REJECTED_GAIN, telemetryWithoutDeaths()),
+        secondCandidate(
+          GENE.path_preference,
+          RAISED_PATH_PREFERENCE,
+          FILLER_NICHE_A,
+          SURVIVING_GAIN,
+          telemetryWithoutDeaths(),
+        ),
+      ]),
+    );
+    expect(groupWithoutDeaths.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+
+    // Третий шаблон той же строки — `T_HP`: «{survive_share}% попаданий от {tower_name} она
+    // пережила» про башню, которая не убила никого, непечатаемо ровно так же.
+    const hpWithoutDeaths = explainSynthetic(
+      syntheticInput([
+        firstCandidate(GENE.hp, RAISED_HP, CANDIDATE_NICHE, REJECTED_GAIN, telemetryWithoutDeaths()),
+        secondCandidate(
+          GENE.path_preference,
+          RAISED_PATH_PREFERENCE,
+          FILLER_NICHE_A,
+          SURVIVING_GAIN,
+          telemetryWithoutDeaths(),
+        ),
+      ]),
+    );
+    expect(hpWithoutDeaths.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+
+    // Зеркальный случай: утечек нет, смерти есть. Теперь непечатаема карта маршрута, а карта
+    // живучести проходит — хотя её прирост в десять раз меньше.
+    const withoutLeaks = explainSynthetic(
+      syntheticInput([
+        firstCandidate(
+          GENE.path_preference,
+          RAISED_PATH_PREFERENCE,
+          CANDIDATE_NICHE,
+          REJECTED_GAIN,
+          telemetryWithoutLeaks(),
+        ),
+        secondCandidate(GENE.hp, RAISED_HP, FILLER_NICHE_A, SURVIVING_GAIN, telemetryWithoutLeaks()),
+      ]),
+    );
+    expect(withoutLeaks.map((card) => card.template)).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+  });
+
+  it('Карты детерминированы из телеметрии: закрепление берёт элита свободной ниши, а не лучшего по value', () => {
+    // Лучший по оценке элит (слот 0, 1000) переставлен в нишу основной карты, следующий (слот 1,
+    // 990) остался в свободной. Правило D125 «элит НЕИСПОЛЬЗОВАННОЙ ниши» называет второго; правило
+    // «просто неназванный элит» назвало бы первого и повторило бы нишу уже показанной карты.
+    const cards = explainSynthetic(bestEliteInUsedNicheInput());
+
+    expect(cards.map((card) => card.template)).toEqual(['T_HP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    expect(cards[1].eliteIndex).toBe(2);
+    expect(cards[1].niche).toBe(FILLER_NICHE_B);
+    expect(cards.map((card) => card.niche)).toEqual([CANDIDATE_NICHE, FILLER_NICHE_B, FILLER_NICHE_C]);
+  });
+
+  it('Карты детерминированы из телеметрии: ген закрепления — наибольшее отклонение в долях диапазона', () => {
+    // У элита закрепления уведены три гена: `speed` вниз на 400 из 1400 (285 ‰), `hp` вверх на 700
+    // из 3500 (200 ‰) и `resist_kinetic` вверх на 200 из 800 (250 ‰). Правило D227 называет
+    // `speed`; сырое отклонение назвало бы `hp`, отклонение без модуля — `resist_kinetic`.
+    const cards = explainSynthetic(consolidationGeneInput());
+
+    expect(cards.map((card) => card.template)).toEqual(['T_GROUP', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    expect(cards[1].eliteIndex).toBe(1);
+    expect(cards[1].gene).toBe(GENE.speed);
+  });
+
+  it('Карты детерминированы из телеметрии: при равных value закрепление берёт меньшее место в элите', () => {
+    // Слоты 0 и 1 идут вровень (1000), ниши у них разные и обе свободны. Сравнение строгое, поэтому
+    // остаётся меньшее место элиты — вторичный ключ §17.2, без которого две одинаковые оценки
+    // давали бы разные карты от прогона к прогону.
+    const cards = explainSynthetic(tiedEliteInput());
+
+    expect(cards[1].eliteIndex).toBe(1);
+    expect(cards[1].niche).toBe(FILLER_NICHE_A);
+    expect(cards[2].eliteIndex).toBe(2);
+  });
+
+  it('Карты детерминированы из телеметрии: закрепление не повторяет элиту основной карты (D26)', () => {
+    // Все места элиты, кроме кандидата, лежат в одной нише, поэтому третья карта идёт вторым
+    // проходом `consolidation` — тем, который ниши обходит. Лучший по `value` там — сам кандидат
+    // (1200 против 1000 и ниже), и без набора `usedElite` две карты получили бы один `id` вида
+    // `w2-e0`, а `composeWave` дважды взял бы геном одного слота. Слоты 1 и 2 идут вровень (990):
+    // при равенстве обязано остаться меньшее место.
+    const cards = explainSynthetic(oneNicheEliteInput());
+
+    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 1, 2]);
+    expect(cards.map((card) => card.id)).toEqual(['w2-e0', 'w2-e1', 'w2-e2']);
+    for (let i = 0; i < cards.length; i++) {
+      for (let j = i + 1; j < cards.length; j++) {
+        expect(cards[i].id, `id карт ${i} и ${j}`).not.toBe(cards[j].id);
+        expect(cards[i].eliteIndex, `элита карт ${i} и ${j}`).not.toBe(cards[j].eliteIndex);
+      }
+    }
+    // Ниша третьей карты повторяет нишу второй — это D227 дословно: неиспользованных ниш не
+    // осталось, и берётся следующий по `value` элит той же ниши.
+    expect(cards[2].niche).toBe(cards[1].niche);
+  });
+
+  it('Карты детерминированы из телеметрии: id берёт целевую волну, а gen — номер поколения (D26, D228)', () => {
+    const input = oneCandidateInput();
+    // Седьмой параметр и счётчик поколений — два разных числа, и вход это утверждает: на равных
+    // (волна 2 при поколении 1) подстановка одного вместо другого не меняет ни одной карты.
+    expect(input.population.generation + 1).not.toBe(FOREIGN_WAVE);
+
+    const cards = explainSynthetic(input, FOREIGN_WAVE);
+
+    // `id` собран из ЦЕЛЕВОЙ волны `w + 1` — той же, что получает `composeWave` (D26, D228).
+    expect(cards.map((card) => card.id)).toEqual(['w7-e0', 'w7-e1', 'w7-e2']);
+    // `gen` — переход «поколение N → N+1» оценённой популяции, и волной он не двигается (§8.2, §8.4).
+    expect(cards.map((card) => card.gen)).toEqual([2, 2, 2]);
+  });
+
+  it('Карты детерминированы из телеметрии: кандидат от третьей мутации участвует в отборе (§8.3)', () => {
+    const input = threeMutationsInput();
+    expect(mutatedCount(input.population, CHILD_SLOT)).toBe(MUTATED_STRIDE);
+
+    const cards = explainSynthetic(input);
+
+    // Третье место строки несёт поведенческий ген, и множитель 1,5 делает его `score` наибольшим
+    // из трёх (22 против 15 у обеих статистик): карта маршрута обязана быть первой. Прочитай
+    // `explain` только два первых места — первой стала бы `T_HP`, а `T_ROUTE` не появилась бы.
+    expect(cards[0].template).toBe('T_ROUTE');
+    expect(cards[0].gene).toBe(GENE.path_preference);
+    // Два первых места лежат в той же нише, и правило «≤ 1 карта на нишу» снимает их обоих —
+    // оставшиеся два места берёт закрепление (§8.14, D227).
+    expect(cards.map((card) => card.template)).toEqual(['T_ROUTE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+  });
+
+  it('Карты детерминированы из телеметрии: положительный счётчик за длиной расстановки шаблона не даёт (D234)', () => {
+    // Приём теста T-0.4.1 «победитель вне длины расстановки не даёт башни из воздуха», перенесённый
+    // на ворота `fillable`: там та же граница выписана ещё дважды, по массиву на шаблон.
+    const beyondTowers = explainSynthetic(zoneBeyondLayoutInput());
+    expect(beyondTowers).toHaveLength(CARDS_PER_GENERATION);
+    expect(beyondTowers.map((card) => card.template)).not.toContain('T_SPEED');
+
+    const beyondLandmarks = explainSynthetic(chokeBeyondBiomeInput());
+    expect(beyondLandmarks).toHaveLength(CARDS_PER_GENERATION);
+    expect(beyondLandmarks.map((card) => card.template)).not.toContain('T_CHOKE');
+  });
+
+  it('Карты детерминированы из телеметрии: башню зоны называет максимум ВНУТРИ расстановки (D242)', () => {
+    // Внутри расстановки максимум тиков зоны у тучной клетки (слот 1), за её длиной — 9000 тиков у
+    // слота 3, которого в расстановке нет. Карта обязана назвать первую и напечатать её разницу.
+    const cards = explainSynthetic(zoneWithinAndBeyondInput());
+
+    expect(cards[0].template).toBe('T_SPEED');
+    expect(cards[0].params.tower_name).toBe(zoneLayout().towers[ZONE_LAYOUT_MAST_CELL].type);
+    expect(cards[0].params.sec).toBe(ZONE_CARD_SEC);
+  });
+
+  it('Карты детерминированы из телеметрии: негодный вход explain отвергает явной ошибкой (§8.7, D228)', () => {
+    const input = oneCandidateInput();
+
+    // Оценок не столько, сколько слотов популяции: массивы пришли от разных вызовов (§8.7).
+    expectInputRejected(
+      () => explainWith(input, { fitness: input.fitness.slice(0, POPULATION_SIZE - 1) }),
+      /приспособленностей/,
+    );
+
+    // Место элиты указывает за популяцию и под неё: `elite` — индексы ЭТОЙ популяции (D31).
+    expectInputRejected(() => explainWith(input, { elite: elitePointingAt(input, POPULATION_SIZE) }), /вне популяции/);
+    expectInputRejected(() => explainWith(input, { elite: elitePointingAt(input, -1) }), /вне популяции/);
+
+    // Волна — целое ≥ 1: без проверки `explain(…, 0)` выпустил бы карты с `id` вида «w0-e0», а
+    // `explain(…, NaN)` — «wNaN-e0», и обе строки уехали бы в снапшот реплея и в `composeWave`.
+    expectInputRejected(() => explainWith(input, { wave: 0 }), /D228/);
+    expectInputRejected(() => explainWith(input, { wave: 1.5 }), /D228/);
+    expectInputRejected(() => explainWith(input, { wave: Number.NaN }), /D228/);
+
+    // Родитель кандидата лежит за популяцией: сравнивать потомка не с чем, а тихий слот 0 подставил
+    // бы карте чужую дельту и чужой прирост (§8.3).
+    const orphan = oneCandidateInput();
+    orphan.population.parentIndex[CHILD_SLOT] = POPULATION_SIZE;
+    expectInputRejected(() => explainSynthetic(orphan), /вне популяции/);
   });
 });

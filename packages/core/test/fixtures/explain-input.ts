@@ -105,6 +105,16 @@ const STARTING_ARSENAL: readonly string[] = [
 ];
 
 /**
+ * Арсенал забега прототипа для данной расстановки (D114): открытое §6.2 и поставленное в ней.
+ *
+ * Экспортируется потому, что `arsenal` с T-0.4.4 стоит и в сигнатуре `stepGeneration` — шаг 4
+ * конвейера зовёт `explain`, — а второй список тех же id в другом файле разъехался бы с этим молча.
+ */
+export function protoArsenal(layout: Layout): Arsenal {
+  return { unlocked: STARTING_ARSENAL, placed: placedTypes(layout) };
+}
+
+/**
  * Готовый вход `explain` (D114): всё, что функция дня 4 принимает, и ничего сверх того.
  *
  * Поля названы контрактом карточки и повторяют порядок параметров `explain` настолько, насколько
@@ -172,7 +182,7 @@ export function buildExplainInput(seed: number): ExplainInput {
   return {
     content: testContent,
     layout,
-    arsenal: { unlocked: STARTING_ARSENAL, placed: placedTypes(layout) },
+    arsenal: protoArsenal(layout),
     population,
     fitness,
     elite,

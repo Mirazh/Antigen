@@ -74,6 +74,8 @@ import { assignNiches, centroidsOf, kmeans, matchNiches, nicheCount, populationF
 import type { MutationBudget, Population } from '../src/evolve/population';
 import { budgetFromTuning, copyGenome, emptyPopulation, initialPopulation, mutateInto } from '../src/evolve/population';
 import { select } from '../src/evolve/select';
+import type { Arsenal } from '../src/explain/attribution';
+import { explain } from '../src/explain/explain';
 import type { Genome } from '../src/genome/genome';
 import { GENE, genomeAt, toStorage, wildTypeGenome } from '../src/genome/genome';
 import type { GenomeLimits } from '../src/genome/normalize';
@@ -119,12 +121,16 @@ import {
   spread,
   staticLayout,
 } from './fixtures/evolution-line';
+import { protoArsenal } from './fixtures/explain-input';
 import { TEST_BIOME, testBiome, testContent, testLayout } from './fixtures/wave';
 
 /** Сид забега тестов: любое целое, лишь бы одно на весь файл — от него считаются оценочные сиды. */
 const MASTER_SEED = 20260910;
 /** Амплитуда мутаций «Вспышки» в промилле (§24.3, D213) — третий вход ограничений по D223. */
 const OUTBREAK_AMPLITUDE = 250;
+
+/** Карт на поколение ровно три — контракт C6 и вход `composeWave` (§8.14, D227). */
+const CARDS_PER_GENERATION = 3;
 
 /** Завершённая волна конвейера поколения; целевая — следующая (D202). */
 const COMPLETED_WAVE = 1;
@@ -151,6 +157,16 @@ function protoLockedGenes(): Uint8Array {
     if (testContent.genes[i].phase > 0 || testBiome.lockedGenes[i] === 1) locked[i] = 1;
   }
   return locked;
+}
+
+/**
+ * Арсенал забега для шага 4 конвейера (D114): открытое §6.2 и башни эталонной расстановки.
+ *
+ * Свой список здесь не пишется: тот же арсенал собирает фикстура карт (T-0.4.2), а две копии одних
+ * и тех же id разъехались бы молча — подсказки ответа считаются принадлежностью к этим спискам.
+ */
+function testArsenal(): Arsenal {
+  return protoArsenal(testLayout());
 }
 
 /** Бюджет мутаций «Вспышки» — сложность фазы 0 передаётся явно (D213). */
@@ -2439,6 +2455,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const result = stepGeneration(
       testContent,
       testLayout(),
+      testArsenal(),
       pop,
       null,
       COSTLY_WAVE,
@@ -2481,6 +2498,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const result = stepGeneration(
       testContent,
       layout,
+      testArsenal(),
       pop,
       null,
       COSTLY_WAVE,
@@ -2505,7 +2523,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     }
   });
 
-  it('конвейер поколения идёт шагами §8.2 в фиксированном порядке, шаги 4 и 6 пока пусты', () => {
+  it('конвейер поколения идёт шагами §8.2 в фиксированном порядке, шаг 4 отдаёт три карты', () => {
     const layout = testLayout();
     const budget = testBudget();
     const pipeline = testPopulation();
@@ -2513,6 +2531,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const result = stepGeneration(
       testContent,
       layout,
+      testArsenal(),
       pipeline,
       null,
       COMPLETED_WAVE,
@@ -2525,12 +2544,15 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       emptyDiversity(),
     );
 
-    // Те же пять шагов руками, на своей копии популяции и своём свежем потоке того же сида.
+    // Те же шесть шагов руками, на своей копии популяции и своём свежем потоке того же сида.
     const manual = testPopulation();
     const rng = evoRng();
     const fitness = evaluate(testContent, manual, layout, TARGET_WAVE, testEvalBudget(manual, 1));
     const { centroids } = assignNiches(testContent, manual, null, budget, rng);
     const elite = select(manual, fitness, manual.niches, budget);
+    // Шаг 4 идёт ДО `evolve` и по ОЦЕНЁННОЙ популяции (§8.2): после эволюции в слотах 0–15 уже
+    // другая разметка ниш, и `eliteIndex` карты указывал бы не на тот геном (D26, D210).
+    const cards = explain(manual, fitness, elite, testContent, layout, testArsenal(), TARGET_WAVE);
     const evolved = evolve(testContent, manual, fitness, elite, budget, testLimits(), rng, emptyDiversity());
 
     expect(Array.from(result.elite)).toEqual(Array.from(elite));
@@ -2540,15 +2562,17 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     expect(Array.from(result.population.parentIndex)).toEqual(Array.from(evolved.population.parentIndex));
     expect(flatFitness(result.fitness)).toEqual(flatFitness(evolved.fitness));
 
-    // Шаг 4 — T-0.4.4: карт пока нет. Шаг 6 собирает состав ЦЕЛЕВОЙ волны — тем же вызовом, что
-    // повторён здесь руками: эволюционировавшая популяция, бюджет со множителем сложности и
+    // Шаг 4 — три карты из телеметрии оценки (§8.14, D227), и это те же карты, что собраны руками
+    // из той же популяции. Шаг 6 собирает состав ЦЕЛЕВОЙ волны — тем же вызовом, что повторён
+    // здесь: эволюционировавшая популяция, бюджет со множителем сложности, карты шага 4 и
     // ОТДЕЛЬНЫЙ поток `rng.compose`, а не продолжение `rng.evo` (T-0.3.7, §17.3).
-    expect(result.cards).toEqual([]);
+    expect(result.cards).toHaveLength(CARDS_PER_GENERATION);
+    expect(result.cards).toEqual(cards);
     const manualWave = composeWave(
       testContent,
       evolved.population,
       evolved.fitness,
-      [],
+      cards,
       TARGET_WAVE,
       testBiome,
       biomassDiff(testContent.tuning, TARGET_WAVE, 'outbreak'),
@@ -2560,6 +2584,30 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     expect(result.waveSpec.wave).toBe(TARGET_WAVE);
     expect(result.waveSpec.biomassBudget).toBe(manualWave.biomassBudget);
     expect(shape(result.waveSpec)).toEqual(shape(manualWave));
+
+    // Обещание карты дошло до состава волны: у каждой карты, кроме закрепления, в волне есть
+    // группа с геномом её элиты (§8.11 шаг 1, D26 — `evolve` кладёт `elite[i]` в слот `i`).
+    const waveGenomes = result.waveSpec.groups.map((group) => Array.from(group.genome));
+    let promised = 0;
+    for (const card of result.cards) {
+      if (card.template === 'T_CONSOLIDATE') continue;
+      promised++;
+      expect(waveGenomes).toContainEqual(Array.from(genomeAt(result.population, card.eliteIndex)));
+    }
+    // Волна без обещаний — другая волна: иначе предыдущее сравнение прошло бы и с пустым списком.
+    expect(promised).toBeGreaterThan(0);
+    const withoutCards = composeWave(
+      testContent,
+      evolved.population,
+      evolved.fitness,
+      [],
+      TARGET_WAVE,
+      testBiome,
+      biomassDiff(testContent.tuning, TARGET_WAVE, 'outbreak'),
+      budget,
+      stream(MASTER_SEED, 'compose', TARGET_WAVE),
+    );
+    expect(shape(result.waveSpec)).not.toEqual(shape(withoutCards));
   });
 
   it('шаги 2 и 5 идут по одному потоку rng.evo, и порядок между ними виден в геномах (§8.2, D79)', () => {
@@ -2569,6 +2617,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const result = stepGeneration(
       testContent,
       layout,
+      testArsenal(),
       pipeline,
       null,
       COMPLETED_WAVE,
@@ -2599,6 +2648,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const result = stepGeneration(
       testContent,
       layout,
+      testArsenal(),
       pop,
       null,
       COMPLETED_WAVE,
@@ -2631,6 +2681,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       stepGeneration(
         testContent,
         layout,
+        testArsenal(),
         pop,
         null,
         COMPLETED_WAVE,
@@ -2651,6 +2702,7 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       stepGeneration(
         testContent,
         testLayout(),
+        testArsenal(),
         pop,
         null,
         COMPLETED_WAVE,
@@ -3351,6 +3403,7 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
     const result = stepGeneration(
       testContent,
       testLayout(),
+      testArsenal(),
       pop,
       null,
       COMPLETED_WAVE,
@@ -3854,6 +3907,7 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
     const result = stepGeneration(
       testContent,
       testLayout(),
+      testArsenal(),
       pop,
       null,
       COMPLETED_WAVE,

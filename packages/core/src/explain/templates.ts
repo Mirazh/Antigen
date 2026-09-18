@@ -477,9 +477,7 @@ function zoneTower(tel: GroupTelemetry, layout: Layout, template: string): numbe
     if (ticks[i] > 0 && (best < 0 || ticks[i] > ticks[best])) best = i;
   }
   if (best < 0) {
-    throw new Error(
-      `buildParams: шаблон «${template}» требует башню зоны, а zoneTicksByTower пуст (D234, D242)`,
-    );
+    throw new Error(`buildParams: шаблон «${template}» требует башню зоны, а zoneTicksByTower пуст (D234, D242)`);
   }
   return best;
 }
