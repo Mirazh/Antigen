@@ -20,9 +20,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { BiomeData } from '@antigen/core';
+import { Container, Graphics } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RenderApp } from '../src/render/app';
+import { CELL_PX } from '../src/render/app';
 import { availableField, bootstrap, fetchContent, pickBiome } from '../src/main';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -191,12 +193,16 @@ describe('точка входа', () => {
     const resizes: number[][] = [];
     let seenCanvas: HTMLCanvasElement | undefined;
     let seenBiome: BiomeData | undefined;
+    // Слой поля настоящий: `Container` живёт без рендерера, и на нём видно, что статика T-0.5.2
+    // доехала до сцены, а не осталась в локальной переменной.
+    const field = new Container();
 
     await bootstrap({
       createRender: (canvas: HTMLCanvasElement, biome: BiomeData): Promise<RenderApp> => {
         seenCanvas = canvas;
         seenBiome = biome;
         return Promise.resolve({
+          field,
           resize: (availW: number, availH: number): void => {
             resizes.push([availW, availH]);
           },
@@ -207,6 +213,23 @@ describe('точка входа', () => {
     // Канвас — тот самый `#field` из разметки, а не любой `<canvas>`.
     expect(seenCanvas).toBe(element('#field'));
     expect(seenBiome?.id).toBe('biome:bloodstream');
+    // На слое поля — одна графика плиток и по силуэту на каждую башню эталонной расстановки
+    // прототипа (T-0.2.6, четыре прототипные башни C4): пустой слой означал бы поле без карты.
+    expect(field.children).toHaveLength(1 + 4);
+    // Порядок детей — контракт перекрытия, а не деталь раскладки: плитки ложатся первыми, силуэты
+    // башен поверх них. Перенос `addChild(tiles)` под `drawTowers` длины слоя не меняет, а на
+    // экране прячет все четыре башни под картой поля.
+    const [tiles, ...silhouettes] = field.children;
+    expect(
+      (tiles as Graphics).context.instructions,
+      'первый ребёнок слоя `field` — графика плиток: по заливке на каждую клетку биома',
+    ).toHaveLength((seenBiome?.width ?? 0) * (seenBiome?.height ?? 0));
+    expect([tiles.position.x, tiles.position.y], 'плитки лежат в начале координат поля').toEqual([0, 0]);
+    for (const silhouette of silhouettes) {
+      // Силуэты идут после плиток и стоят в центрах своих клеток — полклетки в обеих координатах.
+      expect(silhouette.position.x % CELL_PX, 'силуэт башни не в центре клетки').toBe(CELL_PX / 2);
+      expect(silhouette.position.y % CELL_PX, 'силуэт башни не в центре клетки').toBe(CELL_PX / 2);
+    }
     // Поле уложено сразу при загрузке, а не только по первому изменению окна.
     expect(resizes).toEqual([[800, 720]]);
 
