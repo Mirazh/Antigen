@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Антиген</title>
+    <link rel="stylesheet" href="/src/ui/layout.css" />
+  </head>
+  <body>
+    <!--
+      Шесть элементов раскладки §14.3. Порядок в разметке — порядок колонок grid: канвас поля в
+      первой, панель во второй. Четыре оставшихся слоя позиционируются абсолютно и из потока grid
+      выпадают, поэтому их место в разметке на раскладку не влияет, а `z-index` задан в layout.css
+      колонкой `z` той же таблицы.
+    -->
+    <div id="app">
+      <canvas id="field"></canvas>
+      <div id="panel"></div>
+      <div id="hud"></div>
+      <div id="screen"></div>
+      <div id="modal"></div>
+      <div id="toast"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
