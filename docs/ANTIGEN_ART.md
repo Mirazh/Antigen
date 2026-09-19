@@ -279,7 +279,7 @@ export function buildPathogenView(g: Genome, pal: Palette, lod: 0|1|2): Pathogen
   const root = new Container();
   const body = new Graphics(ctx);                          // GraphicsContext разделяется между экземплярами
   root.addChild(body);
-  const parts = lod < 2 ? buildDynamic(q, pal) : null;     // жгутики, пульс, гало — на экземпляр
+  const parts = lod < 2 ? buildDynamic(g, q, pal) : null;     // жгутики, пульс, гало — на экземпляр
   if (parts) root.addChild(parts.appendages, parts.nucleus);
   const icons = pickIcons(q, 2);                         // иконки идут НЕ в `root`, а в общий контейнер
   // `icons` расстановки (проза выше): они рисуются над всеми существами сразу. Чем именно вид
