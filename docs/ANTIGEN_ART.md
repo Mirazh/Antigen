@@ -48,14 +48,19 @@
 | Роль | HEX | Где используется |
 |---|---|---|
 | Фон | `#F7F4EE` | канвас, экраны |
-| Ткань | `#E4DCCB` | `tissue`, `buildable` |
+| Ткань | `#E4DCCB` | `tissue` — полный тон |
+| Ткань, строимая | `#E4DCCB` при `fill-opacity` 0,45 | `buildable` — тот же тон бледнее, чтобы силуэт башни читался на нём |
 | Союзник | `#1F6FB2` | контур башен, сосуды |
 | Враг | `#D9532B` | тело патогена |
 | Опасность | `#B3261E` | HP ядра, утечка |
 | UI / текст | `#1E2430` | текст, контуры 1,5–2 px |
 | Акцент | `#159A8E` | выбор, «Готов», кнопки карт |
+| `kinetic` · фагоцитоз | `#6B7A8C` | сектор `resist_kinetic`, эффект кинетического урона |
+| `oxidative` · огонь | `#E39B1B` | сектор `resist_oxidative`, эффект окислительного урона |
+| `enzymatic` · кислота | `#3F9A4A` | сектор `resist_enzymatic`, эффект кислоты |
+| `signal` · замедление | `#8E6BC1` | поле замедления, `toxin` |
 
-Производный тон: стенка `#B9AE9B`.
+Одиннадцать ролей D139 — семь свотчей направления выше плюс четыре цвета типов урона; HEX сверены с `docs/art/mockups/palette-infographic.svg`. Подложки панели (`derived.panel`) у `infographic` нет и не нужно: панель стоит на роли «Фон» `#F7F4EE`, а карточки — белые `#FFFFFF` (обмерено по `docs/art/mockups/mockup-infographic.svg`: три прямоугольника `x=800 w=464`). Производные тоны, ролями НЕ являющиеся: стенка `#B9AE9B`; тёмный тон врага (`enemyDark` псевдокода §4.3) — это тёмный контур `#1E2430` роли «UI / текст», которым мокап и обводит тела.
 
 **Типографика:** Inter 600/700 (заголовки, UI), IBM Plex Mono 400 (числа, сиды, id); fallback `system-ui, Arial, sans-serif` / `ui-monospace, Menlo, monospace`. Обе покрывают кириллицу. Локально: 3 файла `woff2` (Inter 600, Inter 700, Plex Mono 400), subset латиница + кириллица, ориентировочно ≈120 КБ gzip.
 
@@ -250,7 +255,7 @@
 | `latency` 0–5 с | иконка «⏱» + свёрнутое тело `0,7r` | только в состоянии `dormant` у входа | 5 |
 | `path_preference` −1–+1 | наклон жгутиков (движение) | наклон жгутиков 15°·v к предпочитаемой стороне; стрелка у входа в превью `build` | 4 |
 
-**Права на каналы** (чтобы при 22 генах картинка не превращалась в кашу): **форму** (масштаб, доли, кольцо) меняют только `size`, `split_on_death`, `armor_shell`, `hp`; **паттерн** — только четыре гена с собственной зоной каждый (три фиксированных сектора одного базового кольца и диск для спор), поэтому три стойкости и споры сосуществуют без наложения, а положение сектора — второй канал дальтоник-дублирования; **контур** — один стиль по приоритету `burrow` > `camouflage` > `resist_signal`; **цвет/alpha/свет** — `camouflage`, `decoy` (белое гало — ахроматика); **движение** — `speed`, `path_preference`, `regen`, `mutability`, `toxin`, `swarm`, `tower_fear`, `group_size` (только 1 с после спавна); **иконки** — только `tower_fear`, `burrow`, `choke_pause`, `latency`, не более 2 (два с наибольшим v/range; при равенстве — меньший индекс гена). Палитра тела — четыре семантических цвета (стальной, янтарный, зелёный, фиолетовый) + ахроматика; цвет линии на теле не рисуется никогда (только UI и превью).
+**Права на каналы** (чтобы при 22 генах картинка не превращалась в кашу): **форму** (масштаб, доли, кольцо) меняют только `size`, `split_on_death`, `armor_shell`, `hp`; **паттерн** — только четыре гена с собственной зоной каждый (три фиксированных сектора одного базового кольца и диск для спор), поэтому три стойкости и споры сосуществуют без наложения, а положение сектора — второй канал дальтоник-дублирования; **контур** — один стиль по приоритету `burrow` > `camouflage` > `resist_signal`; **цвет/alpha/свет** — `camouflage`, `decoy` (белое гало — ахроматика); **движение** — `speed`, `path_preference`, `regen`, `mutability`, `toxin`, `swarm`, `tower_fear`, `group_size` (только 1 с после спавна); **иконки** — только `tower_fear`, `burrow`, `choke_pause`, `latency`, не более 2 (два с наибольшим v/range; при равенстве — меньший индекс гена). Палитра тела — базовый цвет роли «Враг» `#D9532B` (D250) плюс четыре семантических цвета (стальной `#6B7A8C`, янтарный `#E39B1B`, зелёный `#3F9A4A`, фиолетовый `#8E6BC1`) и ахроматика контура и гало; цвет линии на теле не рисуется никогда (только UI и превью).
 
 ### 4.2 Правило нагрузки: ≤4 телесных канала + ≤2 иконки
 
@@ -262,13 +267,13 @@
 
 ```ts
 // apps/game/src/render/pathogen.ts
-export interface PathogenView { root: Container; key: number; lod: 0|1|2; tick(dtMs: number, s: CreatureState): void; }
+export interface PathogenView { root: Container; key: number; lod: 0|1|2; tick(dtMs: number, s: CreatureViewState): void; }   // D254: имя `CreatureState` занято перечислением ядра
 
 const ctxCache = new Map<number, GraphicsContext>();      // LRU, cap 512
-// quantizeForVisual — чистая функция ядра (packages/core), 22 корзины по таблице 4.1
+export function quantizeForVisual(g: Genome): Int32Array /* D193 */  // чистая функция ядра (packages/core), 22 корзины по таблице 4.1
 export function buildPathogenView(g: Genome, pal: Palette, lod: 0|1|2): PathogenView {
   const q = quantizeForVisual(g);
-  const key = fnv1a32(q);                                  // хэш квантованного генома
+  const key = fnv1a32Words(q) /* D193 */;                  // хэш квантованного генома
   let ctx = ctxCache.get(key);
   if (!ctx) { ctx = drawStatic(q, pal); ctxCache.set(key, ctx); }   // тело, кольцо, паттерны, доли, сердцевина
   const root = new Container();
@@ -276,7 +281,10 @@ export function buildPathogenView(g: Genome, pal: Palette, lod: 0|1|2): Pathogen
   root.addChild(body);
   const parts = lod < 2 ? buildDynamic(q, pal) : null;     // жгутики, пульс, гало — на экземпляр
   if (parts) root.addChild(parts.appendages, parts.nucleus);
-  const icons = pickIcons(q, 2); iconLayer.attach(root, icons);
+  const icons = pickIcons(q, 2);                         // иконки идут НЕ в `root`, а в общий контейнер
+  // `icons` расстановки (проза выше): они рисуются над всеми существами сразу. Чем именно вид
+  // отдаёт их наружу — полем результата или параметром — выбирает исполнитель T-0.5.3 и пишет
+  // строкой в журнал дня; прежняя запись звала необъявленный `iconLayer` и клала их в `root`.
   return { root, key, lod, tick: (dt, s) => animate(parts, s, dt, lod) };
 }
 ```
