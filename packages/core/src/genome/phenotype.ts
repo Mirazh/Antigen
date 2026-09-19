@@ -39,6 +39,8 @@ import { GENE_COUNT } from '../content/biome';
 import type { ContentIndex, GeneData, Tuning } from '../content/index';
 import type { ClassParams } from '../flowfield/flowfield';
 import { SIZE_MUL_PERMILLE, clamp, roundHalfUp } from '../math/int';
+// Тиков в секунде — общая константа шага §17.2: из неё считаются `chokePauseTicks` и `latencyTicks`.
+import { TICKS_PER_SECOND } from '../math/time';
 
 import { GENE, type Genome } from './genome';
 import { visualKey } from './quantize';
@@ -53,8 +55,6 @@ const BASE_BIOMASS_COST_MILLI = 10_000;
 const MIN_BIOMASS_COST = 4;
 /** Единиц в клетке (D4, §17.2): 1 клетка = 1024 единиц позиции. */
 const CELL_UNITS = 1024;
-/** Тиков в секунде: шаг 50 мс, 20 Гц (§17.2). */
-const TICKS_PER_SECOND = 20;
 /** Потолок стойкости в промилле — `clamp(…, 0, 800)` строки `resistEff` §7.6. */
 const RESIST_MAX_PERMILLE = 800;
 /** Нижняя граница ряда `sizeMul` в промилле: `SIZE_MUL_PERMILLE[0]` — это `size` 0.7 (§7.6). */

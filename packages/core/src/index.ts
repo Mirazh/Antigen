@@ -28,6 +28,10 @@ export { pickDistinct, signedPermille, weightedPick } from './rng/helpers';
 // math — T-0.1.9. Единственная функция округления ядра и таблицы взамен запрещённых §17.2
 // `Math.pow` и `Math.log`; второй функции округления в фазе 0 не заводится ни в одном пакете.
 export { LOG2_PERMILLE, SIZE_MUL_PERMILLE, clamp, isqrt, roundHalfUp } from './math/int';
+// math/time — T-0.5.5. Фиксированный шаг §17.2 одним местом: до неё 20 Гц стояли тремя приватными
+// копиями, а в миллисекундах шага не существовало вовсе. Наружу выходит только `MS_PER_TICK` —
+// им лок-степ представления (T-0.5.5) и клиент Worker (T-0.6.2) меряют накопитель кадра.
+export { MS_PER_TICK } from './math/time';
 
 // grid — T-0.1.5; наложение `Layout` на `cells` (клетки `tower` и `barrier`) — `applyLayout`,
 // T-0.2.3: его зовёт `startWave` до того, как печётся первое поле класса.
@@ -227,8 +231,10 @@ export { DeathCause, stepWave } from './sim/step';
 // это `hashWaveEnd` (D107, D164: строка 16 hex), поле `anomalyFlags` допишет T-0.9.1.
 // `protoLayout` — единственный алгоритм эталонной расстановки прототипа: `benchLayout` (T-0.2.7),
 // `buildExplainInput` (T-0.4.2) и `buildParityCase` (T-0.5.8) берут расстановку отсюда.
+// `finishWave` дописала T-0.5.5 (D251): конец волны — хэш, запись `WAVE_END` и сборка
+// `WaveResult` — пишется одним слоем, и зовут его оба пути, раннер и лок-степ представления.
 export type { WaveResult } from './sim/simulate';
-export { simulateWave } from './sim/simulate';
+export { finishWave, simulateWave } from './sim/simulate';
 export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают

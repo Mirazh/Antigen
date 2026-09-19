@@ -26,6 +26,8 @@ import type { BiomeData } from '../content/biome';
 import type { Genome } from '../genome/genome';
 import type { Grid } from '../grid/grid';
 import { CellType, OPPOSITE, coreCells, cutsCorner, makeGrid, neighbor, walkable } from '../grid/grid';
+// Тиков в секунде — общая константа шага §17.2: делитель `crossTicks / 20` в `expectedDamage` (§5.3).
+import { TICKS_PER_SECOND } from '../math/time';
 import { dpsEffective, slowPermilleAt } from '../sim/towers';
 import { IntMinHeap } from './heap';
 
@@ -132,9 +134,6 @@ const ROUTE_PENALTY_PER_UNIT = 6;
 
 /** Множитель `slow_penalty` (C3): базовая цена клетки 10, отсюда `trunc(10 × slow × (1000 − r) / 10⁶)`. */
 const SLOW_PENALTY_PER_UNIT = 10;
-
-/** Тиков в секунде: делитель `crossTicks / 20` в `expectedDamage` (§5.3, §17.2). */
-const TICKS_PER_SECOND = 20;
 
 /** Клетка — 1024 мировых единицы: числитель `crossTicks = 1024 / speedUnitsPerTick` (C3). */
 const CELL_UNITS = 1024;

@@ -29,13 +29,12 @@ import type { Genome } from '../genome/genome';
 import { GENE } from '../genome/genome';
 import type { Grid } from '../grid/grid';
 import { clamp, roundHalfUp } from '../math/int';
+// Тиков в секунде — общая константа шага §17.2: множитель `× 20 / hitTicks` формулы D88.
+import { TICKS_PER_SECOND } from '../math/time';
 import type { Layout, TowerInstance } from './layout';
 import { TARGET_PRIORITIES } from './layout';
 import type { SimState } from './state';
 import { CreatureColumn, CreatureState, SPAWN_STRIDE, SpawnColumn, TowerColumn } from './state';
-
-/** Тиков в секунде (§17.2, шаг 50 мс): множитель `× 20 / hitTicks` формулы D88. */
-const TICKS_PER_SECOND = 20;
 
 /** Периодический урон начисляется раз в 10 тиков (D78, C4). */
 export const PERIODIC_INTERVAL_TICKS = 10;

@@ -71,11 +71,19 @@ import {
 } from '../src/sim/towers';
 import type { WaveSpec } from '../src/sim/wave-spec';
 import { PROTO_TOWER_IDS, protoLayout } from '../src/sim/proto-layout';
-import { simulateWave } from '../src/sim/simulate';
+import { finishWave, simulateWave } from '../src/sim/simulate';
 // Фикстура волны T-0.2.6: её же читает `determinism.test.ts`, поэтому она несёт свой индекс
 // контента. Второй экземпляр `ContentIndex` в этом файле ничего не стоит — `loadContent` чиста, а
 // общая фикстура важнее: две копии волны разошлись бы молча, и два файла сравнивали бы разное.
-import { testBiome, testContent, testLayout, testWaveSpec, testWaveSpecToCap } from './fixtures/wave';
+import {
+  testBiome,
+  testContent,
+  testLayout,
+  testWaveSpec,
+  testWaveSpecSkewed,
+  testWaveSpecToCap,
+  testWaveSpecVaried,
+} from './fixtures/wave';
 
 const content: ContentIndex = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -153,6 +161,21 @@ function place(state: SimState, groupIndex: number, x: number, y: number, hp: nu
   columns[CreatureColumn.state][slot] = CreatureState.moving;
   state.alive++;
   return slot;
+}
+
+/**
+ * Сумма отметок тепловой карты — число событий, которые в неё легли.
+ *
+ * Карты `deathHeat` и `leakHeat` одной длины по построению (обе — с поле биома), поэтому длиной они
+ * не различаются вовсе и перестановка полей `WaveResult` под проверкой длины неразличима. Сумма же
+ * у каждой своя и равна своему счётчику штук (D175).
+ *
+ * @param heat тепловая карта: индекс — клетка, значение — число отметок
+ */
+function sumOf(heat: Int32Array): number {
+  let total = 0;
+  for (let cell = 0; cell < heat.length; cell++) total += heat[cell];
+  return total;
 }
 
 /** Геном дикого типа с точечными правками — вход всех тестов конвейера урона. */
@@ -1621,32 +1644,152 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
   });
 
   it('WaveResult собирает счётчики §8.17 в единицах D175', () => {
-    const spec = testWaveSpec();
-    const result = simulateWave(testContent, testLayout(), spec, SEED);
+    // Волна с ПЕРЕКОШЕННЫМИ входами, а не обычная фикстура: у той входы чередуются поровну, 12
+    // убитых против 12 утёкших, и поля `killed` и `leaked` под перестановкой неразличимы — вместе
+    // со всем, что из них выводится (сумма, «утекло больше нуля», `leakedBiomass === leaked × 10`).
+    // D175 разводит их как разные единицы смысла, и проверяются они здесь поштучно.
+    const result = simulateWave(testContent, testLayout(), testWaveSpecSkewed(), SEED);
 
     // Волна кончилась сама: все выпущенные существа убиты или утекли, до потолка дело не дошло.
     expect(result.ticks).toBeLessThan(testBiome.waveCapTicks);
     expect(result.survived).toBe(0);
-    // `killed` и `leaked` — ШТУКИ, `spawnedBiomass` и `leakedBiomass` — БИОМАССА (D175). Дикий тип
-    // стоит 10 биомассы (C3), поэтому 24 существа дают ровно 240.
+    // `killed` и `leaked` — ШТУКИ (D175), каждое своим числом: девять групп по два идут севером,
+    // который накрыт расстановкой, и гибнут; три группы по два идут югом и утекают целиком.
+    expect(result.killed).toBe(18);
+    expect(result.leaked).toBe(6);
     expect(result.killed + result.leaked).toBe(24);
+    // `spawnedBiomass` и `leakedBiomass` — БИОМАССА (D175), и совпасть со штуками они не могут:
+    // дикий тип стоит 10 биомассы (C3), поэтому 24 существа дают 240, а шесть утёкших — 60.
     expect(result.spawnedBiomass).toBe(240);
-    expect(result.leaked).toBeGreaterThan(0);
-    expect(result.leakedBiomass).toBe(result.leaked * 10);
+    expect(result.leakedBiomass).toBe(60);
     // Урон утечки равен `biomassCost` без делителя (D22, `leakDamageDivisor = 1`), поэтому
     // `coreDamage` численно совпадает с утёкшей биомассой — это следствие, а не тождество полей.
-    expect(result.coreDamage).toBe(result.leakedBiomass);
+    expect(result.coreDamage).toBe(60);
     expect(result.deathHeat).toHaveLength(testBiome.width * testBiome.height);
     expect(result.leakHeat).toHaveLength(testBiome.width * testBiome.height);
+
+    // Тепловые карты — не длиной: длины у них равны по построению, и поменянные местами поля такую
+    // проверку проходят насквозь. Разводит их СОСТОЯНИЕ волны. Смерть пишется в клетку гибели, а
+    // утечка — в клетку ядра, поэтому сумма каждой карты равна своему счётчику штук, и на
+    // перекошенной волне суммы разные: 18 против 6.
+    expect(sumOf(result.deathHeat), 'в карте смертей ровно `killed` отметок').toBe(result.killed);
+    expect(sumOf(result.leakHeat), 'в карте утечек ровно `leaked` отметок').toBe(result.leaked);
+    expect(sumOf(result.deathHeat), 'волна перекошена: суммы карт не совпадают').not.toBe(sumOf(result.leakHeat));
+
+    // Клетки у карт тоже разные: утечка засчитывается только на `core_organ` (D22, шаг 5), смерть —
+    // там, где существо застало попадание. Значит вне ядра карта утечек пуста, а карта смертей нет.
+    const heatGrid = makeGrid(testBiome);
+    let deathsOutsideCore = 0;
+    for (let cell = 0; cell < heatGrid.cells.length; cell++) {
+      if (heatGrid.cells[cell] === CellType.core_organ) continue;
+      expect(result.leakHeat[cell], `утечка засчитана вне ядра, клетка ${cell}`).toBe(0);
+      deathsOutsideCore += result.deathHeat[cell];
+    }
+    expect(deathsOutsideCore, 'смерти лежат не только у ядра').toBeGreaterThan(0);
+
+    // Обычная фикстура рядом: на ней сходится только сумма, и это ровно та проверка, которая
+    // перестановку полей пережила бы. Она остаётся — но как проверка суммы, а не счётчиков.
+    const even = simulateWave(testContent, testLayout(), testWaveSpec(), SEED);
+    expect(even.killed + even.leaked).toBe(24);
+    expect(even.spawnedBiomass).toBe(240);
+  });
+
+  it('WaveResult.coreDamage считается по HP ядра, а не по утёкшей биомассе', () => {
+    // Штатный делитель утечки — единица (D22), и при нём `coreDamage` и `leakedBiomass` численно
+    // СОВПАДАЮТ: оба равны 60. Сверка с числом такое совпадение не различает вовсе, а совпадение —
+    // следствие делителя, а не тождество полей (D175). Поэтому волна гоняется на контенте с
+    // делителем 2: там урон по ядру `trunc(10 / 2) = 5` на существо, то есть 30 против шестидесяти
+    // утёкшей биомассы, и подмена источника видна первым же числом. Правится ровно один ключ
+    // `tuning.run.leakDamageDivisor` — состав волны, расстановка и число утёкших не меняются
+    // (делитель не трогает ни одного шага тика, кроме урона ядру).
+    const halvedTuning = {
+      ...(tuningJson as unknown as TuningJson),
+      run: { ...(tuningJson as unknown as TuningJson).run, leakDamageDivisor: 2 },
+    };
+    const halved = loadContent({
+      biomes: biomesJson as unknown as Record<string, BiomeJson>,
+      towers: towersJson as unknown as Record<string, TowerJson>,
+      genes: genesJson as unknown as Record<string, GeneJson>,
+      tuning: halvedTuning,
+    });
+    const halvedBiome = halved.biomes['biome:bloodstream'];
+
+    // Цикл §8.17 вручную, а не `simulateWave`: состояние волны — независимый источник, и только
+    // через него читается HP ядра до и после.
+    const state = startWave(halved, protoLayout(halved, halvedBiome), testWaveSpecSkewed(), SEED);
+    const coreHpAtStart = state.coreHp;
+    const noActions: Action[] = [];
+    while (state.tick < halvedBiome.waveCapTicks && (state.alive > 0 || state.pendingGroups > 0)) {
+      stepWave(state, noActions, 1);
+    }
+    const result = finishWave(state);
+
+    // Волна та же самая: шесть утёкших, 60 утёкшей биомассы (D175 — это мера биомассы, не урона).
+    expect(result.leaked).toBe(6);
+    expect(result.leakedBiomass).toBe(60);
+    // Ядро выстояло: клампа в ноль не было (D97), поэтому разница HP читается как нанесённый урон.
+    expect(state.coreHp).toBeGreaterThan(0);
+    expect(result.coreDamage, 'урон по ядру — ровно то, что ядро потеряло').toBe(coreHpAtStart - state.coreHp);
+    expect(result.coreDamage).toBe(30);
+    expect(result.coreDamage, 'делитель развёл урон и биомассу').not.toBe(result.leakedBiomass);
+  });
+
+  it('WaveResult отдаёт deathHeat, leakHeat и events копиями, а не видами на состояние волны', () => {
+    // Инвариант объявлен у самого `WaveResult`: три буфера — копии. Причина не в стиле. `WaveResult`
+    // переживает состояние волны, лок-степ T-0.5.5 держит их оба разом (кадры после `finish()` идут
+    // дальше), а §17.7 и T-0.6.1 отправляют ровно эти буферы `transfer`ом — вид отсоединил бы
+    // вместе с собой всю ёмкость волны. Проверяется владение, а не содержимое: содержимое у вида и
+    // у копии одинаково ровно до первой правки состояния.
+    const state = startWave(testContent, testLayout(), testWaveSpecSkewed(), SEED);
+    const noActions: Action[] = [];
+    while (state.tick < testBiome.waveCapTicks && (state.alive > 0 || state.pendingGroups > 0)) {
+      stepWave(state, noActions, 1);
+    }
+    const result = finishWave(state);
+
+    expect(result.deathHeat.buffer).not.toBe(state.deathHeat.buffer);
+    expect(result.leakHeat.buffer).not.toBe(state.leakHeat.buffer);
+    expect(result.events.buffer).not.toBe(state.events.buffer);
+    // Журнал вдобавок подрезан по `eventCount` и занимает свой буфер целиком: вид на ёмкость волны
+    // (≈3,7 МБ, решение дня 2 №23) держал бы её живой ради заполненной четверти.
+    expect(result.events.byteOffset).toBe(0);
+    expect(result.events.buffer.byteLength).toBe(result.events.byteLength);
+    expect(result.events.length).toBeLessThan(state.events.length);
+
+    // То же поведением, а не сравнением ссылок: правка состояния после `finishWave` итога не
+    // касается. Именно так дефект и выглядел бы снаружи — буфер, переписанный под ногами владельца.
+    const deathBefore = result.deathHeat[0];
+    const leakBefore = result.leakHeat[0];
+    const eventBefore = result.events[0];
+    state.deathHeat[0] += 1;
+    state.leakHeat[0] += 1;
+    state.events[0] += 1;
+    expect(result.deathHeat[0]).toBe(deathBefore);
+    expect(result.leakHeat[0]).toBe(leakBefore);
+    expect(result.events[0]).toBe(eventBefore);
   });
 
   it('WaveResult.telemetry идёт по группам WaveSpec, а total — их сумма', () => {
-    const spec = testWaveSpec();
+    // Волна с РАЗНЫМИ размерами групп, а не обычная фикстура: у той все группы по `group_size`
+    // дикого типа (C5), и `count` — единственное, чем запись телеметрии связана со своей группой, —
+    // у всех записей одинаков. Тогда ПОРЯДОК списка ненаблюдаем вовсе: перевёрнутый список групп
+    // (`collectTelemetry(state, [...groups].reverse())`) даёт ту же телеметрию до последнего слова.
+    // Между тем на соответствии «запись ↔ группа» стоит геном группы: приспособленность (C13,
+    // D173), размер группы оценки (D202) и атрибуция карт дня 4 читают телеметрию по индексу.
+    const spec = testWaveSpecVaried();
     const result = simulateWave(testContent, testLayout(), spec, SEED);
 
     expect(result.telemetry).toHaveLength(spec.groups.length);
-    // `count` группы — размер из `WaveSpec` (D173), а не число дошедших.
-    for (let g = 0; g < spec.groups.length; g++) expect(result.telemetry[g].count).toBe(spec.groups[g].count);
+    // Волна годна для проверки порядка: размеры групп различаются, и первый не равен последнему —
+    // иначе поэлементная сверка ниже зелена на любой перестановке.
+    expect(spec.groups[0].count, 'размеры групп этой волны различаются').not.toBe(
+      spec.groups[spec.groups.length - 1].count,
+    );
+    // `count` группы — размер из `WaveSpec` (D173), а не число дошедших, и каждая запись несёт
+    // размер СВОЕЙ группы: сверка поэлементная, по индексу.
+    for (let g = 0; g < spec.groups.length; g++) {
+      expect(result.telemetry[g].count, `группа ${g}: размер своей группы, а не соседней`).toBe(spec.groups[g].count);
+    }
 
     let damageTaken = 0;
     let hits = 0;

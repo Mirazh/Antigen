@@ -39,6 +39,7 @@
 | `packages/core/src/grid/grid.ts` | Сетка 24x16, типы клеток, соседство и восемь табличных направлений | 1 | `Grid`, `CellType`, `walkable`, `coreCells`, `shift`, `neighbor` … |
 | `packages/core/src/hash/fnv.ts` | FNV-1a: строковый и пословный проходы, hash64lite; hashState и hashWaveEnd дописываются на дне 2, когда появляется SimState | 1 | `FNV_OFFSET`, `FNV_PRIME`, `FNV_OFFSET_B`, `fnv1a32Str`, `fnv1a32Words`, `hash64lite` … |
 | `packages/core/src/index.ts` | Единственная публичная поверхность ядра — реэкспорт имён всех модулей; дополняется каждым днём фазы 0 | 1 | `реэкспорт публичных имён grid, flowfield, sim, genome, evolve, compose, explain, rng, hash, replay, worker-protocol` |
+| `packages/core/src/math/time.ts` | Шаг тика: `TICKS_PER_SECOND` и `MS_PER_TICK`; листовой модуль, чтобы константу видели и `flowfield`, и `sim` (T-0.5.5) | 5 | `MS_PER_TICK` |
 | `packages/core/src/math/int.ts` | Целочисленные помощники и таблицы взамен запрещённых Math.*; таблица log2 начинает использоваться с дня 3 | 1 | `roundHalfUp`, `isqrt`, `clamp`, `SIZE_MUL_PERMILLE`, `LOG2_PERMILLE` |
 | `packages/core/src/rng/helpers.ts` | Помощники с зафиксированным числом и порядком розыгрышей | 1 | `signedPermille`, `pickDistinct`, `weightedPick` |
 | `packages/core/src/rng/sfc32.ts` | ГСЧ sfc32 и деривация именованных потоков через splitmix32 | 1 | `Rng`, `Sfc32`, `stream`, `splitmix32` |
@@ -113,6 +114,7 @@
 | `apps/game/src/render/palette.ts` | Загрузка палитры и типизированный доступ к ролям цвета | 5 | `Palette`, `loadPalette` |
 | `apps/game/src/render/pathogen.ts` | Процедурная сборка спрайта патогена с кэшем GraphicsContext; LOD — фаза 1 | 5 | `PathogenView`, `CreatureViewState` (D254), `buildPathogenView` |
 | `apps/game/src/render/playback.ts` | Воспроизведение потока events: позиции из MOVE, привязка к геному через SPAWN, линейная интерполяция с задержкой в один тик | 5 | `Playback`, `applyEvents`, `interpolate` |
+| `apps/game/src/state/wave-loop.ts` | Лок-степ боевой волны в главном потоке: накопитель кадров, `stepWave`, `finishWave`; день 6 меняет транспорт, а не форму цикла | 5 | `WaveLoop`, `createWaveLoop`, `runWaveToEnd` |
 | `apps/game/src/state/store.ts` | Плоский стор UI: пара `get` + `subscribe`, которую читает `useSyncExternalStore` (D249) | 5 | `createStore`, `Store` |
 | `apps/game/src/ui/build-panel.tsx` | Компоненты React фазы строительства: магазин, призрак постройки, отказ «Путь перекрыт»; корень React заводит и снимает `mountBuildPanel` (D249) | 5 | `mountBuildPanel` |
 | `apps/game/src/ui/layout.css` | CSS grid оверлея, z-индексы, pointer-events и переменные панели и масштаба UI | 5 | `#app`, `#hud`, `#panel`, `#screen`, `#modal`, `#toast` … |
@@ -1076,7 +1078,7 @@ flowchart LR
 
 Спецификация. GDD §17.7 — два экземпляра одного скрипта, поля сообщений, «`wallMs` меряет Worker-обёртка в `apps/game`»; §8.12 — дедлайн от входа в `report`, `msPerRun = wallMs / runs`, ядру ступень приходит параметром; §8.2 — порядок шагов поколения `evaluate → kmeans → select → explain → evolve → composeWave`; §17.2 — `performance` в ядре запрещён.
 
-В репозитории появится. `apps/game/src/worker/core.worker.ts` (тонкая оболочка над диспетчером), `apps/game/src/worker/dispatch.ts` (`createDispatcher`), `apps/game/src/worker/client.ts` (`CoreClient`, `createClient`, `createWorkers`, `measureMsPerRun`), `apps/game/test/worker-client.test.ts`.
+В репозитории появится. `apps/game/src/worker/core.worker.ts` (тонкая оболочка над диспетчером), `apps/game/src/worker/dispatch.ts` (`createDispatcher`), `apps/game/src/worker/client.ts` (`CoreClient`, `createClient`, `createWorkers`, `measureMsPerRun`), `apps/game/test/worker-client.test.ts`. Правка: `apps/game/src/state/wave-loop.ts` — те же вызовы уходят за `CoreClient`, меняется транспорт, а не форма цикла (T-0.5.5).
 
 Контракт. Имя интерфейса клиента — `CoreClient`, и другого нет: тип `WorkerClient` в проекте не существует (им ошибочно пользовалась T-0.10.6). `CoreClient`: `init(content, contentHash)`, `evolve(req, onProgress) → Promise<EvolvedResult>`, `startWave(layout, spec, seed)`, `stepWave(ticks, actions)`, `onEvents(cb)`, `abort()`, поле `msPerRun`; `contentHash` приходит готовым из ядра (T-0.1.10), клиент его не считает. `createClient(port: MessageEndpoint)` — `MessageEndpoint` это `{ postMessage(m, transfer?), onmessage }`, чтобы клиент тестировался через `MessageChannel` в Node и переиспользовался задачей T-0.6.3. `createWorkers() → { evo, sim }` создаёт `new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module' })`. `createDispatcher(post)` — та же обработка сообщений вне Worker; в `evolve` и `stepGeneration` он передаёт последним параметром `diversity: DiversityState` из состояния забега (тип и `emptyDiversity()` — T-0.3.6, тела мягкого давления — T-0.8.3; сигнатуры с дня 3 не меняются).
 
