@@ -758,7 +758,7 @@ antigen/
 ```json
 { "version": 3, "seed": 305419896, "contentHash": "9f1c…", "difficulty": "outbreak", "biome": "bloodstream",
   "createdAt": "2026-09-04T10:00:00Z", "mode": "daily",
-  "actions": [ { "t": 0, "w": 1, "type": "build", "tower": "macrophage", "x": 5, "y": 2 },
+  "actions": [ { "t": 0, "w": 1, "type": "build", "tower": "tower:macrophage", "cell": 29 },
                { "t": 0, "w": 1, "type": "ready" }, { "t": 412, "w": 3, "type": "vaccine", "id": "antitoxin" } ],
   "checkpoints": [ { "w": 1, "hash": "a1b2c3d4e5f60718", "population": "<base64 Int32Array>" } ],
   "score": 12345 }

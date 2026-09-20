@@ -183,6 +183,12 @@ export { explain } from './explain/explain';
 export type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance, ZoneInstance } from './sim/layout';
 export { TARGET_PRIORITIES, targetPriorityCode } from './sim/layout';
 export type { Action } from './sim/actions';
+// sim/build-actions — T-0.5.6. Действия фазы строительства и их применение к `Layout` (D119):
+// отказ «путь перекрыт» живёт здесь, а не в кнопке, поэтому его повторяют и панель T-0.5.7, и
+// реплей T-0.10.4. Ключи отказа наружу не выводятся: это строки-ключи `ui.*`, которые читатель
+// получает полем `reason` и отдаёт в `t()`, а не сверяет с константой.
+export type { BuildAction } from './sim/build-actions';
+export { applyBuildAction } from './sim/build-actions';
 export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from './sim/wave-spec';
 export type { EventsBuffer } from './sim/events';
 export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
