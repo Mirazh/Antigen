@@ -34,12 +34,20 @@ import { loadBiome } from '../src/content/biome';
 import { hashWaveEnd } from '../src/hash/fnv';
 import { stream } from '../src/rng/sfc32';
 import type { Action } from '../src/sim/actions';
+import { EVENT_STRIDE, EventType } from '../src/sim/events';
 import { runDeterminismProbe } from '../src/sim/probe';
-import { simulateWave } from '../src/sim/simulate';
+import { finishWave, simulateWave } from '../src/sim/simulate';
 import type { SimState } from '../src/sim/state';
 import { startWave } from '../src/sim/state';
 import { stepWave } from '../src/sim/step';
-import { TEST_BIOME, testContent, testLayout, testWaveSpec, testWaveSpecToCap } from './fixtures/wave';
+import {
+  TEST_BIOME,
+  testContent,
+  testLayout,
+  testWaveSpec,
+  testWaveSpecSkewed,
+  testWaveSpecToCap,
+} from './fixtures/wave';
 
 /** Данные биомов лежат агрегатом: ключ объекта совпадает с `id` записи (таблица «Скелет репозитория»). */
 const bloodstreamJson: BiomeJson = biomesJson['biome:bloodstream'];
@@ -183,5 +191,64 @@ describe('T-0.2.6 · детерминизм волны с существами',
 
     expect(state.tick).toBe(result.ticks);
     expect(hashWaveEnd(state)).toBe(result.hash);
+  });
+});
+
+describe('T-0.5.5 · конец волны пишет один слой ядра', () => {
+  it('лок-степ через finishWave даёт тот же хэш и побайтово тот же поток events', () => {
+    // Раннер и лок-степ — два вызывающих одной пары `startWave`/`stepWave`; с D251 у них общий и
+    // конец волны. Тест доказывает, что вынос хвоста `simulateWave` в `finishWave` не тронул ни
+    // одного наблюдаемого числа: ни хэша, ни числа тиков, ни единого слова журнала.
+    //
+    // Волна взята перекошенная (18 убитых против 6 утёкших): счётчики итога проверяются ниже, а на
+    // волне с поровну разделёнными входами они равны и потому неразличимы (см. `fixtures/wave.ts`).
+    const runner = simulateWave(testContent, testLayout(), testWaveSpecSkewed(), MASTER);
+
+    const state = startWave(testContent, testLayout(), testWaveSpecSkewed(), MASTER);
+    const cap = testContent.biomes[TEST_BIOME].waveCapTicks;
+    // Условие §8.17 дословно — то же, которым живёт `WaveLoop.done` представления (T-0.5.5).
+    while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0)) stepWave(state, NO_ACTIONS, 1);
+    const looped = finishWave(state);
+
+    expect(looped.ticks).toBe(runner.ticks);
+    expect(looped.hash).toBe(runner.hash);
+    expect(looped.hash).toMatch(HASH_64_LITE);
+    // Побайтовое равенство журнала — вторая половина критерия D129, и именно она разъезжалась бы
+    // молча: у лок-степа без `finishWave` поток кончался бы на запись `WAVE_END` короче.
+    expect(looped.events.length).toBe(runner.events.length);
+    let diff = -1;
+    for (let i = 0; i < runner.events.length; i++) {
+      if (looped.events[i] !== runner.events[i]) {
+        diff = i;
+        break;
+      }
+    }
+    expect(diff, `первое расходящееся слово журнала (запись ${Math.trunc(diff / EVENT_STRIDE)})`).toBe(-1);
+
+    // Журнал не пуст и кончается `WAVE_END`: сравнение двух пустых буферов зелено само по себе.
+    expect(looped.events.length).toBeGreaterThan(EVENT_STRIDE);
+    const at = looped.events.length - EVENT_STRIDE;
+    expect(looped.events[at + 1]).toBe(EventType.WAVE_END);
+    expect(looped.events[at]).toBe(looped.ticks);
+    expect(looped.events[at + 5]).toBe(parseInt(looped.hash.slice(0, 8), 16) | 0);
+
+    // Счётчики итога тоже собирает `finishWave`, а не хвост `simulateWave`, — и сверяются они с
+    // СОСТОЯНИЕМ волны, а не с раннером: раннер зовёт ту же `finishWave` (D251), поэтому обе
+    // стороны меняются одинаково, и перепутанные местами поля прошли бы такую сверку насквозь.
+    // Состояние — независимый источник: `killed` и `leakedCount` считает шаг тика.
+    expect(state.killed, 'волна перекошена: убитых и утёкших разное число').not.toBe(state.leakedCount);
+    expect(looped.killed).toBe(state.killed);
+    expect(looped.leaked).toBe(state.leakedCount);
+    expect(looped.survived).toBe(state.alive);
+    expect(looped.leakedBiomass).toBe(state.leakedBiomass);
+    expect(looped.spawnedBiomass).toBe(state.spawnedBiomass);
+    // `coreDamage` — из своего счётчика, а не из соседнего: при штатном делителе утечки (D22,
+    // `leakDamageDivisor = 1`) он численно совпадает с `leakedBiomass`, и подмена источника прошла
+    // бы любую сверку с числом. Что совпадение — следствие делителя, а не тождество полей,
+    // проверяет `sim.test.ts` на контенте с делителем 2.
+    expect(looped.coreDamage).toBe(state.coreDamage);
+    // Остальное сверяется с раннером: это проверка переноса, а не счёта.
+    expect(looped.telemetry).toEqual(runner.telemetry);
+    expect(looped.total).toEqual(runner.total);
   });
 });

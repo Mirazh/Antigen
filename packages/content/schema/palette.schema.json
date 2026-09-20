@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "antigen://schema/palette.schema.json",
+  "title": "Палитра направления (D139; ANTIGEN_ART.md, раздел 2.1)",
+  "description": "Ровно одиннадцать ролей D139 — семь свотчей направления плюс четыре цвета типов урона — и объект derived с производными тонами. Двенадцатого поля enemyDark в файле нет: loadPalette берёт его тоном роли «UI / текст».",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bg",
+    "tissue",
+    "ally",
+    "enemy",
+    "danger",
+    "ui",
+    "accent",
+    "kinetic",
+    "oxidative",
+    "enzymatic",
+    "signal",
+    "derived"
+  ],
+  "properties": {
+    "bg": { "$ref": "#/definitions/hex", "description": "Фон: канвас, экраны" },
+    "tissue": { "$ref": "#/definitions/hex", "description": "Ткань: tissue полным тоном, buildable — тот же тон бледнее" },
+    "ally": { "$ref": "#/definitions/hex", "description": "Союзник: контур башен, сосуды-входы" },
+    "enemy": { "$ref": "#/definitions/hex", "description": "Враг: тело патогена (D250)" },
+    "danger": { "$ref": "#/definitions/hex", "description": "Опасность: HP ядра, утечка. Форма роли у bauhaus — паттерн полос, а не HEX (ART §2.4): её вводит T-0.11.1, а не этот файл" },
+    "ui": { "$ref": "#/definitions/hex", "description": "UI / текст: текст и контуры 1,5–2 px; тот же тон loadPalette отдаёт как enemyDark" },
+    "accent": { "$ref": "#/definitions/hex", "description": "Акцент: выбор, «Готов», кнопки карт" },
+    "kinetic": { "$ref": "#/definitions/hex", "description": "Тип урона kinetic: сектор resist_kinetic и эффект кинетического урона" },
+    "oxidative": { "$ref": "#/definitions/hex", "description": "Тип урона oxidative: сектор resist_oxidative и эффект огня (D250 — янтарный, не тон врага)" },
+    "enzymatic": { "$ref": "#/definitions/hex", "description": "Тип урона enzymatic: сектор resist_enzymatic и эффект кислоты" },
+    "signal": { "$ref": "#/definitions/hex", "description": "Тип урона signal: поле замедления, toxin" },
+    "derived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wall"],
+      "properties": {
+        "wall": { "$ref": "#/definitions/hex", "description": "Тон стенки: есть у всех пяти направлений" },
+        "panel": { "$ref": "#/definitions/hex", "description": "Подложка панели: есть только у microscope и pixel-lab; без неё панель стоит на роли «Фон»" }
+      }
+    }
+  },
+  "definitions": {
+    "hex": { "type": "string", "pattern": "^#[0-9A-F]{6}$" }
+  }
+}

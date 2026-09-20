@@ -31,10 +31,12 @@ import { describe, expect, it } from 'vitest';
 
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
+import paletteJson from '@antigen/content/data/palette.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import biomeSchema from '@antigen/content/schema/biome.schema.json';
 import geneSchema from '@antigen/content/schema/gene.schema.json';
+import paletteSchema from '@antigen/content/schema/palette.schema.json';
 import towerSchema from '@antigen/content/schema/tower.schema.json';
 import tuningSchema from '@antigen/content/schema/tuning.schema.json';
 
@@ -118,6 +120,36 @@ const tuning = tuningJson as unknown as {
   worker: { deadlineMs: number; stepBudgetMs: number };
 };
 
+/**
+ * `palette.json` — второй файл-объект: палитра существует в одном экземпляре на направление (D139),
+ * поэтому схема применяется к файлу целиком, а не к его значениям. Вторую палитру `bauhaus` заводит
+ * день 11 (T-0.11.1) — она встанет сюда же вторым файлом против той же схемы.
+ *
+ * Перечислены поля, которые читают проверки ниже; полный перечень объявлен схемой, а в
+ * представлении — `Palette` (`apps/game/src/render/palette.ts`; импортировать его пакету `content`
+ * нельзя, §17.1).
+ */
+const palette = paletteJson as unknown as Record<string, unknown> & { derived: Record<string, unknown> };
+
+/**
+ * Одиннадцать ролей D139 в порядке таблицы ART §2.1. Список выписан здесь, а не взят из ключей
+ * файла: сверять файл с ним же самим бессмысленно, а роль, удалённая из `palette.json`, обязана
+ * ронять этот тест.
+ */
+const PALETTE_ROLES = [
+  'bg',
+  'tissue',
+  'ally',
+  'enemy',
+  'danger',
+  'ui',
+  'accent',
+  'kinetic',
+  'oxidative',
+  'enzymatic',
+  'signal',
+];
+
 /** Ключи агрегата в стабильном порядке: обход объекта в тесте не должен зависеть от порядка файла. */
 function sortedKeys(aggregate: Record<string, unknown>): string[] {
   return Object.keys(aggregate).sort();
@@ -169,6 +201,27 @@ it('каждый файл data проходит свою схему', () => {
   // а не в `economy`, и штатное его значение — 1 (деления нет вовсе).
   expect(tuning.run.coreHpRestore).toBe(true);
   expect(tuning.run.leakDamageDivisor).toBe(1);
+
+  // `palette.json` — тоже файл-объект (см. комментарий у константы `palette`). Ветка дописана
+  // T-0.5.2: список `validators` выше обходит агрегаты `{ id: запись }`, а палитра — не агрегат.
+  const validatePalette = ajv.compile(paletteSchema);
+  const paletteOk = validatePalette(palette);
+  expect(
+    paletteOk,
+    `palette.json:\n${paletteOk ? '' : ajv.errorsText(validatePalette.errors, { separator: '\n' })}`,
+  ).toBe(true);
+  // D139: ролей ровно одиннадцать, ни одной сверх. Схема ловит и лишнюю роль
+  // (`additionalProperties: false`), и потерянную (`required`), — здесь то же сказано поимённо,
+  // чтобы отчёт называл виновную роль, а не «файл не прошёл схему».
+  for (const role of PALETTE_ROLES) {
+    expect(palette[role], `palette.json: нет роли «${role}» (D139)`).toBeTypeOf('string');
+  }
+  expect(sortedKeys(palette), 'palette.json: одиннадцать ролей D139 плюс derived').toHaveLength(
+    PALETTE_ROLES.length + 1,
+  );
+  // Производный тон стенки обязателен (ART §2.1): он есть у всех пяти направлений, и барьеры
+  // красятся им же. `panel` необязателен, и у `infographic` его нет.
+  expect(palette.derived.wall, 'palette.json: нет производного тона derived.wall').toBeTypeOf('string');
 
   // Индексы генов образуют 0–21 без пропусков и дублей.
   expect(sortedKeys(genes)).toHaveLength(GENE_COUNT);
@@ -795,5 +848,119 @@ describe('tuning.json', () => {
       // C2 и §8.12: дедлайн 5 с от входа в `report`, срез главного потока 4 мс (D201).
       worker: { deadlineMs: 5000, stepBudgetMs: 4 },
     });
+  });
+});
+
+// ── Палитра направления (T-0.5.2) ────────────────────────────────────────────────────────────
+
+describe('palette.json', () => {
+  /**
+   * Глубокая копия палитры: пробы портят её намеренно, оригинал остаётся целым.
+   *
+   * Схема — деливерабл дня 5, и на T-0.11.1 она останется единственной защитой второго файла
+   * `palette-bauhaus.json`: `loadPalette` того файла не грузит ни один тест дня 5, поэтому мусорный
+   * HEX уехал бы в Pixi значением `NaN`, то есть чёрным цветом, без единого сообщения.
+   */
+  function clonePalette(): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(paletteJson)) as Record<string, unknown>;
+  }
+
+  /** Копия без ключа верхнего уровня. */
+  function without(key: string): Record<string, unknown> {
+    const copy = clonePalette();
+    delete copy[key];
+    return copy;
+  }
+
+  /** Копия без ключа внутри `derived`. */
+  function withoutDerived(key: string): Record<string, unknown> {
+    const copy = clonePalette();
+    delete (copy.derived as Record<string, unknown>)[key];
+    return copy;
+  }
+
+  /** Копия с подставленным значением роли верхнего уровня. */
+  function withRole(key: string, value: unknown): Record<string, unknown> {
+    const copy = clonePalette();
+    copy[key] = value;
+    return copy;
+  }
+
+  /** Копия с подставленным значением производного тона. */
+  function withDerived(key: string, value: unknown): Record<string, unknown> {
+    const copy = clonePalette();
+    (copy.derived as Record<string, unknown>)[key] = value;
+    return copy;
+  }
+
+  it('схема требует каждую роль D139 и объект производных тонов', () => {
+    // Наблюдаемое поведение «роль удалена из palette.json → критерий карточки красный» держит
+    // рукописный список `PALETTE_ROLES` выше, а не схема: без этих проб схема может сгнить молча —
+    // потерять `required` целиком — и двенадцатая роль сверх D139 уедет в файл дня 11 без единого
+    // сообщения.
+    const validate = makeAjv().compile(paletteSchema);
+
+    // Контрольное утверждение: без него все пробы ниже зелены и на схеме, отвергающей файл целиком.
+    expect(validate(palette), 'нетронутая палитра проходит свою схему').toBe(true);
+
+    // Тип файла целиком: `required` и `additionalProperties` в JSON Schema применяются только к
+    // объектам, поэтому схема, потерявшая `"type": "object"` в корне, пропускает и строку, и число,
+    // и массив — а все пробы с ключами при этом остаются зелёными.
+    for (const bad of ['#F7F4EE', 42, null, [], true]) {
+      expect(validate(bad), `схема принимает ${JSON.stringify(bad)} вместо объекта палитры`).toBe(false);
+    }
+
+    for (const role of PALETTE_ROLES) {
+      expect(validate(without(role)), `схема принимает палитру без роли «${role}» (D139)`).toBe(false);
+    }
+    // Производные тоны — отдельный объект, и он обязателен: тон стенки есть у всех пяти направлений
+    // (ART §2.1), и им же красятся барьеры.
+    expect(validate(without('derived')), 'схема принимает палитру без derived').toBe(false);
+    expect(validate(withoutDerived('wall')), 'схема принимает derived без тона стенки').toBe(false);
+    // А `panel` необязателен: у `infographic` его нет вовсе, у microscope и pixel-lab он есть.
+    expect(validate(withDerived('panel', '#123ABC')), 'подложка панели — необязательный тон').toBe(true);
+  });
+
+  it('схема отвергает незнакомый ключ и в палитре, и в производных тонах', () => {
+    // H27 просил добавить роли `interferon`, `marker` и объект `fonts`, но закрывшее его решение
+    // D139 их не включило: перечень ролей фиксирован, и лишний ключ — это опечатка или самоволие,
+    // а не расширение. `additionalProperties: false` обязан стоять на обоих уровнях, а не на одном.
+    const validate = makeAjv().compile(paletteSchema);
+
+    expect(validate(withRole('interferon', '#1AA7A0')), 'схема принимает двенадцатую роль сверх D139').toBe(false);
+    expect(validate(withRole('fonts', { ui: 'Inter' })), 'схема принимает объект сверх ролей').toBe(false);
+    expect(validate(withDerived('shadow', '#0A0A0A')), 'схема принимает лишний производный тон').toBe(false);
+  });
+
+  it('схема держит форму HEX: решётка, шесть цифр, верхний регистр', () => {
+    // Образец `^#[0-9A-F]{6}$` — единственное, что стоит между файлом и `parseInt`, а `NaN` в Pixi
+    // рисуется чёрным без сообщения. Регистр закреплён потому, что все HEX документов и мокапов
+    // записаны прописными: нижний в файле — разночтение, а не вкус (тот же образец у `loadPalette`).
+    const validate = makeAjv().compile(paletteSchema);
+
+    const bad: { value: unknown; why: string }[] = [
+      { value: 'teal', why: 'имя цвета вместо HEX' },
+      { value: '#159a8e', why: 'нижний регистр' },
+      { value: '#FFF', why: 'три цифры вместо шести' },
+      { value: '#1234567', why: 'семь цифр' },
+      { value: '159A8E', why: 'без решётки' },
+      { value: 0x159a8e, why: 'число вместо строки' },
+      { value: null, why: 'null вместо строки' },
+    ];
+    for (const one of bad) {
+      expect(validate(withRole('accent', one.value)), `accent: ${one.why}`).toBe(false);
+      expect(validate(withDerived('wall', one.value)), `derived.wall: ${one.why}`).toBe(false);
+      // Третьим адресом — необязательная подложка панели. «Схема его принимает» формы значения не
+      // держит вовсе, а второй линии обороны у поля нет ни одной: у `infographic` `panel` не
+      // заведён, поэтому ветку `loadPalette` он не проходит, и мусор уехал бы в Pixi значением
+      // `NaN`, то есть чёрным цветом, — ровно в те файлы T-0.11.1, где `panel` и есть.
+      expect(validate(withDerived('panel', one.value)), `derived.panel: ${one.why}`).toBe(false);
+    }
+
+    // Обратная сторона: законный HEX верхнего регистра схема принимает — иначе все пробы выше
+    // прошли бы и на схеме, отвергающей поле при любом значении.
+    expect(validate(withRole('accent', '#0A1B2C')), 'законный HEX').toBe(true);
+    expect(validate(withDerived('wall', '#0A1B2C')), 'законный HEX производного тона').toBe(true);
+    expect(validate(withDerived('panel', '#0A1B2C')), 'законный HEX подложки панели').toBe(true);
   });
 });

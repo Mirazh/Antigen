@@ -76,6 +76,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
+  # e2e — T-0.1.8 (паритет hash64lite) и T-0.5.8 (сверка «кадр в кадр»).
+  #
+  # Своего шага сборки здесь нет намеренно: `apps/game` собирает сам Playwright — его `webServer`
+  # идёт командой `build && preview` (см. playwright.config.ts), потому что голый `vite preview` в
+  # каталоге без `dist/` не стартует вовсе. Отсюда и время задания: первый прогон ждёт сборку, и
+  # это не таймаут сервера. Отдельный шаг `pnpm -F @antigen/game build` собирал бы то же самое
+  # дважды.
   e2e:
     name: e2e
     runs-on: ubuntu-latest
