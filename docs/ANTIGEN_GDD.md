@@ -1396,7 +1396,8 @@ export function explain(population, fitness, elite, content, layout, arsenal, wa
 | `evalBudgetMin` | 60 | 40–100 ⚠ | нет |
 | `spawnInterval` {min, max, total} | 10 / 30 / 600 тиков | — | нет |
 | `deadlineMs` | 5000 | — | нет |
-| `stepBudgetMs` {full, half, lambda} | 2500 / 3000 / 4000 | — | нет |
+| `degradeMs` {full, half, lambda} | 2500 / 3000 / 4000 | — | нет |
+| `worker.stepBudgetMs` | 4 | — | нет |
 | веса `core / progress / lifetime / absorbed` | 4500 / 2500 / 1500 / 1500 | Σ = 10000 | нет |
 | `stuckPenalty` / `capPenalty` | 3000 / 3000 | 1000–5000 ⚠ | нет |
 | `lifetimeNormTicks` | 1200 (`bloodstream`, `mucosa`) / 1800 (`lymph_node`) | = `waveCapTicks / 2` | нет |
@@ -2454,7 +2455,7 @@ export interface MutationCard {              // D26, D147; поля и поря�
 
 Запись `WAVE_END` кладёт в журнал не тик, а завершение волны, и пишет её ОДНА публичная функция ядра (D251): её зовут и `simulateWave` раннера, и лок-степ главного потока, поэтому оба закрывают волну одинаково и поток совпадает побайтово, как требует D129. Формула утечки §12.5 и усечение хэша за пределы ядра не выходят.
 
-Представление восстанавливает картинку только из этого потока: `MOVE` даёт позиции, `SPAWN` связывает существо с геномом из `WaveSpec` через `groupIndex` (D117). Журнал двойной буферизации: уходящий буфер передаётся `transfer`, запись идёт в свободный, main возвращает его сообщением `eventsReturn` (D118).
+Представление восстанавливает картинку только из этого потока: `MOVE` даёт позиции, `SPAWN` связывает существо с геномом из `WaveSpec` через `groupIndex` (D117). Журнал двойной буферизации: уходящий буфер передаётся `transfer`, запись идёт в свободный, main возвращает его сообщением `eventsReturn` (D118); пару буферов держит диспетчер, а не состояние волны (D266). Два следствия двойной буферизации: вид, выданный `stepWave`, после `detachEvents` недействителен — отсоединённый массив не бросает исключение, а молча становится пустым, поэтому срез отдаётся представлению ДО отсоединения; и `WaveResult.events` в этом пути несёт только хвост после последнего отсоединения, а «журнал волны целиком» — это склейка отправленных кусков на приёмной стороне, которую и читает сверка D129.
 
 ```ts
 type BuildAction =                    // действия фазы строительства (D119)
@@ -2536,19 +2537,20 @@ export interface ReplayFile { version: number; seed: number; contentHash: string
 | Сообщение | Направление | Поля | `transfer` |
 |---|---|---|---|
 | `init` | main → W | `content`, `contentHash` | — |
-| `evolve` | main → evo | `layout`, `arsenal`, `population`, `wave`, `budget`, `seeds`, `deadlineMs` | `population` |
+| `evolve` | main → evo | `layout`, `arsenal`, `population`, `prevCentroids`, `wave`, `budget`, `difficulty`, `evalBudget`, `masterSeed`, `generation`, `diversity`, `deadlineMs` (D264: состояние забега едет целиком, `rng.evo` выводится в Worker из `masterSeed` и `generation`) | `population` — четыре буфера `Population` |
 | `progress` | evo → main | `done`, `total` — каждые 16 прогонов (⚠ допущение) | — |
-| `evolved` | evo → main | `population`, `fitnessValues` (Int32Array 64: 0–15 элита, 16–63 = −1), `telemetry` (64 записей `GroupTelemetry` плоско), `cards`, `waveSpec`, `stats { simsPerSec, msPerRun, H, H_pheno }` | `population`, `fitnessValues`, `telemetry` |
-| `startWave` | main → sim | `layout`, `waveSpec`, `seed` | — |
+| `evolved` | evo → main | `population`, `centroids`, `diversity`, `fitnessValues` (Int32Array 64: 0–15 элита, 16–63 = −1), `telemetry` (64 записей `GroupTelemetry` плоско), `cards`, `waveSpec`, `stats { simsPerSec, msPerRun, H, H_pheno }` (D264: `centroids` и `diversity` возвращаются обязательно; плоские буферы собирает кодек `worker-protocol/codec.ts` по D216) | `population` — четыре буфера, `fitnessValues`, `telemetry` |
+| `startWave` | main → sim | `layout`, `waveSpec`, `seed`, `coreHp?` (перенесённый остаток при `run.coreHpRestore = false`, D260) | — |
 | `stepWave` | main → sim | `ticks` (1–3: ×1, ×2, ×3 после победы), `actions[]` | — |
-| `events` | sim → main | `events`, 20 Гц | `events` |
+| `events` | sim → main | `events`, `count` — число записей (D264), 20 Гц | `events` |
+| `eventsReturn` | main → sim | `events` — свободный буфер возвращается диспетчеру (D118, D266) | `events` |
 | `simulate` | main → W | `layout`, `waveSpec`, `seed`, `actions[]` — реплеи, лаборатория | — |
 | `waveResult` | W → main | `WaveResult` | `deathHeat`, `leakHeat`, `events` |
 | `lab` | main → evo | `generations`, `layout` → поток `generation` | — |
 | `abort` | main → W | — | — |
 | `error` (⚠ допущение) | W → main | `code`, `message` → триггер fallback «сбой Worker» | — |
 
-Буферы уходят через `postMessage(msg, [buffer])` без копий (популяция 64×22 Int32 = 5.6 КБ). Тайм-слайсинг внутри Worker не нужен: `evaluate` — генератор `function* evaluateIter()`, уступающий после каждого прогона; Worker выбирает его подряд, а **fallback без Worker** (R14) — срезами по 4 мс через `MessageChannel` в главном потоке (Атлас, §5, слой 3), приоритет — у `stepWave`. Деградация — по измеренному `msPerRun` (см. §8.12). `wallMs` меряет **Worker-обёртка** в `apps/game/src/worker` (в Node — `sim-cli`), потому что `performance` в `packages/core` запрещён (§17.2); ядру ступень передаётся параметром `EvalBudget { runs, seeds }`, а в режимах `replay`/`verify` она читается из `ReplayFile` (§17.6). Пороги: `256 × msPerRun > 2500` → 2 сида (128 прогонов); `128 × msPerRun > 3000` → только λ = 48 с 2 сидами (96); `96 × msPerRun > 4000` или дедлайн 5 с пропущен дважды подряд → fallback-волны до конца забега; повторная попытка — со следующего забега при `96 × msPerRun ≤ 2000`.
+Буферы уходят через `postMessage(msg, [buffer])` без копий (одни только геномы популяции — 64×22 Int32 = 5.6 КБ; всего в `Population` четыре типизированных массива, и колонка `transfer` перечисляет буферы, а не поля, — D264). Тайм-слайсинг внутри Worker не нужен: `evaluate` — генератор `function* evaluateIter()`, уступающий после каждого прогона; Worker выбирает его подряд, а **fallback без Worker** (R14) — срезами по 4 мс через `MessageChannel` в главном потоке (Атлас, §5, слой 3), приоритет — у `stepWave`. Уступает при этом не `evaluateIter`, а генераторная форма всего шага поколения `stepGenerationIter` (D265): срез обязан отдавать управление между прогонами оценки, не разрывая порядок шагов §8.2. Деградация — по измеренному `msPerRun` (см. §8.12). `wallMs` меряет **Worker-обёртка** в `apps/game/src/worker` (в Node — `sim-cli`), потому что `performance` в `packages/core` запрещён (§17.2); ядру ступень передаётся параметром `EvalBudget { runs, seeds, only }`, а в режимах `replay`/`verify` она читается из `ReplayFile` (§17.6). Пороги: `256 × msPerRun > 2500` → 2 сида (128 прогонов); `128 × msPerRun > 3000` → только λ = 48 с 2 сидами (96); `96 × msPerRun > 4000` или дедлайн 5 с пропущен дважды подряд → fallback-волны до конца забега; повторная попытка — со следующего забега при `96 × msPerRun ≤ 2000`.
 
 ### 17.8 Бюджеты производительности
 
