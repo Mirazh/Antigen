@@ -134,3 +134,61 @@ body {
 #modal:empty {
   pointer-events: none;
 }
+
+/* Панель строительства (T-0.5.7): только раскладка. Цвета сюда не приезжают по тому же правилу, что
+ * и выше: палитра живёт файлом контента, и второго экземпляра HEX в CSS не заводится.
+ *
+ * Подложки у панели при этом сегодня НЕТ вовсе, и утверждать обратное нельзя: `derived.panel` у
+ * `infographic` не существует (ART §2.1), а роль «Фон» `#F7F4EE`, на которой панель по тому же
+ * абзацу стоит, не красит ничто — Pixi поднят с `backgroundAlpha: 0`, и поле с панелью лежат на
+ * белом фоне браузера. Хозяина у этой заливки нет ни в одной карточке дня 5: не этим днём. */
+.build-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.build-panel__title {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+}
+
+/* Магазин — сетка кнопок по две в ряд, как в вайрфрейме §14.2. */
+.build-panel__shop {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.build-panel__tower {
+  width: 100%;
+  padding: 0.5rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Недоступная башня — дороже остатка АТФ (D253): состояние кнопки, а не отдельный текст отказа. */
+.build-panel__tower:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.build-panel__selected {
+  margin: 0;
+  font-family: var(--font-mono);
+}
+
+/* Тост лежит в слое 5 и кликов не ловит (§14.3): `pointer-events` задан самому `#toast`. */
+.toast__message {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  transform: translateX(-50%);
+}

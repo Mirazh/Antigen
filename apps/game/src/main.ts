@@ -14,14 +14,32 @@ import genesUrl from '@antigen/content/data/genes.json?url';
 import paletteUrl from '@antigen/content/data/palette.json?url';
 import towersUrl from '@antigen/content/data/towers.json?url';
 import tuningUrl from '@antigen/content/data/tuning.json?url';
-import type { BiomeData, BiomeJson, GeneJson, RawContentFiles, TowerJson, TuningJson } from '@antigen/core';
-import { loadContent, protoLayout } from '@antigen/core';
-import { Graphics } from 'pixi.js';
+// Словарь приезжает импортом, а не пятым `fetch`: файлов контента фиксированное число (`?url` +
+// `fetch` выше), а локализация грузится своим способом и меняется на лету только с T-1.10 (§14.6).
+import ruBundle from '@antigen/content/i18n/ru.json';
+import type {
+  BiomeData,
+  BiomeJson,
+  BuildAction,
+  ContentIndex,
+  GeneJson,
+  Layout,
+  RawContentFiles,
+  TowerJson,
+  TuningJson,
+} from '@antigen/core';
+import { applyBuildAction, loadContent } from '@antigen/core';
+import { Container, Graphics } from 'pixi.js';
 
+import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
+import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
+import type { Store, UiState } from './state/store';
+import { createStore } from './state/store';
+import { drawBuildGhost, mountBuildPanel } from './ui/build-panel';
 
 /**
  * Прочитать один файл контента.
@@ -132,6 +150,28 @@ export interface BootstrapHost {
    * @param biome биом забега
    */
   createRender(canvas: HTMLCanvasElement, biome: BiomeData): Promise<RenderApp>;
+  /**
+   * Получить проводку фазы строительства, когда она собрана.
+   *
+   * Необязателен, и странице не нужен вовсе: `bootstrap` ничего не возвращает по контракту T-0.5.1
+   * (`bootstrap(): Promise<void>`), а стор и `dispatch` остаются её внутренностями. Тесту они нужны
+   * снаружи, и повод тот же, что у `createRender`: без них не исполняется ни одна ветвь `dispatch`
+   * — ни списание цены, ни запись ключа отказа, ни «Готов», который расстановку не трогает, — а
+   * перевёрнутый знак списания или потерянный `verdict.reason` не ловятся ничем.
+   *
+   * @param wiring стор интерфейса и приёмник действий фазы строительства
+   */
+  onWired?(wiring: BootstrapWiring): void;
+}
+
+/** Проводка фазы строительства: то, что `bootstrap` собирает и отдаёт панели. */
+export interface BootstrapWiring {
+  /** Стор интерфейса — тот же, что читает панель. */
+  store: Store<UiState>;
+  /** Приёмник действий: зовёт ядро, списывает АТФ и пишет в стор ключ отказа. */
+  dispatch(a: BuildAction): void;
+  /** Расстановка игрока: `applyBuildAction` меняет её на месте. */
+  layout: Layout;
 }
 
 /** Настоящая среда: `createRenderApp` из `render/app.ts`. Умолчание параметра `bootstrap`. */
@@ -140,11 +180,48 @@ export const DEFAULT_BOOTSTRAP_HOST: BootstrapHost = {
 };
 
 /**
- * Поднять приложение: контент → биом → канвас поля → слои оверлея.
+ * Перерисовать статику поля: плитки, расстановка, призрак под курсором.
  *
- * Третий шаг контракта — монтирование UI — отложен до панели строительства T-0.5.7: её контракт
- * требует, чтобы корень React заводила и снимала сама `mountBuildPanel`, и до первого компонента
- * монтировать здесь нечего. Вызов панели из этой функции придёт вместе с ней.
+ * Слой чистится целиком и собирается заново, а не правится точечно: перерисовка идёт только на
+ * действие игрока (выбор башни, переход курсора в соседнюю клетку, постройка), а не в тике, и
+ * инкрементальная правка слоя стоила бы дороже, чем экономит. Всё, что меняется в тике, живёт на
+ * слоях `creatures` и `icons` (ART §4.3).
+ *
+ * Сам призрак рисует панель (`drawBuildGhost`): он принадлежит фазе строительства, а не точке
+ * входа. Здесь только порядок — плитки, расстановка, призрак поверх.
+ *
+ * @param field слой поля (`RenderApp.field`)
+ * @param biome биом забега
+ * @param layout расстановка игрока
+ * @param state снимок интерфейса: из него берутся выбор и клетка под курсором
+ * @param content индекс контента
+ * @param pal палитра направления
+ */
+function drawStatics(
+  field: Container,
+  biome: BiomeData,
+  layout: Layout,
+  state: Readonly<UiState>,
+  content: ContentIndex,
+  pal: Palette,
+): void {
+  field.removeChildren();
+
+  // Плитки поля — одной графикой на весь биом.
+  const tiles = new Graphics();
+  drawField(tiles, biome, pal);
+  field.addChild(tiles);
+  drawTowers(field, layout, content, pal);
+  drawBuildGhost(field, biome, state, content, pal);
+}
+
+/**
+ * Поднять приложение: контент → биом → канвас поля → слои оверлея → панель строительства.
+ *
+ * Здесь же проходит граница, которую держит контракт панели: `mountBuildPanel` умеет действовать и
+ * читать стор, а расстановкой владеет эта функция — поэтому вердикт ядра (`{ ok, reason }`)
+ * разбирает `dispatch`, он же списывает АТФ и он же кладёт в стор ключ отказа. Панель его только
+ * печатает, и `dispatch` по контракту возвращает `void`.
  *
  * Палитра читается пятым файлом, но в `RawContentFiles` не входит и в `contentHash` не попадает
  * (D159): цвет симуляции не касается, а сдвинутый хэш контента обесценил бы реплеи.
@@ -157,18 +234,52 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const biome = pickBiome(content.biomes);
 
   const pal = loadPalette(await readJson(paletteUrl));
+  // Язык ставится до первого компонента: `t()` роняет вызов на пустом словаре, и это правильно —
+  // ключ вместо текста игроку показывать нечего (§14.6).
+  setLocale('ru', ruBundle as Record<string, string>);
 
   const app = required<HTMLElement>('#app');
   const panel = required<HTMLElement>('#panel');
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
 
-  // Плитки поля — одной графикой на весь биом: статика перерисовывается только при постройке.
-  const tiles = new Graphics();
-  drawField(tiles, biome, pal);
-  render.field.addChild(tiles);
-  // Расстановка своя появится вместе с панелью строительства (T-0.5.7); до неё на поле стоит
-  // эталонная расстановка прототипа — та же, которую меряет `bench` и сверяет паритет (T-0.2.6).
-  drawTowers(render.field, protoLayout(content, biome), content, pal);
+  // Поле на старте пустое: расстановку собирает сам игрок панелью строительства, тратя стартовый
+  // капитал `tuning.economy.startAtp` и ничего не зарабатывая между волнами (D253, D9). Эталонная
+  // расстановка прототипа (`protoLayout`, T-0.2.6) стояла здесь, пока панели не было, и уезжает
+  // вместе с её появлением: четыре дарёные башни на 450 АТФ обесценивают и капитал 300 («две башни
+  // прототипа + резерв 80», D9), и сам выбор «эта башня или две дешёвые», ради которого D253 и
+  // вводит проверку бюджета. Мерить и сверять паритет `protoLayout` продолжает там, где он и живёт:
+  // `bench` (T-0.2.7) и `buildParityCase` (T-0.5.8).
+  const layout: Layout = { biome: biome.id, towers: [], barriers: [], zones: [] };
+  const store = createStore<UiState>({
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: content.tuning.economy.startAtp,
+  });
+
+  const redraw = (): void => {
+    drawStatics(render.field, biome, layout, store.get(), content, pal);
+  };
+  redraw();
+  store.subscribe(redraw);
+
+  const dispatch = (a: BuildAction): void => {
+    const before = layout.towers.length;
+    const verdict = applyBuildAction(content, layout, a);
+    if (!verdict.ok) {
+      // Ключ, а не текст: строку по нему соберёт `t()` в тосте (§14.6, D252).
+      store.set({ refusal: verdict.reason ?? null });
+      return;
+    }
+    // Цена списывается только за башню, которая действительно встала: ветвь `ready` расстановку не
+    // меняет вовсе, и остаток АТФ от неё уехать не может (D253).
+    const spent = a.type === 'build' && layout.towers.length > before ? content.towers[a.tower].cost : 0;
+    store.set({ refusal: null, atp: store.get().atp - spent });
+  };
+
+  host.onWired?.({ store, dispatch, layout });
+
+  mountBuildPanel(panel, { store, content, app: render, dispatch });
 
   // Доступная область — первая колонка grid §14.3. Ширина колонки читается с самой панели, а не из
   // константы: `--panel-w` меняется в узких раскладках §14.7.

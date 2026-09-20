@@ -100,6 +100,46 @@ const KEYS_OUTSIDE_DATA: readonly string[] = [
  */
 const TEMPLATES_OUTSIDE_GENES: readonly string[] = ['T_BEHAVIOR_MORE', 'T_CONSOLIDATE', 'T_CHAMPION'];
 
+/**
+ * Пространство `ui.*` фазы 0 — третья и последняя рукописная часть инвентаря (D252, T-0.5.7).
+ *
+ * Выводить его не из чего: интерфейс не описан ни одним файлом `data/`, он описан вайрфреймами
+ * §14.2, правилами ввода §14.4 и текстом отказа §5.2. Отсюда и состав: набор D252 — отказ
+ * постройки, заголовки панели, кнопки, подписи HUD и тост — транскрибирован, а не сочинён, и строки,
+ * которой нет в этих трёх разделах, здесь нет тоже. Недостающая подпись правится в GDD, а не
+ * дописывается в `ru.json`.
+ *
+ * Чего в списке нет намеренно: `ui.build.unavailable` — ключ-заглушка четырёх ветвей `BuildAction`,
+ * которые фаза 0 не исполняет (`sell`, `relocate`, `upgrade`, `priority`). Ветви недостижимы, текста
+ * для них нет ни в §14.2, ни в §14.4, ни в §5.2, и значение приедет вместе с самими ветвями (T-1.11,
+ * T-1.14). Инвентарь закрыт в обе стороны, поэтому дописать его заранее было бы нельзя: ключ без
+ * значения роняет сверку так же, как значение без ключа.
+ */
+const UI_KEYS: readonly string[] = [
+  // §5.2: «Отказ — красная подсветка разорванного пути 1,5 с и тост „Путь перекрыт“». Имя ключа
+  // задано ядром (`sim/build-actions.ts`, T-0.5.6): оно возвращает его полем `reason`.
+  'ui.build.path_blocked',
+  // §14.2, вайрфрейм `build_phase`: три заголовка панели.
+  'ui.panel.shop',
+  'ui.panel.selected',
+  'ui.panel.mutations',
+  // §14.2, строка магазина «[Макрофаг 100]»: имя и цена одной строкой, потому что §14.6 запрещает
+  // склейку — порядок слов задаёт шаблон, а не код кнопки.
+  'ui.shop.item',
+  // §14.2 и §14.4: кнопки «Готов», «Поставить» (двухшаговая постановка тачем), «Досье».
+  'ui.button.ready',
+  'ui.button.place',
+  'ui.button.dossier',
+  // §14.2, вайрфрейм `run_hud`: четыре подписи верхней полосы. Значения рядом с ними меняются
+  // каждый тик и пишутся через `ref` (§14.3, D249), поэтому в словаре живёт подпись, а не шаблон.
+  'ui.hud.atp',
+  'ui.hud.wave',
+  'ui.hud.generation',
+  'ui.hud.core',
+  // §14.4: «постановка — только в `build` (в `wave` — тост „Только в фазе строительства“)».
+  'ui.toast.build_phase_only',
+];
+
 /** Падежные поля ключа по D239 и §14.6: `.name` именительный, остальные — формы, которых требуют шаблоны. */
 const TOWER_FORMS: readonly string[] = ['name', 'gen'];
 const GENE_FORMS: readonly string[] = ['name', 'acc'];
@@ -262,7 +302,7 @@ function keyGroups(): KeyGroup[] {
 
 /** Обязательный инвентарь ключей словаря в стабильном порядке. */
 function requiredKeys(): string[] {
-  const keys: string[] = [...KEYS_OUTSIDE_DATA, ...templateIds().map((template) => `card.${template}`)];
+  const keys: string[] = [...KEYS_OUTSIDE_DATA, ...UI_KEYS, ...templateIds().map((template) => `card.${template}`)];
   for (const group of keyGroups()) {
     for (const form of group.forms) keys.push(`${group.prefix}.${form}`);
   }

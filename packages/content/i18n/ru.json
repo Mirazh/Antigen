@@ -99,5 +99,18 @@
   "landmark.core_gate.ins": "входом в ядро",
   "landmark.core_gate.acc": "вход в ядро",
   "behavior.path_preference.hint": "Предпочитают {route_name}: там утекало больше",
-  "behavior.choke_pause.hint": "Ждут друг друга перед узким местом и прорываются группой — площадной урон у прохода"
+  "behavior.choke_pause.hint": "Ждут друг друга перед узким местом и прорываются группой — площадной урон у прохода",
+  "ui.build.path_blocked": "Путь перекрыт",
+  "ui.panel.shop": "МАГАЗИН",
+  "ui.panel.selected": "ВЫБРАНО: {tower_name} ({x},{y})",
+  "ui.panel.mutations": "ПРЕВЬЮ МУТАЦИЙ",
+  "ui.shop.item": "{tower_name} {price}",
+  "ui.button.ready": "Готов",
+  "ui.button.place": "Поставить",
+  "ui.button.dossier": "Досье",
+  "ui.hud.atp": "АТФ",
+  "ui.hud.wave": "Волна",
+  "ui.hud.generation": "Поколение",
+  "ui.hud.core": "Ядро",
+  "ui.toast.build_phase_only": "Только в фазе строительства"
 }

@@ -1605,7 +1605,8 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     expect(layout.biome).toBe(testBiome.id);
     expect(layout.barriers).toHaveLength(0);
     expect(layout.zones).toHaveLength(0);
-    // Порядок типов — таблица C4 («Прото» = да) и стартовый арсенал §6.2. Он задаёт порядок слотов
+    // Порядок типов — колонка «Прото» таблицы C4 (четыре башни прототипа), а не стартовый арсенал:
+    // тот по §6.2 шире — вайрфрейм §14.2 показывает в магазине шесть башен. Он задаёт порядок слотов
     // `SimState.towers`, то есть входит в `hashState` и `hashWaveEnd`: перестановка обесценит
     // золотые фикстуры дня 10, не изменив в игре ничего.
     expect(layout.towers.map((t) => t.type)).toEqual([

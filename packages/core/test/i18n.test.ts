@@ -79,6 +79,11 @@ const COUNTER_NAME_PREFIX = 'counter_name';
  *   `{route_name}`, у `choke_pause` — текст без единого плейсхолдера. Вторая запись стоит списком
  *   явно, хотя совпадает с умолчанием: ключ назван карточкой, и молчание о нём читалось бы как
  *   «про него забыли».
+ * - `ui.panel.selected` и `ui.shop.item` — две строки панели строительства, которые несут
+ *   подстановку (D252, T-0.5.7): «ВЫБРАНО: {tower_name} ({x},{y})» и «{tower_name} {price}»
+ *   вайрфрейма §14.2. Их наполняет панель, а не `buildParams`, и `{tower_name}` в них печатается
+ *   именительным — форма, не названная таблицей D247. Остальные одиннадцать ключей `ui.*` фазы 0
+ *   подстановки не ведут вовсе и идут умолчанием.
  *
  * Умолчание для всех прочих ключей — ПУСТОЙ набор: имя собственное (`tower.*`, `gene.*`,
  * `damage.*`, `niche.*`, `landmark.*`) и причина недоступности (`counter.locked`, `counter.placed`)
@@ -90,6 +95,8 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'card.counter.two': ['counter_name', 'price', 'counter_name_2'],
   'behavior.path_preference.hint': ['route_name'],
   'behavior.choke_pause.hint': [],
+  'ui.panel.selected': ['tower_name', 'x', 'y'],
+  'ui.shop.item': ['tower_name', 'price'],
 };
 
 /** Ключ строки шаблона по его id из `TEMPLATE_IDS`. */
