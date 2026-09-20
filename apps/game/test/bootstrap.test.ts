@@ -15,6 +15,10 @@
  * приведение типов идёт ниже по коду, и перепутанные местами `towers` и `genes` проходят и
  * `pnpm typecheck`, и весь `pnpm test`.
  *
+ * Он же проверяет D257: выбор, переставший быть по карману после списания, снимается тем же снимком.
+ * Проверка идёт обеими половинами — выбор, оставшийся по карману, покупку переживает, — иначе
+ * зелёным осталось бы и «снимать выбор с каждой покупки».
+ *
  * Вторым швом того же `BootstrapHost` (`onWired`) проверяется `dispatch` — единственное место, где
  * разбирается вердикт ядра и тратится АТФ (T-0.5.7, D253). Наружу он не отдаётся ничем другим:
  * контракт T-0.5.1 объявляет `bootstrap(): Promise<void>`, поэтому без шва перевёрнутый знак
@@ -386,7 +390,7 @@ describe('точка входа', () => {
 
     // 1. Успешная постройка: башня встала, и остаток АТФ УМЕНЬШИЛСЯ ровно на её цену.
     const tower = 'tower:macrophage';
-    const [cell, secondCell] = buildableCells(biome, 2);
+    const [cell, secondCell, thirdCell] = buildableCells(biome, 3);
     await act(async () => {
       dispatch({ type: 'build', tower, cell });
     });
@@ -414,11 +418,20 @@ describe('точка входа', () => {
     expect(content.towers[second].cost, 'вторая башня стоит иначе — иначе подмена ненаблюдаема').not.toBe(
       content.towers[tower].cost,
     );
+    // Выбор перед покупкой: D257 снимает его не со всякой покупки, а только с той, после которой
+    // выбранная башня перестала быть по карману. Здесь тучная клетка (90) остаётся по карману и
+    // после списания, и выбор обязан уцелеть — без этой половины зелёным осталось бы «снимать
+    // выбор всегда».
+    await act(async () => {
+      store.set({ selectedTower: second });
+    });
+
     await act(async () => {
       dispatch({ type: 'build', tower: second, cell: secondCell });
     });
 
     expect(layout.towers, 'вторая башня добавлена в расстановку').toHaveLength(towersBefore + 2);
+    expect(store.get().selectedTower, 'выбор, оставшийся по карману, покупку переживает').toBe(second);
     expect(layout.towers[towersBefore + 1].type, 'встала именно та башня, которую просили').toBe(second);
     expect(store.get().atp, 'списаны обе цены, каждая своя').toBe(
       content.tuning.economy.startAtp - content.towers[tower].cost - content.towers[second].cost,
@@ -443,6 +456,24 @@ describe('точка входа', () => {
     expect(store.get().atp, 'ready остаток не трогает').toBe(spent);
     expect(store.get().refusal, 'ready снимает прошлый отказ').toBeNull();
     expect(layout.towers).toHaveLength(towersBefore + 2);
+
+    // 5. D257: выбор, переставший быть по карману, снимается ТЕМ ЖЕ `set`, что списывает цену.
+    // Остаток здесь 110 (300 − 100 − 90): макрофаг за 100 ещё по карману, а после покупки тучной
+    // клетки за 90 — уже нет. Проверяется один снимок: промежуточного состояния «денег меньше цены,
+    // а выбор ещё стоит» не существует, иначе призрак успел бы нарисоваться поверх него.
+    const lost = 'tower:macrophage';
+    expect(content.towers[lost].cost, 'выбранная башня по карману ДО покупки').toBeLessThanOrEqual(spent);
+    await act(async () => {
+      store.set({ selectedTower: lost });
+    });
+
+    await act(async () => {
+      dispatch({ type: 'build', tower: second, cell: thirdCell });
+    });
+
+    expect(store.get().atp, 'списана цена третьей башни').toBe(spent - content.towers[second].cost);
+    expect(content.towers[lost].cost, 'и выбранная башня стала дороже остатка').toBeGreaterThan(store.get().atp);
+    expect(store.get().selectedTower, 'выбор дороже нового остатка снят').toBeNull();
 
     vi.unstubAllGlobals();
   });

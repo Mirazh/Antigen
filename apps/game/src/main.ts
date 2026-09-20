@@ -39,7 +39,7 @@ import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import type { Store, UiState } from './state/store';
 import { createStore } from './state/store';
-import { drawBuildGhost, mountBuildPanel } from './ui/build-panel';
+import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-panel';
 
 /**
  * Прочитать один файл контента.
@@ -274,7 +274,12 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // Цена списывается только за башню, которая действительно встала: ветвь `ready` расстановку не
     // меняет вовсе, и остаток АТФ от неё уехать не может (D253).
     const spent = a.type === 'build' && layout.towers.length > before ? content.towers[a.tower].cost : 0;
-    store.set({ refusal: null, atp: store.get().atp - spent });
+    const atp = store.get().atp - spent;
+    // D257: выбор, переставший быть по карману после списания, снимается ТЕМ ЖЕ снимком, что и
+    // списывает цену. Двумя `set` подряд между ними появился бы кадр «денег меньше цены, а выбор
+    // ещё стоит», и призрак успел бы нарисоваться именно в нём: `redraw` подписан на каждый снимок.
+    const kept = affordableTower(store.get().selectedTower, atp, content);
+    store.set({ refusal: null, atp, selectedTower: kept?.id ?? null });
   };
 
   host.onWired?.({ store, dispatch, layout });
