@@ -17,6 +17,11 @@
  * `mountBuildPanel` объявлен дословно и цвета в нём нет, а ввод-вывод живёт в `main.ts` (§17.1) —
  * значит, `bootstrap` подаёт цвет так же, как он подаёт его `drawField` и `drawTowers`.
  *
+ * Бюджет проверяется одним выражением на три места (`affordable`): кнопка магазина гаснет (D253),
+ * тап не строит, призрак не рисуется (D257). Выбор, переставший быть по карману, владелец
+ * расстановки снимает той же функцией в момент списания — обещать постройку, которой клик не
+ * сделает, панели нечем.
+ *
  * Текст собирает только `t()`: конкатенация запрещена §14.6, порядок слов задаёт шаблон. Строки
  * пространства `ui.*` транскрибированы из §14.2, §14.4 и §5.2 (D252) — сочинять их нельзя, и
  * недостающая подпись правится в GDD, а не в `ru.json`.
@@ -137,6 +142,39 @@ function shopTowers(content: ContentIndex): TowerData[] {
 }
 
 /**
+ * Башня по карману — единственное место, где цена сравнивается с остатком.
+ *
+ * Сравнение живёт в трёх местах: кнопка магазина (D253), тап по полю и призрак (D257). Разойтись им
+ * нельзя даже на границе: кнопка, погасшая на `>`, и призрак, погасший на `>=`, дали бы игроку
+ * доступную кнопку без силуэта ровно на цене.
+ *
+ * @param tower данные башни
+ * @param atp остаток АТФ
+ */
+function affordable(tower: TowerData, atp: number): boolean {
+  return tower.cost <= atp;
+}
+
+/**
+ * Выбранная башня, пока она по карману, и `null`, когда перестала (D257).
+ *
+ * Отвечает на один вопрос — «что сейчас поставит клик» — и отвечает одинаково всем троим: владельцу
+ * расстановки, который этой же функцией снимает выбор в момент списания, тапу по полю и призраку.
+ * Выбор, ставший недоступным, в сторе не задерживается, поэтому два последних вызова — вторая
+ * линия; разойтись с первой они не умеют по построению.
+ *
+ * @param selected id выбранной в магазине башни (D37) или `null`
+ * @param atp остаток АТФ
+ * @param content индекс контента
+ */
+export function affordableTower(selected: string | null, atp: number, content: ContentIndex): TowerData | null {
+  if (selected === null) return null;
+  const tower = content.towers[selected];
+  if (tower === undefined || !affordable(tower, atp)) return null;
+  return tower;
+}
+
+/**
  * Подписать панель на поле Pixi: наведение даёт клетку призрака, тап — постройку.
  *
  * Координаты считает Pixi (`toLocal`, то есть тот же `worldTransform` §14.3), а не DOM: канвас
@@ -170,14 +208,14 @@ function attachFieldInput(deps: BuildPanelDeps, biome: BiomeData): () => void {
 
   const onTap = (e: FederatedPointerEvent): void => {
     const state = deps.store.get();
-    if (state.selectedTower === null) return;
-    const tower = deps.content.towers[state.selectedTower];
     // D253: башня дороже остатка не ставится вовсе. Текста отказа у этого случая нет ни в одном
-    // документе, поэтому он показан ценой и состоянием кнопки, а не тостом.
-    if (tower === undefined || tower.cost > state.atp) return;
+    // документе, поэтому он показан ценой и состоянием кнопки, а не тостом. После D257 такой выбор
+    // в сторе не задерживается — и эта ветвь остаётся второй линией того же правила.
+    const tower = affordableTower(state.selectedTower, state.atp, deps.content);
+    if (tower === null) return;
     const cell = cellAt(e);
     if (cell < 0) return;
-    deps.dispatch({ type: 'build', tower: state.selectedTower, cell });
+    deps.dispatch({ type: 'build', tower: tower.id, cell });
   };
 
   field.on('pointermove', onMove);
@@ -229,9 +267,12 @@ export function drawBuildGhost(
   content: ContentIndex,
   pal: Palette,
 ): void {
-  if (state.selectedTower === null || state.hoverCell < 0) return;
-  const data = content.towers[state.selectedTower];
-  if (data === undefined) return;
+  // D257: призрак обещает ровно то, что сделает клик, — поэтому оба спрашивают одну функцию. До
+  // этого решения здесь стояло условие «выбрана башня и курсор на поле», цены не знавшее вовсе:
+  // остаток падал ниже цены, кнопка магазина гасла, а силуэт под курсором продолжал обещать
+  // постройку, которой тап уже не делал.
+  const data = affordableTower(state.selectedTower, state.atp, content);
+  if (data === null || state.hoverCell < 0) return;
 
   const { x, y } = cellXY(state.hoverCell, biome.width);
   const ghost = new Container();
@@ -243,7 +284,7 @@ export function drawBuildGhost(
       towers: [
         {
           id: -1,
-          type: state.selectedTower,
+          type: data.id,
           x,
           y,
           a: 0,
@@ -285,7 +326,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
               type="button"
               className="build-panel__tower"
               aria-pressed={state.selectedTower === tower.id}
-              disabled={tower.cost > state.atp}
+              disabled={!affordable(tower, state.atp)}
               onClick={(): void => {
                 deps.store.set({ selectedTower: tower.id, refusal: null });
               }}
