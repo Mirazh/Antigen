@@ -11,12 +11,37 @@ import { defineConfig, devices } from '@playwright/test';
  *
  * Тестов в браузере в фазе 0 два, и оба пишутся против этого конфига: `e2e/hash-webkit.spec.ts`
  * (день 1, §17.9 строка «Детерминизм») и `e2e/frame-parity.spec.ts` (день 5, критерий T-0.5).
- * Веб-сервера здесь нет намеренно: до дня 5 в репозитории нет `apps/game`, а день 1 поднимает
- * свой источник модулей сам — см. комментарий в `e2e/hash-webkit.spec.ts`.
+ * Первому веб-сервер не нужен вовсе — он поднимает свой источник модулей сам, см. комментарий в
+ * самом спеке, — второму нужна собранная страница `parity.html` (T-0.5.8).
+ *
+ * `webServer` в Playwright один на весь конфиг, поэтому сборку ждёт и спек дня 1, которому она ни
+ * к чему: это цена общего конфига, а не дефект. Команда идёт СО СБОРКОЙ, потому что голый `vite
+ * preview` в каталоге без `dist/` не стартует вовсе («The directory "dist" does not exist»), а
+ * задание `e2e` в CI сборки не делает.
  */
+
+/**
+ * Порт страницы сверки. Одно число на весь конфиг: его же получает `use.baseURL`, поэтому спек
+ * ходит по относительному адресу и второй записи порта в репозитории нет.
+ *
+ * `--strictPort`: занятый порт обязан ронять прогон сообщением, а не уводить сервер на соседний,
+ * где Playwright его не найдёт и отчитается таймаутом.
+ */
+const PREVIEW_PORT = 4173;
+const PREVIEW_URL = `http://localhost:${PREVIEW_PORT}`;
+
 export default defineConfig({
   testDir: 'e2e',
   reporter: 'list',
+  use: { baseURL: PREVIEW_URL },
+  webServer: {
+    command: `pnpm -F @antigen/game build && pnpm -F @antigen/game preview --port ${PREVIEW_PORT} --strictPort`,
+    url: PREVIEW_URL,
+    // Локально сервер, поднятый руками (`pnpm -F @antigen/game preview`), переиспользуется: пересборка
+    // на каждый прогон стоит дороже, чем экономит. В CI каждый прогон собирает свой — там чужого
+    // сервера быть не может, и молча взятый чужой означал бы сверку с чужой сборкой.
+    reuseExistingServer: !process.env.CI,
+  },
   projects: [
     {
       name: 'webkit',

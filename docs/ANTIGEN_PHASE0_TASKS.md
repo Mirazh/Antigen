@@ -114,6 +114,9 @@
 | `apps/game/src/render/palette.ts` | Загрузка палитры и типизированный доступ к ролям цвета | 5 | `Palette`, `loadPalette` |
 | `apps/game/src/render/pathogen.ts` | Процедурная сборка спрайта патогена с кэшем GraphicsContext; LOD — фаза 1 | 5 | `PathogenView`, `CreatureViewState` (D254), `buildPathogenView` |
 | `apps/game/src/render/playback.ts` | Воспроизведение потока events: позиции из MOVE, привязка к геному через SPAWN, линейная интерполяция с задержкой в один тик | 5 | `Playback`, `applyEvents`, `interpolate` |
+| `apps/game/parity.html` | Вторая точка входа: страница сверки «кадр в кадр», только канвас поля и хук оснастки | 5 | — |
+| `apps/game/src/e2e/parity.ts` | Хук `window.__antigen.parity.run`: поднимает представление, крутит волну лок-степом и отдаёт хэш, журнал и следы сцены | 5 | `AntigenHook`, `ParityRun` |
+| `apps/game/src/e2e/parity-case.ts` | Вход сверки: расстановка, состав волны и сид — одинаковые для Node и для браузера | 5 | `buildParityCase` |
 | `apps/game/src/state/wave-loop.ts` | Лок-степ боевой волны в главном потоке: накопитель кадров, `stepWave`, `finishWave`; день 6 меняет транспорт, а не форму цикла | 5 | `WaveLoop`, `createWaveLoop`, `runWaveToEnd` |
 | `apps/game/src/state/store.ts` | Плоский стор UI: пара `get` + `subscribe`, которую читает `useSyncExternalStore` (D249) | 5 | `createStore`, `Store` |
 | `apps/game/src/ui/build-panel.tsx` | Компоненты React фазы строительства: магазин, призрак постройки, отказ «Путь перекрыт»; корень React заводит и снимает `mountBuildPanel` (D249) | 5 | `mountBuildPanel` |

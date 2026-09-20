@@ -4,6 +4,11 @@
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "e2e/**/*.ts",
+    // Вход сверки «кадр в кадр» (T-0.5.8): его импортирует и страница, и спек Playwright,
+    // исполняемый в Node, — а `apps/**` этот проект не покрывает. Поимённо, а не каталогом
+    // `apps/game/src`: DOM в `lib` корневого проекта приезжать не должен (он общий с ядром), и
+    // этот файл — единственный в `apps/game`, который DOM не знает.
+    "apps/game/src/e2e/parity-case.ts",
     "vitest.workspace.ts",
     "vitest.slow.config.ts",
     "playwright.config.ts"
