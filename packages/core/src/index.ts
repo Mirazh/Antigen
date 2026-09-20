@@ -191,7 +191,9 @@ export type { BuildAction } from './sim/build-actions';
 export { applyBuildAction } from './sim/build-actions';
 export type { Attribution, CounterHint, MutationCard, WaveGroup, WaveSpec } from './sim/wave-spec';
 export type { EventsBuffer } from './sim/events';
-export { EVENT_STRIDE, EventType, pushEvent } from './sim/events';
+// `detachEvents` и `returnEvents` дописала T-0.6.1: двойная буферизация журнала D118 живёт в том же
+// файле, что и запись события, — иначе владение буфером пришлось бы читать в двух местах.
+export { EVENT_STRIDE, EventType, detachEvents, pushEvent, returnEvents } from './sim/events';
 export type { GroupTelemetry } from './sim/telemetry';
 export { accumulate, collectTelemetry, emptyTelemetry, emptyTelemetryLike, sumTelemetry } from './sim/telemetry';
 // sim/towers — T-0.2.4. Выбор цели, конвейер урона, периодика и запекание расстановки в сетку;
@@ -248,6 +250,30 @@ export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 // публичная поверхность ядра (§17.1, таблица «Скелет репозитория»), а первый внешний потребитель
 // пробы — e2e-сверка Node ↔ WebKit T-0.1.8, которая грузит собранное ядро целиком.
 export { runDeterminismProbe } from './sim/probe';
+
+// worker-protocol — T-0.6.1. Таблица сообщений §17.7 и правило `transfer` одним местом на обе
+// стороны, плюс кодек плоских буферов сообщения `evolved` (D216, D264). `transfers` отдаёт
+// `ArrayBufferLike[]`, а не `Transferable[]`: последний объявлен только в `lib.dom.d.ts`, которого
+// у ядра нет и быть не должно. Скрипт Worker и его клиент — T-0.6.2, они же первые потребители.
+export type {
+  AbortMsg,
+  ErrorMsg,
+  EventsMsg,
+  EventsReturnMsg,
+  EvolveMsg,
+  EvolvedMsg,
+  FromWorker,
+  InitMsg,
+  LabMsg,
+  ProgressMsg,
+  SimulateMsg,
+  StartWaveMsg,
+  StepWaveMsg,
+  ToWorker,
+  WaveResultMsg,
+} from './worker-protocol/messages';
+export { transfers } from './worker-protocol/messages';
+export { packFitness, packTelemetry, unpackFitness, unpackTelemetry } from './worker-protocol/codec';
 
 // flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
 // полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит

@@ -89,7 +89,11 @@ export interface WaveResult {
   telemetry: GroupTelemetry[];
   /** Сумма по группам — `sum(telemetry)` §8.17. */
   total: GroupTelemetry;
-  /** Журнал волны целиком: записи по `EVENT_STRIDE` слов (D94). */
+  /**
+   * Хвост журнала после последнего `detachEvents`; при прогоне без отсоединений — волна целиком.
+   * Записи по `EVENT_STRIDE` слов (D94). Полный журнал лок-степа собирается склейкой отправленных
+   * кусков на приёмной стороне (D266).
+   */
   events: Int32Array;
 }
 
