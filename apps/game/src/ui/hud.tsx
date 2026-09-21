@@ -1,0 +1,213 @@
+/**
+ * HUD забега: верхняя полоса значений и нижняя строка отчёта (GDD §14.1, §14.2, §14.3, §12.6).
+ *
+ * Это оверлей, а не экран: §14.1 относит `run_hud` к состояниям `build`, `wave` и `report` сразу, и
+ * полноэкранного корня у него нет. Экрана конца волны здесь нет тоже — `wave_report` остаётся фазе 1
+ * (D261), поэтому единственное, что день 6 берёт из вайрфрейма отчёта §14.2, — его нижняя строка:
+ * «⟳ Штамм готовится… · [ Дальше ] (неакт.)». Она и живёт нижней полосой HUD.
+ *
+ * **Разметка — компонент, значения — через `ref`.** §14.3 в редакции D249 делит слой ровно пополам:
+ * «DOM рисует React: панель, экраны, модалки и тосты — компоненты, значения HUD, меняющиеся каждый
+ * тик, пишутся императивно через `ref`». HUD стоит по обе стороны этой черты, и обе половины здесь
+ * настоящие: скелет полос собирает компонент `Hud`, а `renderHud` пишет в его узлы текст, не
+ * перерисовывая дерево, — кадровый цикл T-0.6.6 зовёт его каждый кадр, и коммит React на каждый тик
+ * был бы ровно тем, что D249 из HUD и убирает.
+ *
+ * Корень коммитится синхронно (`flushSync`): `renderHud` зовут сразу за `mountHud` — и подписка на
+ * стор, и кадровый цикл, — а отложенный коммит оставил бы первому вызову пустые `ref`.
+ *
+ * **Строка собирается только `t()`.** В словаре у подписей HUD стоят ШАБЛОНЫ с плейсхолдерами
+ * («Волна {wave}/{waves}»), а не голые слова: §14.2 печатает «АТФ 118», «Волна 7/20» и «Ядро 1000»,
+ * а §14.6 запрещает дописывать число к подписи в коде — порядок слов и разделитель принадлежат
+ * языку.
+ *
+ * **Чисел игры здесь нет** (§18.5): число волн приходит параметром из `tuning.run.waves`, HP ядра и
+ * номер поколения — из снимка забега, остаток АТФ — из стора интерфейса.
+ */
+import type { ReactElement, RefObject } from 'react';
+import { createRef } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+
+import { t } from '../i18n/index';
+import type { RunModel } from '../state/run';
+
+/** Всё, что HUD берёт снаружи. */
+export interface HudDeps {
+  /**
+   * Сколько волн в забеге — `tuning.run.waves` (§18.5).
+   *
+   * Параметром, потому что модель забега несёт НОМЕР идущей волны, а не их общее число: вторая
+   * половина «Волна 7/20» приходит из ручек, и второго места, знающего это число, у игры нет.
+   */
+  waves: number;
+}
+
+/** Узлы значений HUD — те самые «`ref`» §14.3: их держит компонент, а пишет в них `renderHud`. */
+interface HudRefs {
+  /** Остаток АТФ: первое значение верхней полосы §14.2. */
+  atp: RefObject<HTMLElement | null>;
+  wave: RefObject<HTMLElement | null>;
+  generation: RefObject<HTMLElement | null>;
+  core: RefObject<HTMLElement | null>;
+  seed: RefObject<HTMLElement | null>;
+  /** «⟳ Штамм готовится…» — строка отчёта §14.2. Пуста вне `report`. */
+  strain: RefObject<HTMLElement | null>;
+  /** «[ Дальше ]» — кнопка той же строки. */
+  next: RefObject<HTMLButtonElement | null>;
+}
+
+/** Поднятый HUD: число волн забега и узлы его значений. */
+interface MountedHud {
+  /** Сколько волн в забеге: подано `mountHud`, меняться за забег не может. */
+  waves: number;
+  refs: HudRefs;
+}
+
+/**
+ * Поднятый HUD — один на страницу: слой `#hud` в разметке ровно один (§14.3).
+ *
+ * Модульная переменная, потому что контракт разводит сборку и запись по двум функциям: `renderHud`
+ * зовут из кадрового цикла и из подписки на стор, и таскать через них узлы было бы нечем.
+ */
+let hud: MountedHud | null = null;
+
+/** Знаков в записи сида на экране — восемь hex (§12.6, §14.2: `#3A7F19C2`). */
+const SEED_DIGITS = 8;
+
+/** Основание записи сида: hex (§12.6). */
+const SEED_RADIX = 16;
+
+/**
+ * Поднять HUD в его слое и вернуть снятие.
+ *
+ * @param root корень слоя HUD (`#hud`, слой 1 §14.3)
+ * @param deps число волн забега
+ * @returns снять HUD: убрать разметку и забыть узлы
+ */
+export function mountHud(root: HTMLElement, deps: HudDeps): () => void {
+  const refs: HudRefs = {
+    atp: createRef<HTMLElement>(),
+    wave: createRef<HTMLElement>(),
+    generation: createRef<HTMLElement>(),
+    core: createRef<HTMLElement>(),
+    seed: createRef<HTMLElement>(),
+    strain: createRef<HTMLElement>(),
+    next: createRef<HTMLButtonElement>(),
+  };
+  const reactRoot = createRoot(root);
+  // Синхронный коммит: после `mountHud` узлы обязаны существовать — первый `renderHud` приходит
+  // той же задачей, из подписки на стор.
+  flushSync(() => {
+    reactRoot.render(<Hud refs={refs} />);
+  });
+
+  hud = { waves: deps.waves, refs };
+
+  return (): void => {
+    reactRoot.unmount();
+    hud = null;
+  };
+}
+
+/**
+ * Написать в HUD значения забега — §14.2 дословно: «АТФ 118 | Волна 7/20 | Поколение 7 | Ядро 1000
+ * | #…».
+ *
+ * Остаток АТФ приходит отдельным аргументом, а не полем модели: он живёт в сторе интерфейса (его
+ * ведёт `dispatch` точки входа, D253), а забег о нём не знает вовсе. Аргумент обязательный —
+ * необязательный давал бы забытому вызову молча пустую полосу.
+ *
+ * Кнопка «Дальше» отпирается тем, что забег ВЫШЕЛ из отчёта, а не снятым флагом `evolving`. Выходов
+ * из `report` ровно два — `evolved` и дедлайн (C2, §4.2), — то есть это и есть «по `evolved` или по
+ * дедлайну». Читать флаг буквально нельзя: он снимается ТОЛЬКО приходом поколения (§4.4), и на
+ * промахе дедлайна забег идёт дальше с поднятым флагом (§8.12) — кнопка осталась бы запертой.
+ *
+ * @param model снимок забега из стора (T-0.6.4)
+ * @param atp остаток АТФ из того же снимка интерфейса (D253)
+ */
+export function renderHud(model: RunModel, atp: number): void {
+  const mounted = hud;
+  if (mounted === null) {
+    throw new Error('hud: renderHud до mountHud — узлов слоя §14.3 ещё нет');
+  }
+  const { refs } = mounted;
+
+  node(refs.atp).textContent = t('ui.hud.atp', { atp });
+  node(refs.wave).textContent = t('ui.hud.wave', { wave: model.wave, waves: mounted.waves });
+  node(refs.generation).textContent = t('ui.hud.generation', { generation: model.generation });
+  node(refs.core).textContent = t('ui.hud.core', { hp: model.coreHp });
+  node(refs.seed).textContent = t('ui.hud.seed', { seed: seedHex(model.masterSeed) });
+
+  const preparing = model.state === 'report';
+  node(refs.strain).textContent = preparing ? t('ui.report.strain_pending') : '';
+  const next = node(refs.next);
+  next.textContent = t('ui.button.next');
+  next.disabled = preparing;
+}
+
+/**
+ * Скелет HUD: две полосы §14.2 и семь узлов значений.
+ *
+ * Компонент рисуется РОВНО ОДИН раз за забег и состояния не имеет: всё, что меняется, приходит
+ * текстом в `ref` (§14.3, D249). Текстовых узлов в разметке нет вовсе — строку целиком собирает
+ * `t()` (§14.6).
+ *
+ * @param props узлы значений, которые вернутся наружу
+ */
+function Hud(props: { refs: HudRefs }): ReactElement {
+  const { refs } = props;
+  return (
+    <>
+      {/* Класс `bar` — дословный блок §14.3: слой `#hud` кликов не ловит, а полосы ловят. */}
+      <div className="hud__bar bar hud__bar--top">
+        <span className="hud__value" data-hud="atp" ref={refs.atp} />
+        <span className="hud__value" data-hud="wave" ref={refs.wave} />
+        <span className="hud__value" data-hud="generation" ref={refs.generation} />
+        <span className="hud__value" data-hud="core" ref={refs.core} />
+        {/* Сид — моноширинным: ART §2.1 отдаёт числа, сиды и id IBM Plex Mono. */}
+        <span className="hud__value hud__seed" data-hud="seed" ref={refs.seed} />
+      </div>
+      <div className="hud__bar bar hud__bar--bottom">
+        <span className="hud__value" data-hud="strain" ref={refs.strain} />
+        {/*
+         * Кнопка поднимается неактивной: до первого `renderHud` забег ещё не показан, и обещать
+         * готовность штамма нечем. Обработчика нажатия у неё нет, и это не забытая проводка:
+         * выходов из `report` ровно два — `evolved` и дедлайн 5 с от входа в отчёт (C2, §4.2), —
+         * забег проходит их сам, а кнопка, двигающая отчёт, была бы третьим выходом, которого канон
+         * не знает. Она показывает готовность штамма, а не вызывает её; действие приедет с той
+         * задачей, которая заведёт таймер фазы `build` (T-1.3).
+         */}
+        <button type="button" className="hud__next" data-hud="next" ref={refs.next} disabled />
+      </div>
+    </>
+  );
+}
+
+/**
+ * Узел значения: `ref` после коммита корня пуст быть не может, и молчаливый `null` здесь означал бы
+ * полосу, которая перестала печататься, — а её пустоту на экране не отличить от нулевых значений.
+ *
+ * @param ref ссылка на узел значения
+ */
+function node<T extends HTMLElement>(ref: RefObject<T | null>): T {
+  const found = ref.current;
+  if (found === null) {
+    throw new Error('hud: узел значения не смонтирован — корень HUD не закоммичен (§14.3)');
+  }
+  return found;
+}
+
+/**
+ * Сид на экране — восемь hex в верхнем регистре (§12.6, §14.2).
+ *
+ * Запись беззнаковая: `masterSeed` — целое Int32 (§17.3), старший бит в нём поднимается на каждом
+ * втором сиде, и знак минус на экране означал бы сид, которого игрок не сможет ни повторить, ни
+ * передать челлендж-строкой `antigen://seed/<hex>`. Ведущие нули дописываются по той же причине:
+ * челлендж читает восемь знаков.
+ *
+ * @param seed сид забега
+ */
+function seedHex(seed: number): string {
+  return (seed >>> 0).toString(SEED_RADIX).toUpperCase().padStart(SEED_DIGITS, '0');
+}

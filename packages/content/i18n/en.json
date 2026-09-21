@@ -108,9 +108,12 @@
   "ui.button.ready": "Ready",
   "ui.button.place": "Place",
   "ui.button.dossier": "Dossier",
-  "ui.hud.atp": "ATP",
-  "ui.hud.wave": "Wave",
-  "ui.hud.generation": "Generation",
-  "ui.hud.core": "Core",
+  "ui.button.next": "Next",
+  "ui.hud.atp": "ATP {atp}",
+  "ui.hud.wave": "Wave {wave}/{waves}",
+  "ui.hud.generation": "Generation {generation}",
+  "ui.hud.core": "Core {hp}",
+  "ui.hud.seed": "#{seed}",
+  "ui.report.strain_pending": "⟳ Strain is preparing…",
   "ui.toast.build_phase_only": "Build phase only"
 }

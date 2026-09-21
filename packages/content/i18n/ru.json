@@ -108,9 +108,12 @@
   "ui.button.ready": "Готов",
   "ui.button.place": "Поставить",
   "ui.button.dossier": "Досье",
-  "ui.hud.atp": "АТФ",
-  "ui.hud.wave": "Волна",
-  "ui.hud.generation": "Поколение",
-  "ui.hud.core": "Ядро",
+  "ui.button.next": "Дальше",
+  "ui.hud.atp": "АТФ {atp}",
+  "ui.hud.wave": "Волна {wave}/{waves}",
+  "ui.hud.generation": "Поколение {generation}",
+  "ui.hud.core": "Ядро {hp}",
+  "ui.hud.seed": "#{seed}",
+  "ui.report.strain_pending": "⟳ Штамм готовится…",
   "ui.toast.build_phase_only": "Только в фазе строительства"
 }

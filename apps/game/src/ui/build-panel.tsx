@@ -26,7 +26,7 @@
  * пространства `ui.*` транскрибированы из §14.2, §14.4 и §5.2 (D252) — сочинять их нельзя, и
  * недостающая подпись правится в GDD, а не в `ru.json`.
  */
-import type { BiomeData, BuildAction, ContentIndex, TowerData } from '@antigen/core';
+import type { BiomeData, BuildAction, ContentIndex, MutationCard, TowerData } from '@antigen/core';
 import { PROTO_TOWER_IDS } from '@antigen/core';
 import type { FederatedPointerEvent } from 'pixi.js';
 import { Container, Rectangle } from 'pixi.js';
@@ -41,6 +41,7 @@ import type { RenderApp } from '../render/app';
 import { drawTowers } from '../render/field';
 import type { Palette } from '../render/palette';
 import type { Store, UiState } from '../state/store';
+import { renderCards } from './cards';
 
 /** Слой 5 §14.3: уведомления живут над всем остальным и кликов не ловят. */
 const TOAST_SELECTOR = '#toast';
@@ -318,6 +319,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
 
   return (
     <div className="build-panel">
+      {renderCards(previewCards(state))}
       <h2 className="build-panel__title">{t('ui.panel.shop')}</h2>
       <ul className="build-panel__shop">
         {shopTowers(deps.content).map((tower) => (
@@ -340,6 +342,25 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
       <Toast refusal={state.refusal} toastRoot={toastRoot} />
     </div>
   );
+}
+
+/**
+ * Карты, которые колонка показывает сейчас (T-0.6.5).
+ *
+ * Превью мутаций — панель фазы `build` (§14.1: `mutation_preview` — «панель в `build`»), и
+ * показывается она при ВХОДЕ в build (§4.2), до таймера фазы: порядок закреплён здесь, чтобы
+ * таймер T-1.3 просто встал рядом. Вне `build` карты не печатаются вовсе — волна идёт против
+ * состава, который они обещали, и превью поверх боя обещало бы его второй раз.
+ *
+ * Решает это панель, а не `renderCards`: стор читает она, а карты приходят функции готовым списком
+ * (контракт T-0.6.5).
+ *
+ * @param state снимок интерфейса со снимком забега
+ */
+function previewCards(state: Readonly<UiState>): MutationCard[] {
+  const run = state.run;
+  if (run === null || run.state !== 'build') return [];
+  return run.cards;
 }
 
 /**

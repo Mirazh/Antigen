@@ -27,6 +27,11 @@
  * Третье, что живёт только здесь, — пара «язык + словарь» (§14.6). Её задаёт одна строка
  * `setLocale('ru', ruBundle)`, а разъезжаются половины независимо: словарь виден в разметке панели,
  * язык — только в записи числа, и проверяются обе.
+ *
+ * Четвёртое пришло с днём 6 (T-0.6.5): проводка HUD и сид забега. `hud.test.tsx` монтирует HUD сам
+ * и про `bootstrap` не знает ничего, поэтому без проверки здесь зелёными остаются обе крайности
+ * разом — HUD, не поднятый вовсе, и подписка, печатающая снимок забега только в одной фазе. Сид
+ * тем более: он приходит из адреса страницы (`?seed=`), а увидеть его можно только в HUD.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,8 +47,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { t } from '../src/i18n/index';
 import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
+import type { RunModel } from '../src/state/run';
 import type { BootstrapWiring } from '../src/main';
-import { availableField, bootstrap, fetchContent, pickBiome } from '../src/main';
+import { availableField, bootstrap, fetchContent, pickBiome, resolveSeed } from '../src/main';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const gameRoot = join(here, '..');
@@ -84,6 +90,15 @@ function element(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector);
   expect(found, `в документе теста нет ${selector}`).not.toBeNull();
   return found as HTMLElement;
+}
+
+/**
+ * Текст одного значения HUD (§14.2).
+ *
+ * @param name имя значения в атрибуте `data-hud`
+ */
+function hudText(name: string): string {
+  return element(`#hud [data-hud="${name}"]`).textContent ?? '';
 }
 
 /**
@@ -475,6 +490,123 @@ describe('точка входа', () => {
     expect(content.towers[lost].cost, 'и выбранная башня стала дороже остатка').toBeGreaterThan(store.get().atp);
     expect(store.get().selectedTower, 'выбор дороже нового остатка снят').toBeNull();
 
+    vi.unstubAllGlobals();
+  });
+
+  it('сид забега приходит из адреса страницы, а негодная запись заменяется выбранным', () => {
+    // §12.6: сид записывается восемью hex — той же записью, что челлендж `antigen://seed/<hex>`,
+    // и `?seed=` дня 6 повторяет её знак в знак. Разбор идёт в Int32 (§17.3): старший бит
+    // поднимается на каждом втором сиде, и `parseInt` без приведения отдал бы число за пределами
+    // диапазона — сид, которого ядро не примет.
+    expect(resolveSeed('?seed=0A7F19C2')).toBe(0x0a7f19c2);
+    expect(resolveSeed('?seed=ffffffff'), 'регистр записи любой, результат — Int32').toBe(-1);
+
+    // Негодная запись равна её отсутствию: сид, который игрок не повторит, забегу не годится.
+    // Выбор при этом идёт ВНЕ ядра — `Math.random` и `Date` §17.2 запрещает всему `packages/core`.
+    const chosen = 0xdeadbeef;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (words: Uint32Array): Uint32Array => {
+        words[0] = chosen;
+        return words;
+      },
+    });
+
+    // Список закрыт с ОБЕИХ сторон: записи короче восьми знаков ловят потерянный `^`-якорь,
+    // длиннее — потерянный `$`. Без последних `?seed=0A7F19C2FF` проходил бы разбор, а
+    // `parseInt(…) | 0` молча срезал бы старшие разряды: забег шёл бы на другом сиде, HUD печатал
+    // бы усечённый, и челлендж-ссылка воспроизводила бы не тот забег (§12.6).
+    for (const search of [
+      '',
+      '?record=1',
+      '?seed=',
+      '?seed=xyz',
+      '?seed=0A7F19',
+      '?seed=0A7F19C2FF',
+      '?seed=zz0A7F19C2',
+    ]) {
+      expect(resolveSeed(search), `негодный адрес «${search}» — сид выбирается при загрузке`).toBe(chosen | 0);
+    }
+
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstrap поднимает HUD и печатает в нём каждый снимок забега', async () => {
+    // Без этой проверки проводка HUD не держится ничем: `hud.test.tsx` монтирует его сам и про
+    // точку входа не знает, поэтому и непоставленный `mountHud`, и подписка, печатающая снимок
+    // только в фазе `build`, остаются зелёными на всём наборе.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    // Сид задаётся адресом страницы — тем самым способом, которым его задаёт спек T-0.6.6.
+    const search = window.location.search;
+    window.history.replaceState(null, '', '?seed=0A7F19C2');
+
+    const content = diskContent();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    // Полосы §14.2 подняты целиком: недостающий узел означает значение, которого игрок не увидит
+    // никогда, а найти его больше негде — разметку HUD собирает только `mountHud`.
+    for (const name of ['atp', 'wave', 'generation', 'core', 'seed', 'strain', 'next']) {
+      expect(document.querySelector(`#hud [data-hud="${name}"]`), `в слое #hud нет узла ${name}`).not.toBeNull();
+    }
+
+    // Снимок забега доехал до полосы: номер волны — первый, число волн — из ручек (§18.5), остаток
+    // АТФ — стартовый капитал (D9), сид — тот, что стоял в адресе.
+    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: 1, waves: content.tuning.run.waves }));
+    expect(hudText('core')).toBe(t('ui.hud.core', { hp: content.tuning.run.coreHp }));
+    expect(hudText('atp')).toBe(t('ui.hud.atp', { atp: content.tuning.economy.startAtp }));
+    expect(hudText('seed'), 'сид забега — из `?seed=` адреса страницы').toBe(t('ui.hud.seed', { seed: '0A7F19C2' }));
+
+    const { store, run, dispatch } = wiring as BootstrapWiring;
+    expect(run.model.masterSeed, 'тот же сид лежит в снимке забега').toBe(0x0a7f19c2);
+    expect(store.get().run, 'снимок забега уехал в стор').not.toBeNull();
+
+    // Остаток АТФ на полосе — ЖИВОЕ значение из стора, а не стартовый капитал из ручек. На старте
+    // эти два источника совпадают, поэтому сверка выше одна зелена и у подписки, печатающей
+    // `tuning.economy.startAtp`: «АТФ 118» вайрфрейма §14.2 при таком дефекте застывает и не
+    // меняется ни от покупки, ни от отказа. Тратится настоящей проводкой (D253), а не `set` в
+    // стор: платит за башню именно `dispatch`.
+    const tower = 'tower:macrophage';
+    const [cell] = buildableCells(pickBiome(content.biomes), 1);
+    await act(async () => {
+      dispatch({ type: 'build', tower, cell });
+    });
+    const left = store.get().atp;
+    expect(left, 'покупка изменила остаток — иначе источники по-прежнему неразличимы').not.toBe(
+      content.tuning.economy.startAtp,
+    );
+    expect(hudText('atp'), 'остаток АТФ на полосе — из стора').toBe(t('ui.hud.atp', { atp: left }));
+
+    // Отчёт: строка «⟳ Штамм готовится…» и запертая «Дальше» — то, ради чего карточка и заведена.
+    // Подписка, печатающая только фазу `build`, не покажет их игроку ни разу.
+    const report: RunModel = { ...run.model, state: 'report', evolving: true };
+    await act(async () => {
+      store.set({ run: report });
+    });
+    expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
+    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+
+    // И обратно в `build`: строка гаснет, кнопка отпирается.
+    await act(async () => {
+      store.set({ run: { ...report, state: 'build', evolving: false } });
+    });
+    expect(hudText('strain')).toBe('');
+    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(false);
+
+    window.history.replaceState(null, '', search === '' ? '/' : search);
     vi.unstubAllGlobals();
   });
 

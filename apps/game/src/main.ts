@@ -22,6 +22,7 @@ import type {
   BiomeJson,
   BuildAction,
   ContentIndex,
+  DifficultyId,
   GeneJson,
   Layout,
   RawContentFiles,
@@ -37,9 +38,15 @@ import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
+import { createPlayback } from './render/playback';
+import type { PlayWave, RunMachine } from './state/run';
+import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
 import { createStore } from './state/store';
+import { createWaveLoop, runWaveToEnd } from './state/wave-loop';
+import { createCoreClients } from './worker/fallback';
 import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-panel';
+import { mountHud, renderHud } from './ui/hud';
 
 /**
  * Прочитать один файл контента.
@@ -124,6 +131,43 @@ export function pickBiome(biomes: Record<string, BiomeData>): BiomeData {
   return biome;
 }
 
+/**
+ * Имя параметра адреса, которым задаётся сид забега: `?seed=<8 hex>`.
+ *
+ * В документах имя не задано — описаны только `?record=1` (§20.2) и челлендж-строка
+ * `antigen://seed/<hex>` (§12.6); взята форма, совпадающая с челленджем (умолчание инструмента дня
+ * 6). Разбирается ровно восемь знаков: столько их в челлендже и столько печатает HUD (§12.6).
+ */
+const SEED_PARAM = 'seed';
+
+/** Запись сида: восемь hex, регистр любой (§12.6). */
+const SEED_HEX = /^[0-9a-fA-F]{8}$/;
+
+/** Основание записи сида (§12.6). */
+const SEED_RADIX = 16;
+
+/** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
+const RUN_DIFFICULTY: DifficultyId = 'outbreak';
+
+/**
+ * Сид забега (§17.3): из адреса страницы, иначе выбранный при загрузке.
+ *
+ * Выбор живёт ЗДЕСЬ, а не в ядре: `Math.random` и `Date` §17.2 запрещает всему `packages/core`
+ * целиком, поэтому случайность принадлежит точке входа — ровно как чтение файлов (§17.1). Негодная
+ * запись (не восемь hex) равна её отсутствию: сид, который игрок не сможет ни повторить, ни
+ * передать челленджем, забегу не годится.
+ *
+ * @param search строка запроса страницы (`location.search`)
+ */
+export function resolveSeed(search: string): number {
+  const raw = new URLSearchParams(search).get(SEED_PARAM);
+  // `| 0` — приведение к Int32: восемь hex дают до 2³²−1, а сид забега целый со знаком (§17.3).
+  if (raw !== null && SEED_HEX.test(raw)) return parseInt(raw, SEED_RADIX) | 0;
+  const words = new Uint32Array(1);
+  crypto.getRandomValues(words);
+  return words[0] | 0;
+}
+
 /** Найти обязательный элемент раскладки `index.html`. Его отсутствие — поломка сборки, а не ветка логики. */
 function required<T extends Element>(selector: string): T {
   const el = document.querySelector<T>(selector);
@@ -172,6 +216,8 @@ export interface BootstrapWiring {
   dispatch(a: BuildAction): void;
   /** Расстановка игрока: `applyBuildAction` меняет её на месте. */
   layout: Layout;
+  /** Забег страницы (T-0.6.4): его снимок и есть то, что печатает HUD. */
+  run: RunMachine;
 }
 
 /** Настоящая среда: `createRenderApp` из `render/app.ts`. Умолчание параметра `bootstrap`. */
@@ -216,6 +262,28 @@ function drawStatics(
 }
 
 /**
+ * Чем забег играет одну волну: лок-степ T-0.5.5 поверх настоящего воспроизведения.
+ *
+ * Собрано замыканием над слоями сцены, потому что `PlayWave` их не принимает: клиент, расстановка,
+ * состав, сид и остаток HP ядра приходят от забега (D260), а слои принадлежат странице.
+ *
+ * Своих чисел у раннера нет и быть не может: длину кадра держит `runWaveToEnd` (один шаг на кадр,
+ * без стенных часов — D109), итог волны считает ядро (`finishWave`, D251).
+ *
+ * @param layers слои сцены, на которых идёт волна
+ * @param pal палитра направления
+ */
+function playWaveWith(layers: RenderApp, pal: Palette): PlayWave {
+  return async (client, waveLayout, spec, seed, coreHp) => {
+    const pb = createPlayback({ spec, layers, pal });
+    await runWaveToEnd(createWaveLoop(client, waveLayout, spec, seed, pb, coreHp));
+    // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
+    // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
+    return client.finish();
+  };
+}
+
+/**
  * Поднять приложение: контент → биом → канвас поля → слои оверлея → панель строительства.
  *
  * Здесь же проходит граница, которую держит контракт панели: `mountBuildPanel` умеет действовать и
@@ -230,7 +298,10 @@ function drawStatics(
  *   требует вызова без аргументов, и автостарт страницы так её и зовёт
  */
 export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): Promise<void> {
-  const content = loadContent(await fetchContent());
+  // Четыре файла нужны дважды: разобранными — игре, сырыми — обоим клиентам ядра, которым `init`
+  // отдаёт именно их (§17.7). Второго чтения не заводится: `ContentIndex` собирает каждый у себя.
+  const files = await fetchContent();
+  const content = loadContent(files);
   const biome = pickBiome(content.biomes);
 
   const pal = loadPalette(await readJson(paletteUrl));
@@ -240,6 +311,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
 
   const app = required<HTMLElement>('#app');
   const panel = required<HTMLElement>('#panel');
+  const hud = required<HTMLElement>('#hud');
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
 
   // Поле на старте пустое: расстановку собирает сам игрок панелью строительства, тратя стартовый
@@ -255,8 +327,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     hoverCell: -1,
     refusal: null,
     atp: content.tuning.economy.startAtp,
-    // Забега ещё нет: автомат T-0.6.4 кладёт сюда свой снимок, а страницу к нему подключает T-0.6.6
-    // вместе с кадровым циклом и хуком `window.__antigen.run`.
+    // Снимок забега кладёт сюда автомат T-0.6.4 — он заводится ниже, когда есть куда писать.
     run: null,
   });
 
@@ -265,6 +336,33 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   };
   redraw();
   store.subscribe(redraw);
+
+  // HUD поднимается до забега и ждёт первый снимок. Число волн приходит из ручек (§18.5): модель
+  // забега несёт НОМЕР волны, а не их общее число.
+  mountHud(hud, { waves: content.tuning.run.waves });
+  // Печатается КАЖДЫЙ снимок, а не снимки одной фазы: строка отчёта и запертая «Дальше» живут в
+  // `report`, остаток АТФ меняется в `build`, HP ядра — после волны. Отбор по состоянию оставил бы
+  // игроку «⟳ Штамм готовится…» до конца забега.
+  store.subscribe((state) => {
+    if (state.run !== null) renderHud(state.run, state.atp);
+  });
+
+  // Забег страницы: сид, пара клиентов ядра и автомат T-0.6.4. Заводится ПОСЛЕ подписки — свой
+  // первый снимок он кладёт в стор прямо из конструктора, и подписка, поставленная следом, его бы
+  // не увидела.
+  const run = createRunMachine({
+    content,
+    files,
+    layout,
+    store,
+    clients: createCoreClients(),
+    masterSeed: resolveSeed(location.search),
+    difficulty: RUN_DIFFICULTY,
+    // Волну играет лок-степ дня 5 на настоящем воспроизведении. Кадра у него пока нет: `ticker`
+    // и счётчик кадров заводит T-0.6.6, и до неё волна крутится так же, как её крутит страница
+    // сверки, — шагом на кадр без стенных часов (D109).
+    playWave: playWaveWith(render, pal),
+  });
 
   const dispatch = (a: BuildAction): void => {
     const before = layout.towers.length;
@@ -285,7 +383,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     store.set({ refusal: null, atp, selectedTower: kept?.id ?? null });
   };
 
-  host.onWired?.({ store, dispatch, layout });
+  host.onWired?.({ store, dispatch, layout, run });
 
   mountBuildPanel(panel, { store, content, app: render, dispatch });
 
