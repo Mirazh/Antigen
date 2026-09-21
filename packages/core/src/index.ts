@@ -155,8 +155,11 @@ export type { DiversityState } from './evolve/diversity';
 export { emptyDiversity } from './evolve/diversity';
 export { select } from './evolve/select';
 export { evolve } from './evolve/evolve';
-export type { GenerationResult } from './evolve/generation';
-export { generationLimits, stepGeneration } from './evolve/generation';
+// `stepGenerationIter` и его пара «сделано / всего» — T-0.6.3 (D265): генераторная форма нужна
+// диспетчеру Worker, то есть `apps/game`, и без строки бочки её оттуда не достать. `stepGeneration`
+// остаётся публичной подписью §8.2 и становится её блокирующей обёрткой.
+export type { GenerationProgress, GenerationResult } from './evolve/generation';
+export { generationLimits, stepGeneration, stepGenerationIter } from './evolve/generation';
 
 // compose — файлы заводит T-0.3.4, их первый пользователь: бюджет оценки считается от `B(w+1)`, а
 // сценарий прогона назначает входы и задержки прежде, чем волна пойдёт в симуляцию (D207).

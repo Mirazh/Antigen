@@ -47,7 +47,7 @@ import { explain } from '../explain/explain';
 
 import type { DiversityState } from './diversity';
 import type { EvalBudget } from './evaluate';
-import { evalMaxCost, evalSeeds, evaluate } from './evaluate';
+import { evalMaxCost, evalSeeds, evaluateIter } from './evaluate';
 import { evolve } from './evolve';
 import type { Fitness } from './fitness';
 import { assignNiches } from './kmeans';
@@ -102,7 +102,38 @@ export interface GenerationResult {
 }
 
 /**
- * Одно поколение целиком — шесть шагов §8.2 в фиксированном порядке.
+ * Ход оценки: сколько прогонов позади из скольких (§17.7, D265).
+ *
+ * Та же пара, что везёт сообщение `progress` протокола Worker, и объявлена она ЗДЕСЬ, а не в
+ * `apps/game`: считает прогоны конвейер, а главный поток их только показывает. `total` — это
+ * `EvalBudget.runs`, то есть ступень деградации целиком (D208: `runs = число геномов × число
+ * сидов`), а не второй счёт того же числа.
+ */
+export interface GenerationProgress {
+  /** Прогонов оценки позади: от 1 до `total`. */
+  done: number;
+  /** Прогонов в поколении всего — `EvalBudget.runs`. */
+  total: number;
+}
+
+/**
+ * Одно поколение целиком — шесть шагов §8.2 в фиксированном порядке, генераторной формой (D265).
+ *
+ * **Почему форма генераторная.** Срез без Worker обязан уступать поток каждые
+ * `worker.stepBudgetMs` мс (§17.7, C13, R14), а уступать в конвейере было нечему: единственный
+ * генератор ядра `evaluateIter` покрывает только оценку и порядка шагов §8.2 не держит. Второй
+ * способ — переписать порядок шагов в `apps/game` — запрещён: шаги 2 и 5 идут по ОДНОМУ потоку
+ * `rng.evo`, на разделении потоков стоит свойство §17.3 «смена расстановки не двигает
+ * последовательность `rng.evo`», и вынос порядка из ядра сдвинул бы хэш. Поэтому уступает сам
+ * конвейер, и уступает он ровно между прогонами оценки: тик не делится, и рвать `simulateWave`
+ * нельзя.
+ *
+ * **Времени генератор не спрашивает.** `performance` и `Date` в ядре запрещены (§17.2), поэтому
+ * решение «пора уступить» принимает только вызывающий цикл: Worker выбирает генератор подряд
+ * (`stepGeneration`), главный поток без Worker — срезами по бюджету из контента (T-0.6.3).
+ *
+ * Проверки входа стоят в теле, то есть срабатывают на ПЕРВОМ `next()`, — как и у `evaluateIter`. У
+ * блокирующей обёртки от этого ничего не меняется: она выбирает генератор в том же вызове.
  *
  * Шаги и их номера стоят комментариями в теле. Заглушки не осталось ни одной: шаг 4 (`explain`,
  * T-0.4.4) отдаёт три карты, и их обещания уходят в состав волны шестым шагом (§8.11 шаг 1, D26,
@@ -129,7 +160,7 @@ export interface GenerationResult {
  * @param generation номер поколения; обязан совпадать с `pop.generation` — два источника истины о
  *                   номере поколения разошлись бы сидами оценки
  */
-export function stepGeneration(
+export function* stepGenerationIter(
   content: ContentIndex,
   layout: Layout,
   arsenal: Arsenal,
@@ -143,7 +174,7 @@ export function stepGeneration(
   masterSeed: number,
   generation: number,
   diversity: DiversityState,
-): GenerationResult {
+): Generator<GenerationProgress, GenerationResult, void> {
   if (generation !== pop.generation) {
     throw new RangeError(
       `stepGeneration: поколение ${generation} при pop.generation = ${pop.generation} — номер поколения один (C6)`,
@@ -152,8 +183,22 @@ export function stepGeneration(
   const targetWave = wave + 1;
   checkSeeds(evalBudget, masterSeed, targetWave, generation);
 
-  // (1) Оценка против ТЕКУЩЕЙ расстановки и бюджета ЦЕЛЕВОЙ волны (§8.6, D202).
-  const fitness = evaluate(content, pop, layout, targetWave, evalBudget);
+  // (1) Оценка против ТЕКУЩЕЙ расстановки и бюджета ЦЕЛЕВОЙ волны (§8.6, D202). Единственное место
+  // конвейера, где он уступает управление: `evaluateIter` отдаёт его после каждого прогона, и пара
+  // «сделано / всего» выходит наружу — ровно та, что везёт сообщение `progress` (§17.7).
+  const evaluation = evaluateIter(content, pop, layout, targetWave, evalBudget);
+  let done = 0;
+  let run = evaluation.next();
+  while (run.done !== true) {
+    done++;
+    // Пара новая на каждую уступку, а не общий изменяемый объект: вызывающий вправе придержать её
+    // до отправки сообщения, а переписанная на месте пара соврала бы ему молча. Тик этим не задет —
+    // запрет аллокаций §17.2 стоит на тике симуляции, а не на конвейере поколения, где каждый
+    // прогон и так заводит своё состояние волны.
+    yield { done, total: evalBudget.runs };
+    run = evaluation.next();
+  }
+  const fitness = run.value;
 
   // (2) Ниши: k-means++ по фенотипу и стабильные id (§8.9); тратит ровно k розыгрышей `rng.evo`.
   const { centroids } = assignNiches(content, pop, prevCentroids, budget, rng);
@@ -214,6 +259,51 @@ export function stepGeneration(
     cards,
     waveSpec,
   };
+}
+
+/**
+ * Одно поколение целиком, блокирующей формой — публичная сигнатура §8.2 и C6.
+ *
+ * Тонкая обёртка над генератором и ничего больше (D265): подпись, порядок шагов и потоки ГСЧ не
+ * меняются ни на один розыгрыш, а результаты обеих форм обязаны совпадать ПОБИТОВО — иначе у забега
+ * оказалось бы два конвейера, и второй расходился бы с первым молча, на реплее. Держит это
+ * равенство тест ядра (`generation-iter.test.ts`), а не обещание.
+ *
+ * Аргументы и их смысл объявлены при генераторе — второе перечисление разошлось бы с первым.
+ */
+export function stepGeneration(
+  content: ContentIndex,
+  layout: Layout,
+  arsenal: Arsenal,
+  pop: Population,
+  prevCentroids: Int32Array | null,
+  wave: number,
+  budget: MutationBudget,
+  difficulty: DifficultyId,
+  evalBudget: EvalBudget,
+  rng: Rng,
+  masterSeed: number,
+  generation: number,
+  diversity: DiversityState,
+): GenerationResult {
+  const iterator = stepGenerationIter(
+    content,
+    layout,
+    arsenal,
+    pop,
+    prevCentroids,
+    wave,
+    budget,
+    difficulty,
+    evalBudget,
+    rng,
+    masterSeed,
+    generation,
+    diversity,
+  );
+  let step = iterator.next();
+  while (step.done !== true) step = iterator.next();
+  return step.value;
 }
 
 /**

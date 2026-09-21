@@ -21,6 +21,7 @@ import type {
   ContentIndex,
   EvolveMsg,
   FromWorker,
+  GenerationResult,
   SimState,
   SimulateMsg,
   StartWaveMsg,
@@ -36,7 +37,7 @@ import {
   returnEvents,
   simulateWave,
   startWave,
-  stepGeneration,
+  stepGenerationIter,
   stepWave,
   stream,
   transfers,
@@ -48,6 +49,21 @@ import type { MessageEndpoint } from './client';
 /** Имя потока эволюции (§17.3): `rng.evo` = `stream(masterSeed, 'evo', generation)`. */
 const EVO_STREAM = 'evo';
 
+/**
+ * Каждые сколько прогонов оценки уходит `progress` (§17.7: «`done`, `total` — каждые 16 прогонов»).
+ *
+ * Счётчик держит ДИСПЕТЧЕР, а не цикл вызывающего, и это не вкус. Строка протокола объявлена одна
+ * на оба режима, а циклы у них разные: Worker выбирает прогоны подряд, главный поток режет их по
+ * `stepBudgetMs`. Отчёт «с места уступки» дал бы в Worker-е ноль сообщений — уступок там нет
+ * вовсе, — а без Worker вырождается в сообщение на КАЖДЫЙ прогон: при бюджете среза 4 мс и целевых
+ * 4–12 мс на прогон (§17.8) в срез помещается ровно один прогон, и очередь главного потока
+ * получила бы по задаче на прогон ступени. Частота отчёта — свойство протокола, а не среды.
+ *
+ * Ручки в контенте у этой величины нет намеренно: §17.7 объявляет её числом протокола, а из
+ * контента приходят числа игры (§18.5) — бюджет среза `tuning.worker.stepBudgetMs` рядом.
+ */
+const PROGRESS_EVERY = 16;
+
 /** Отправка в главный поток: сообщение и его буферы из колонки `transfer` §17.7. */
 export type PostFromWorker = (msg: FromWorker, transfer: ArrayBufferLike[]) => void;
 
@@ -56,6 +72,44 @@ export interface Dispatcher {
   /** Разобрать сообщение главного потока. Сбой уходит обратно сообщением `error` (§17.7). */
   handle(msg: ToWorker): void;
 }
+
+/**
+ * Шаг поколения, разобранный на прогоны, — то, чем вызывающий цикл крутит конвейер (§17.7, D265).
+ *
+ * Времени ядро не знает (§17.2), поэтому решение «пора уступить» принимает только тот, у кого есть
+ * часы: Worker выбирает прогоны подряд, главный поток без Worker — срезами по `budgetMs`.
+ */
+export interface GenerationWork {
+  /** Бюджет одного среза, мс: `tuning.worker.stepBudgetMs` — 4 мс, а не пороги деградации (D201). */
+  readonly budgetMs: number;
+  /**
+   * Один прогон оценки.
+   *
+   * @returns `true` — работа продолжается; `false` — поколение кончилось, прервано или отказало, и
+   *          ответ (`evolved` или `error`) уже отправлен. После `false` звать ещё раз нечего.
+   */
+  step(): boolean;
+}
+
+/**
+ * Как крутить шаг поколения: Worker — подряд, главный поток без Worker — срезами (§17.7, C13).
+ *
+ * Параметром, а не веткой внутри диспетчера: ветка «а если без Worker» означала бы, что одна из
+ * двух половин в Worker-е никогда не исполняется и проверить её нечем.
+ */
+export type GenerationRunner = (work: GenerationWork) => void;
+
+/**
+ * Умолчание — выбрать генератор целиком, не уступая (§17.7: «тайм-слайсинг внутри Worker не нужен»).
+ *
+ * Фраза §17.7 говорит про уступки, а не про отчёт: строка `progress` таблицы объявлена безусловно и
+ * исполняется в обоих режимах — считает прогоны диспетчер (`PROGRESS_EVERY`), а этот цикл только
+ * выбирает генератор до конца.
+ */
+const runWithoutYield: GenerationRunner = (work: GenerationWork): void => {
+  let more = work.step();
+  while (more) more = work.step();
+};
 
 /** Волна в лок-степе: её состояние, свободный буфер журнала и потолок тиков биома. */
 interface WaveSession {
@@ -67,8 +121,18 @@ interface WaveSession {
 class MessageDispatcher implements Dispatcher {
   private content: ContentIndex | null = null;
   private wave: WaveSession | null = null;
+  /**
+   * Метка идущего поколения: по ней срез узнаёт, что его работу отменили.
+   *
+   * Объектом, а не флагом: `abort` во время срезов приходит между прогонами, а следом может прийти
+   * новый `evolve`, и общий булев флаг закрыл бы уже следующее поколение.
+   */
+  private evolving: object | null = null;
 
-  constructor(private readonly post: PostFromWorker) {}
+  constructor(
+    private readonly post: PostFromWorker,
+    private readonly run: GenerationRunner,
+  ) {}
 
   handle(msg: ToWorker): void {
     try {
@@ -116,10 +180,12 @@ class MessageDispatcher implements Dispatcher {
       case 'lab':
         throw new Error('lab: поток поколений без игрока заводит T-0.10.6');
       case 'abort':
-        // «Прекратить текущую работу» (§17.7). Блокирующий шаг поколения прервать нечем — уступать
-        // ему научит генераторная форма T-0.6.3, — поэтому прерывается волна: её состояние
-        // выбрасывается вместе с парой буферов.
+        // «Прекратить текущую работу» (§17.7) — обе работы сразу. Волна выбрасывается вместе с
+        // парой буферов, а поколение останавливается на ближайшем прогоне: с генераторной формой
+        // (D265) у срезов наконец есть место, где их можно прервать. В Worker-е ветка недостижима
+        // — там шаг поколения не уступает, и `abort` попадёт в разбор уже после `evolved`.
         this.wave = null;
+        this.evolving = null;
         break;
     }
   }
@@ -129,10 +195,14 @@ class MessageDispatcher implements Dispatcher {
    *
    * Порядок шагов в `apps/game` не переносится ни при каких обстоятельствах: шаги 2 и 5 идут по
    * одному потоку `rng.evo`, и вынос порядка из ядра сдвинул бы хэш.
+   *
+   * Конвейер берётся генераторной формой (D265) в ОБОИХ режимах, а не только без Worker: две точки
+   * входа в один конвейер разошлись бы первой же дописанной строкой развёртки. Сколько прогонов
+   * делать подряд, решает `run` — цикл вызывающего, у которого есть часы (§17.2).
    */
   private evolve(msg: EvolveMsg): void {
     const content = this.require();
-    const result = stepGeneration(
+    const pipeline = stepGenerationIter(
       content,
       msg.layout,
       msg.arsenal,
@@ -150,6 +220,41 @@ class MessageDispatcher implements Dispatcher {
       msg.diversity,
     );
 
+    const token = {};
+    this.evolving = token;
+    this.run({
+      budgetMs: content.tuning.worker.stepBudgetMs,
+      step: (): boolean => {
+        // Работу отменили (`abort`) или перезаказали новым `evolve`: срез, доживший до следующего
+        // прогона, обязан остановиться молча — ответа на прерванное поколение §17.7 не знает.
+        if (this.evolving !== token) return false;
+        try {
+          const next = pipeline.next();
+          if (next.done !== true) {
+            // Ход оценки — каждый `PROGRESS_EVERY`-й прогон, одинаково в обоих режимах (§17.7).
+            // Считается он здесь, а не в цикле вызывающего: пара «сделано / всего» приходит от
+            // ядра по одному прогону (D265), и условие отчёта у Worker и у срезов одно.
+            if (next.value.done % PROGRESS_EVERY === 0) {
+              this.send({ type: 'progress', done: next.value.done, total: next.value.total });
+            }
+            return true;
+          }
+          this.evolving = null;
+          this.sendEvolved(next.value);
+        } catch (failure) {
+          // Сбой посреди срезов приходит вне разбора сообщения, то есть мимо `try` в `handle`:
+          // без этой ветки он стал бы необработанным отказом задачи, а главный поток — вечным
+          // ожиданием промиси. `code` называет сообщение, на котором сбой (§17.7).
+          this.evolving = null;
+          this.send({ type: 'error', code: 'evolve', message: describe(failure) });
+        }
+        return false;
+      },
+    });
+  }
+
+  /** Итог поколения в форме §17.7: плоские буферы собирает кодек ядра (D216, D264). */
+  private sendEvolved(result: GenerationResult): void {
     this.send({
       type: 'evolved',
       population: result.population,
@@ -277,9 +382,12 @@ function describe(failure: unknown): string {
  *
  * Отправка параметром, а не глобалом Worker-а: та же обработка сообщений крутится в главном потоке
  * без Worker вовсе (T-0.6.3) и в тестах через `MessageChannel`.
+ *
+ * @param run чем крутить шаг поколения; умолчание — подряд, без уступок (§17.7). Срезами его крутит
+ *            только главный поток без Worker, и свой цикл он приносит с собой
  */
-export function createDispatcher(post: PostFromWorker): Dispatcher {
-  return new MessageDispatcher(post);
+export function createDispatcher(post: PostFromWorker, run: GenerationRunner = runWithoutYield): Dispatcher {
+  return new MessageDispatcher(post, run);
 }
 
 /**
@@ -290,11 +398,12 @@ export function createDispatcher(post: PostFromWorker): Dispatcher {
  * потому что `Transferable` живёт только в `lib.dom.d.ts`, а DOM в `packages/core` запрещён.
  *
  * @param port конец канала: глобал Worker-скрипта или `MessagePort`
+ * @param run чем крутить шаг поколения (см. `createDispatcher`)
  */
-export function attachDispatcher(port: MessageEndpoint): Dispatcher {
+export function attachDispatcher(port: MessageEndpoint, run?: GenerationRunner): Dispatcher {
   const dispatcher = createDispatcher((msg, transfer) => {
     port.postMessage(msg, transfer as Transferable[]);
-  });
+  }, run);
   port.onmessage = (event: MessageEvent): void => {
     dispatcher.handle(event.data as ToWorker);
   };
