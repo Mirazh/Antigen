@@ -255,6 +255,9 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     hoverCell: -1,
     refusal: null,
     atp: content.tuning.economy.startAtp,
+    // Забега ещё нет: автомат T-0.6.4 кладёт сюда свой снимок, а страницу к нему подключает T-0.6.6
+    // вместе с кадровым циклом и хуком `window.__antigen.run`.
+    run: null,
   });
 
   const redraw = (): void => {

@@ -450,14 +450,16 @@ function connected(): CoreClient {
  * @param seed сид волны
  * @param ticks тиков на шаг: 1, 2 или 3 (§17.7)
  * @param actions действия игрока волны целиком; нужные тику отбирает `stepWave` ядра (D190)
+ * @param coreHp перенесённый остаток HP ядра (D260); без него волна берёт `tuning.run.coreHp`
  */
 async function playWave(
   client: CoreClient,
   seed: number,
   ticks: 1 | 2 | 3 = 1,
   actions: Action[] = [],
+  coreHp?: number,
 ): Promise<{ result: WaveResult; steps: number }> {
-  client.startWave(protoLayout(content, biome), testSpec(), seed);
+  client.startWave(protoLayout(content, biome), testSpec(), seed, coreHp);
   const finished = client.finish();
   let ended = false;
   void finished.then(() => {
@@ -1011,32 +1013,24 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(result.events.length).toBe(runner.events.length);
   });
 
-  it('перенос HP ядра диспетчер отвергает до T-0.6.4', () => {
-    // D260 объявил канал переноса остатка HP ядра, а исполняет его автомат забега T-0.6.4: до неё
-    // единственное честное поведение — отказ. Молча выбросить остаток нельзя — волна пошла бы с
-    // полным `tuning.run.coreHp`, и `run.coreHpRestore = false` перестал бы работать без единого
-    // сообщения. T-0.6.1 закрыла тестом НАЛИЧИЕ поля в типе; исполнение поля закрывается здесь.
-    // Когда перенос заработает, тест меняется на сверку стартового HP волны с переданным.
-    const sent: FromWorker[] = [];
-    const dispatcher = createDispatcher((msg) => {
-      sent.push(msg);
-    });
-    dispatcher.handle({ type: 'init', content: raw, contentHash: content.contentHash });
-    dispatcher.handle({
-      type: 'startWave',
-      layout: protoLayout(content, biome),
-      waveSpec: testSpec(),
-      seed: SEED,
-      coreHp: CARRIED_CORE_HP,
-    });
+  it('перенос HP ядра доезжает до волны и виден в её хэше', async () => {
+    // D260 объявил канал переноса остатка, а исполняет его автомат забега (T-0.6.4): до неё
+    // диспетчер отвергал поле, теперь — проводит насквозь в `startWave` ядра. Наблюдается хэш конца
+    // волны: `coreHp` входит в потиковый `hashState` (§17.4), поэтому волна, начатая с остатка,
+    // обязана отличаться от волны, начатой с полного HP, — и ничем, кроме него.
+    const full = await playWave(connected(), SEED);
+    const carried = await playWave(connected(), SEED, 1, [], CARRIED_CORE_HP);
+    const explicitFull = await playWave(connected(), SEED, 1, [], content.tuning.run.coreHp);
 
     expect(CARRIED_CORE_HP, 'остаток положителен: ноль был бы неотличим от отсутствия поля').toBeGreaterThan(0);
-    expect(sent.length, 'волна с перенесённым HP не начинается, а отвергается').toBe(1);
-    const refusal = sent[0];
-    if (refusal.type !== 'error') throw new Error(`ожидалось сообщение error, пришло ${refusal.type}`);
-    expect(refusal.code).toBe('startWave');
-    expect(refusal.message, 'отказ называет решение').toMatch(/D260/);
-    expect(refusal.message, 'и карточку, которая его снимет').toMatch(/T-0\.6\.4/);
+    expect(carried.result.hash, 'перенесённый остаток меняет волну — иначе поле выброшено молча').not.toBe(
+      full.result.hash,
+    );
+    expect(explicitFull.result.hash, 'умолчание — ровно tuning.run.coreHp и ничто другое').toBe(full.result.hash);
+    expect(carried.result.ticks, 'волна та же самая: отличается только HP ядра на входе').toBe(full.result.ticks);
+    expect(carried.result.coreDamage, 'и урон ядру тот же — клампится только coreHp (D97)').toBe(
+      full.result.coreDamage,
+    );
   });
 
   it('второе поколение при незакрытом первом клиент отвергает', async () => {

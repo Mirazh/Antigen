@@ -465,10 +465,25 @@ function eventCapacityRecords(spawnTotal: number, towerCount: number, capTicks: 
  * расширением типа этого параметра: объявление C6 правится решением `D<n>` до кода, а не кодом
  * (CLAUDE.md), и до такого решения каноническое имя ядра держит ровно канонический тип.
  *
+ * **Пятый параметр — перенос HP ядра** (D260): при `run.coreHpRestore = false` волна начинается не
+ * с полного `tuning.run.coreHp`, а с остатка предыдущей. Остаток приходит аргументом, а не полем
+ * `WaveSpec` и не чтением состояния забега внутри ядра: забега в ядре нет вовсе, а `WaveSpec`
+ * уезжает в реплей и в хэш содержимого, и остаток сдвинул бы описание волны. Владелец остатка —
+ * автомат забега главного потока (T-0.6.4), и он же передаёт его только при снятом флаге; ни один
+ * вызов на стартовом контенте (`coreHpRestore = true`) этого параметра не несёт, поэтому ни одна
+ * золотая фикстура не пересдаётся.
+ *
  * @param seed сид волны — число (§17.3)
+ * @param coreHp перенесённый остаток HP ядра (D260); без него волна берёт `tuning.run.coreHp`
  */
-export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec, seed: number): SimState {
-  return startWaveOnStream(content, layout, wave, seedStream(seed));
+export function startWave(
+  content: ContentIndex,
+  layout: Layout,
+  wave: WaveSpec,
+  seed: number,
+  coreHp?: number,
+): SimState {
+  return startWaveOnStream(content, layout, wave, seedStream(seed), coreHp);
 }
 
 /**
@@ -492,8 +507,15 @@ export function startWave(content: ContentIndex, layout: Layout, wave: WaveSpec,
  * Поле не пересчитывается во время волны (§5.3, C3): замедление и страх запекаются здесь.
  *
  * @param rng поток прогона `rng.sim`, возможно уже сдвинутый розыгрышами входов (D207)
+ * @param coreHp перенесённый остаток HP ядра (D260); разбор — при `startWave`
  */
-export function startWaveOnStream(content: ContentIndex, layout: Layout, wave: WaveSpec, rng: Sfc32): SimState {
+export function startWaveOnStream(
+  content: ContentIndex,
+  layout: Layout,
+  wave: WaveSpec,
+  rng: Sfc32,
+  coreHp?: number,
+): SimState {
   const biome = content.biomes[layout.biome];
   if (biome === undefined) throw new Error(`startWave: биом «${layout.biome}» не найден в контенте`);
   // Готовое поле, а не пересчёт: D77 строит `distBase` при загрузке, один раз на биом, а здесь
@@ -506,6 +528,15 @@ export function startWaveOnStream(content: ContentIndex, layout: Layout, wave: W
     // задержки для него документы не задают, поэтому молча выпустить его нельзя — это правило
     // игры, а не раскладка кода.
     throw new Error('startWave: чемпион в фазе 0 не выпускается (D149) — включается в E1.2');
+  }
+
+  // Перенесённый остаток (D260) или полное HP ядра. Проверка стоит здесь, а не у вызывающего:
+  // `coreHp` входит в потиковый хэш (§17.4), поэтому дробное или отрицательное значение дало бы не
+  // отказ, а другой хэш волны — то есть разошедшийся реплей. Ноль законен: волну, снявшую последние
+  // HP, доигрывает D97, и автомат забега вправе начать следующую с нуля, если таков остаток.
+  const startCoreHp = coreHp ?? content.tuning.run.coreHp;
+  if (!Number.isInteger(startCoreHp) || startCoreHp < 0) {
+    throw new RangeError(`startWave: перенесённое HP ядра ${startCoreHp} — целое ≥ 0 (D260, D97)`);
   }
 
   const groups = wave.groups;
@@ -640,7 +671,7 @@ export function startWaveOnStream(content: ContentIndex, layout: Layout, wave: W
 
   return {
     tick: 0,
-    coreHp: content.tuning.run.coreHp,
+    coreHp: startCoreHp,
     rng,
     biome,
     genomes: genomes.slice(0, classCount * 22),

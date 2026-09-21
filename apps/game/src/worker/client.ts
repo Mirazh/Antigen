@@ -101,8 +101,13 @@ export interface CoreClient {
   evolve(req: EvolveRequest, onProgress: ProgressHandler): Promise<EvolvedResult>;
   /** Кого звать при промахе дедлайна эволюции. Счёт при этом продолжается (§8.12). */
   onDeadline(cb: () => void): void;
-  /** Начать боевую волну в лок-степе. Ответа нет: волна идёт тиками. */
-  startWave(layout: Layout, spec: WaveSpec, seed: number): void;
+  /**
+   * Начать боевую волну в лок-степе. Ответа нет: волна идёт тиками.
+   *
+   * @param coreHp перенесённый остаток HP ядра при `run.coreHpRestore = false` (D260). Владелец
+   *               остатка — автомат забега (T-0.6.4); без аргумента волна берёт `tuning.run.coreHp`
+   */
+  startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void;
   /**
    * Шагнуть волну. Промись разрешается, когда диспетчер ответил за ЭТОТ шаг — журналом (`events`)
    * или концом волны (`waveResult`).
@@ -232,10 +237,10 @@ class PortClient implements CoreClient {
     this.deadlineCb = cb;
   }
 
-  startWave(layout: Layout, spec: WaveSpec, seed: number): void {
+  startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {
     this.chunks = [];
     this.waving = deferred<WaveResult>();
-    this.send({ type: 'startWave', layout, waveSpec: spec, seed });
+    this.send({ type: 'startWave', layout, waveSpec: spec, seed, coreHp });
   }
 
   stepWave(ticks: 1 | 2 | 3, actions: Action[]): Promise<void> {

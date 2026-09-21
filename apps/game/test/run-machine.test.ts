@@ -1,0 +1,1254 @@
+/**
+ * T-0.6.4 · автомат забега: `evolving`, дедлайн, конец забега (GDD §4.2, §4.4, §8.12, C2).
+ *
+ * Здесь впервые проверяется ЗАБЕГ, а не волна: «Готов» → волна → отчёт с фоновой эволюцией →
+ * следующий `build` по `evolved` или дедлайну → конец забега после последней волны или при
+ * обнулении ядра.
+ *
+ * **Чем проверяется.** Ядро за каналом сообщений подменено (`fake-client.ts`), и это не упрощение,
+ * а единственный способ увидеть ветки §8.12: живое поколение фазы 0 считается за 319 мс при
+ * дедлайне 5000 мс (замер разведки дня 6), то есть промах дедлайна настоящим конвейером не
+ * воспроизводится вовсе, а «Worker молчит» и «Worker прислал `error`» — тем более. Зато ВСЁ, что
+ * автомат отправляет ядру, остаётся настоящим: вход конвейера `EvolveRequest`, перенос HP ядра
+ * пятым аргументом `startWave` (D260) и состав запасной волны, собранный настоящим `composeWave`
+ * (D258). Поколение-образец при этом считается настоящим шагом ядра — подставить вместо него
+ * пустую популяцию значило бы собирать запасную волну из того, чего эволюция не рождает.
+ *
+ * **Что именно проверяется и почему именно так.**
+ *
+ * 1. **`report → build` только по `evolved` или дедлайну** (§4.2, C2) — критерий карточки.
+ *    Проверяется с обеих сторон: чистая `transition` не двигает отчёт НИ ОДНИМ другим событием, а
+ *    живой автомат с молчащим клиентом остаётся в `report` через обороты очереди задач. Автомат,
+ *    уходящий в `build` сразу после волны, красит только вторую половину — и наоборот.
+ * 2. **Конец забега** — «после последней волны — victory»: и таблицей переходов, и полным циклом
+ *    из `tuning.run.waves` волн, доигранным до конечного состояния (D259).
+ * 3. **Обнуление ядра даёт `defeat` ПОСЛЕ конца волны** (D97). Проверяется порядком: пока волна не
+ *    закрыта, автомат обязан стоять в `wave` и не звать `abort` — обрыв сделал бы длину волны
+ *    зависимой от урона и сломал сравнение прогонов.
+ * 4. **`run.coreHpRestore` решает, переносится ли HP ядра** (D198, D260). Контраст: тот же забег на
+ *    контенте с поднятым и со снятым флагом, и наблюдается ровно то, что уезжает в ядро, — пятый
+ *    аргумент `startWave`. Автомат, ведущий остаток в модели, но не передающий его, красит
+ *    проверку модели и падает на проверке аргумента.
+ * 5. **Промах дедлайна собирает волну на ПРОШЛОМ поколении и ставит `fallback`** (D258). Состав
+ *    сверяется с эталоном, посчитанным теми же функциями ядра, И с составом на СТАРТОВОЙ популяции:
+ *    без второго сравнения автомат, собравший волну не из того, стоял бы зелёным.
+ * 6. **Стартовая популяция — поток `rng.evo` с номером ноль** (D218). Ловушка названа «Граблями»
+ *    карточки: индекс 1 прокручивает одну последовательность дважды, и поймать это можно только
+ *    сравнением с обоими вариантами — оба воспроизводимы.
+ * 7. **Популяция забега переживает отправку конвейеру.** Четыре буфера `Population` уезжают
+ *    ПЕРЕНОСОМ (колонка `transfer` §17.7, D264), то есть `postMessage` отсоединяет их у
+ *    отправителя, — а D258 велит собрать состав запасной волны ровно в окне между `evolve` и
+ *    `evolved`. Подставной клиент этого не видит вовсе: он ничего не постит. Поэтому проверка
+ *    стоит на НАСТОЯЩЕЙ паре `createFallbackClients()` с настоящим `MessageChannel` (глобала
+ *    `Worker` под jsdom нет, а перенос через порт работает по-настоящему), и состав сверяется со
+ *    снимком популяции, снятым ДО отправки.
+ * 8. **Что автомат ОТПРАВИЛ, а не только что он сложил в модель**: сид боевой волны (§17.3),
+ *    состав и расстановка в `startWave`, вход конвейера `EvolveRequest` поле за полем (D264) и
+ *    контент, уехавший обоим клиентам сообщением `init`. Забег, ведущий верную модель и играющий
+ *    чужой волной, обязан краснеть.
+ * 9. **Отказ конвейера отпускает отчёт так же, как дедлайн** (§17.7 — `error` как триггер
+ *    fallback, R14) — и отпускает его ровно ДЕДЛАЙН: C2 знает два выхода из `report`, и «Worker
+ *    упал» среди них нет, а свой таймер клиент отказом снимает вместе с поколением. Проверяется на
+ *    ПЕРВОМ отчёте, где оценённого поколения ещё нет: забег обязан дойти до `build`, а не встать в
+ *    отчёте навсегда (D259). Там же — бюджет запасной волны с множителем сложности (D202), и
+ *    потому на «Пандемии»: на прототипной «Вспышке» множитель нейтрален и формулы неотличимы.
+ * 10. **Счёт промахов подряд** (§8.12) и усвоение ОПОЗДАВШЕГО поколения: дедлайн счёт не
+ *     отменяет, и результат применяется к следующему поколению. Забег, выбрасывающий опоздавший
+ *     ответ, эволюционировал бы от одной популяции вечно. Счёт именно ПОДРЯД идущих: поколение,
+ *     пришедшее в срок, его обнуляет, иначе два промаха в разных местах забега включили бы режим
+ *     fallback T-0.9.4 там, где §8.12 его не включает.
+ * 11. **Чужое событие оставляет модель ТОЙ ЖЕ ССЫЛКОЙ**, из каждого из пяти состояний: сверка по
+ *     полю `state` пропускает тихую правку HP ядра и флага `evolving`.
+ * 12. **«Готов» замораживает расстановку** (столп P-A): панель правит `Layout` на месте (D119), и
+ *     башня, поставленная за фазу `build`, обязана дойти и до модели, и до `EvolveRequest`.
+ * 13. **Стартовый снимок забега лежит в сторе до первого «Готов»**: первая фаза `build` — ровно
+ *     то, что игрок видит в начале забега, и HUD T-0.6.5 читает её оттуда.
+ *
+ * Режим детерминизма ядра (§17.2) на этот файл не действует: `apps/game` — слой представления.
+ */
+import biomesJson from '@antigen/content/data/biomes.json';
+import genesJson from '@antigen/content/data/genes.json';
+import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
+import type {
+  Arsenal,
+  BiomeData,
+  BiomeJson,
+  ContentIndex,
+  DifficultyId,
+  Fitness,
+  GeneJson,
+  GenerationResult,
+  Layout,
+  MutationBudget,
+  Population,
+  RawContentFiles,
+  TowerJson,
+  TuningJson,
+  WaveResult,
+  WaveSpec,
+} from '@antigen/core';
+import {
+  GENE_COUNT,
+  PROTO_TOWER_IDS,
+  biomass,
+  biomassDiff,
+  budgetFromTuning,
+  composeWave,
+  emptyDiversity,
+  emptyTelemetry,
+  evalSeeds,
+  generationLimits,
+  initialPopulation,
+  loadContent,
+  packFitness,
+  packTelemetry,
+  protoLayout,
+  stepGeneration,
+  stream,
+  streamSeed,
+  wildTypeWave,
+} from '@antigen/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { CoreClient, EvolvedResult } from '../src/worker/client';
+import type { CoreMode } from '../src/worker/fallback';
+import { createFallbackClients } from '../src/worker/fallback';
+import type { RunEvent, RunMachine, RunModel, RunState } from '../src/state/run';
+import { createRunMachine, transition } from '../src/state/run';
+import type { Store, UiState } from '../src/state/store';
+import { createStore } from '../src/state/store';
+import type { FakeCoreClient } from './fake-client';
+import { createFakeClient } from './fake-client';
+
+const raw: RawContentFiles = {
+  biomes: biomesJson as unknown as Record<string, BiomeJson>,
+  towers: towersJson as unknown as Record<string, TowerJson>,
+  genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
+};
+const content = loadContent(raw);
+
+/** Биом прототипа (C2): единственный биом фазы 0. */
+const biome = content.biomes['biome:bloodstream'];
+
+/** Сид забега из примера реплея C13 (0x12345678) — тот же, что в тестах ядра и дней 5–6. */
+const SEED = 305419896;
+
+/** Сложность прототипа (D213): скрытого умолчания внутри ядра нет, её называет запуск. */
+const DIFFICULTY = 'outbreak';
+
+/**
+ * Сложность с НЕнейтральным множителем биомассы (§12.3): «Пандемия», 1200 ‰.
+ *
+ * Нужна ровно там, где проверяется бюджет полевой волны: на «Вспышке» множитель равен 1000 ‰, и
+ * `biomassDiff` неотличима от базовой `biomass` — тест на прототипной сложности красит обе формулы
+ * разом и не ловит ту, что расходится с D202.
+ */
+const HARD = 'pandemic';
+
+/** Имя потока эволюции (§17.3). */
+const EVO_STREAM = 'evo';
+
+/** Имя потока состава волны (§17.3). */
+const COMPOSE_STREAM = 'compose';
+
+/** Имя потока симуляции (§17.3): `rng.sim` = `hash(masterSeed, "sim", wave, generation, j)`. */
+const SIM_STREAM = 'sim';
+
+/** Индексы потока `rng.sim` БОЕВОЙ волны (§17.3): не прогон оценки — поколение 0, прогон 0. */
+const BATTLE_GENERATION = 0;
+const BATTLE_RUN = 0;
+
+/** Номер потока `rng.evo` стартовой популяции — ноль (D218): её не породил ни один шаг поколения. */
+const START_GENERATION_STREAM = 0;
+
+/**
+ * Завершённая волна на момент рождения стартовой популяции — ноль: до первой волны не завершена ни
+ * одна (D202). Число попадает только в `generationLimits`, и обе его половины сегодня совпадают с
+ * теми, что дала бы единица (`maxCost` упирается в пол `evolution.evalBudgetMin`, а `ceiling`
+ * читает лишь `normalizeFull`), поэтому выбор наблюдаем не здесь, а с T-0.8.2.
+ */
+const NO_WAVE_COMPLETED = 0;
+
+/** Сидов оценки в образце поколения: один — образцу довольно, а считается он вчетверо быстрее. */
+const SAMPLE_SEEDS = 1;
+
+/** Урон ядру за подставную волну: мал настолько, что забег из 15 волн его переживает. */
+const SMALL_CORE_DAMAGE = 3;
+
+/** Тиков в подставной волне: число теста, важно лишь то, что волна не пустая. */
+const FAKE_TICKS = 120;
+
+/** Оборотов очереди задач, за которые молчащий отчёт обязан остаться отчётом. */
+const SILENT_TURNS = 5;
+
+/** Расстановка забега: четыре прототипные башни (§6.2) — из них же собирается `placed` арсенала. */
+function runLayout(): Layout {
+  return protoLayout(content, biome);
+}
+
+/** Замороженные гены прототипа: фаза контента плюс запертые биомом (§7.7). */
+function protoLockedGenes(index: ContentIndex): Uint8Array {
+  const locked = new Uint8Array(GENE_COUNT);
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (index.genes[i].phase > 0 || biome.lockedGenes[i] === 1) locked[i] = 1;
+  }
+  return locked;
+}
+
+/** Бюджет мутаций прототипа: сложность передаётся явно (D213). */
+function runBudget(index: ContentIndex = content): MutationBudget {
+  return budgetFromTuning(index.tuning, DIFFICULTY, protoLockedGenes(index));
+}
+
+/**
+ * Стартовая популяция забега — ровно та, которую обязан построить автомат: поток `rng.evo` с
+ * номером ноль (D218) и ограничения «ни одна волна не завершена».
+ */
+function startPopulation(streamIndex: number = START_GENERATION_STREAM): Population {
+  const budget = runBudget();
+  return initialPopulation(
+    content,
+    budget,
+    generationLimits(content.tuning, NO_WAVE_COMPLETED, budget),
+    stream(SEED, EVO_STREAM, streamIndex),
+  );
+}
+
+/**
+ * Образец поколения — НАСТОЯЩИЙ шаг ядра, а не рукописная популяция.
+ *
+ * Из него собирается ответ `evolved`, и на нём же стоит вся проверка D258: запасную волну
+ * `composeWave` собирает из оценённой элиты, а у выдуманной популяции оценок нет вовсе — состав
+ * вышел бы пустым, и проверка стала бы бессодержательной. Считается один раз на файл: это 64
+ * симуляции волны.
+ */
+let sampleCache: GenerationResult | null = null;
+function sampleGeneration(): GenerationResult {
+  if (sampleCache === null) {
+    const population = startPopulation();
+    const budget = runBudget();
+    const layout = runLayout();
+    const completedWave = 1;
+    const seeds = evalSeeds(SEED, completedWave + 1, population.generation, SAMPLE_SEEDS);
+    sampleCache = stepGeneration(
+      content,
+      layout,
+      { unlocked: PROTO_TOWER_IDS, placed: layout.towers.map((t) => t.type) },
+      population,
+      null,
+      completedWave,
+      budget,
+      DIFFICULTY,
+      { runs: population.size * seeds.length, seeds, only: 'all' },
+      stream(SEED, EVO_STREAM, population.generation),
+      SEED,
+      population.generation,
+      emptyDiversity(),
+    );
+  }
+  return sampleCache;
+}
+
+/** Ответ `evolved` в форме §17.7: плоские буферы собирает тот же кодек, что и диспетчер (D216). */
+function sampleEvolved(): EvolvedResult {
+  const step = sampleGeneration();
+  return {
+    population: step.population,
+    centroids: step.centroids,
+    diversity: step.diversity,
+    fitnessValues: packFitness(step.fitness),
+    telemetry: packTelemetry(step.fitness.map((fitness) => fitness.telemetry)),
+    cards: step.cards,
+    waveSpec: step.waveSpec,
+    stats: { simsPerSec: 0, msPerRun: 0, H: 0, H_pheno: 0 },
+  };
+}
+
+/**
+ * ВТОРОЕ поколение-образец — отличимое от первого.
+ *
+ * Тот же настоящий шаг ядра (второй стоил бы ещё 64 симуляций и ничего бы не добавил), но со
+ * своими объектами и своим номером поколения: проверка «опоздавший результат усвоен» на ОДНОМ
+ * образце зелена сама собой — забег уже держит ровно его.
+ */
+let laterCache: EvolvedResult | null = null;
+function laterEvolved(): EvolvedResult {
+  if (laterCache === null) {
+    const step = sampleGeneration();
+    laterCache = {
+      ...sampleEvolved(),
+      population: { ...clonePopulation(step.population), generation: step.population.generation + 1 },
+      centroids: step.centroids.slice(),
+      diversity: { ...step.diversity },
+    };
+  }
+  return laterCache;
+}
+
+/**
+ * Приспособленность по слотам из значений, приехавших по проводу.
+ *
+ * Пять промилльных слагаемых и телеметрия остаются на стороне Worker (кодек §17.7), а `composeWave`
+ * читает только `value` — поэтому эталон собирается ровно так же, как это делает автомат.
+ */
+function fitnessFrom(values: readonly number[], layout: Layout, data: BiomeData = biome): Fitness[] {
+  return values.map((value) => ({
+    value,
+    coreDamage: 0,
+    progress: 0,
+    lifetime: 0,
+    absorbed: 0,
+    penalty: 0,
+    telemetry: emptyTelemetry(layout, data),
+  }));
+}
+
+/** Итог подставной волны: автомат читает из него `coreDamage`, всё остальное — форма (C6). */
+function fakeWaveResult(coreDamage: number, layout: Layout): WaveResult {
+  return {
+    hash: '0'.repeat(16),
+    ticks: FAKE_TICKS,
+    leakedBiomass: 0,
+    spawnedBiomass: 0,
+    coreDamage,
+    killed: 0,
+    leaked: 0,
+    survived: 0,
+    deathHeat: new Int32Array(0),
+    leakHeat: new Int32Array(0),
+    telemetry: [],
+    total: emptyTelemetry(layout, biome),
+    events: new Int32Array(0),
+  };
+}
+
+/**
+ * Контент забега: индекс и ТЕ ЖЕ четыре файла, из которых он собран.
+ *
+ * Парой, а не одним индексом, потому что забег шлёт клиентам `init(files, contentHash)`, а
+ * настоящий диспетчер собирает индекс из файлов сам и сверяет хэш (§17.7): индекс от одних ручек с
+ * файлами от других разошёлся бы хэшем и получил `error` вместо поколения.
+ */
+interface RunContent {
+  index: ContentIndex;
+  files: RawContentFiles;
+}
+
+/** Контент прототипа как есть. */
+const base: RunContent = { index: content, files: raw };
+
+/** Контент с правленой ручкой: индекс пересобирается из тех же файлов, что уедут в `init`. */
+function tuned(patch: (tuning: TuningJson) => void): RunContent {
+  const tuning = JSON.parse(JSON.stringify(tuningJson)) as TuningJson;
+  patch(tuning);
+  const files = { ...raw, tuning };
+  return { index: loadContent(files), files };
+}
+
+/** Контент со снятым переключателем восстановления HP ядра (D198): контраст ветки переноса. */
+function contentWithRestore(restore: boolean): RunContent {
+  return tuned((tuning) => {
+    tuning.run.coreHpRestore = restore;
+  });
+}
+
+/** Забег целиком: автомат, подставная пара клиентов, стор и расстановка. */
+interface Harness {
+  machine: RunMachine;
+  evo: FakeCoreClient;
+  sim: FakeCoreClient;
+  store: Store<UiState>;
+  layout: Layout;
+  index: ContentIndex;
+}
+
+/** Забег с произвольным `evo`-клиентом: подставным в большинстве проверок, настоящим — в одной. */
+interface Run {
+  machine: RunMachine;
+  store: Store<UiState>;
+  layout: Layout;
+  index: ContentIndex;
+}
+
+/** Что стенд вправе подменить в забеге — и ничего сверх. */
+interface RunOptions {
+  /** Чем считается ядро (T-0.6.3): забег берёт выбор среды готовым и своего не делает. */
+  mode?: CoreMode;
+  /** Расстановка игрока: панель правит её НА МЕСТЕ (D119), поэтому иногда ею владеет сам тест. */
+  layout?: Layout;
+  /** Сложность забега (D213): на её множителе стоит бюджет полевой волны (D202). */
+  difficulty?: DifficultyId;
+}
+
+/**
+ * Завести забег. Волну играет подставной раннер: кадра в игре ещё нет (`ticker` заводит T-0.6.6),
+ * а лок-степ T-0.5.5 требует `Playback`, то есть Pixi, — под jsdom он не поднимается.
+ */
+function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunOptions = {}): Run {
+  const index = c.index;
+  const layout = opts.layout ?? protoLayout(index, index.biomes[biome.id]);
+  const store = createStore<UiState>({
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: index.tuning.economy.startAtp,
+    run: null,
+  });
+  const machine = createRunMachine({
+    content: index,
+    files: c.files,
+    layout,
+    store,
+    clients: { evo, sim, mode: opts.mode ?? 'fallback' },
+    masterSeed: SEED,
+    difficulty: opts.difficulty ?? DIFFICULTY,
+    playWave: (client, waveLayout, spec, seed, coreHp) => {
+      client.startWave(waveLayout, spec, seed, coreHp);
+      return client.finish();
+    },
+  });
+  return { machine, store, layout, index };
+}
+
+/** Забег на подставной паре клиентов — им проверяется всё, кроме переноса буферов. */
+function harness(c: RunContent = base, opts: RunOptions = {}): Harness {
+  const evo = createFakeClient();
+  const sim = createFakeClient();
+  return { ...machineWith(c, evo, sim, opts), evo, sim };
+}
+
+/**
+ * Настоящий клиент главного потока с рычагом дедлайна.
+ *
+ * Часы теста — не стенные: ждать дедлайн 5000 мс (§8.12) по-настоящему значило бы держать прогон
+ * пять секунд, а подменить клиента подставным нельзя — проверяется ровно то, чего подставной не
+ * делает: настоящий `postMessage` со списком переноса. Поэтому подменён ОДИН метод — регистрация
+ * обработчика дедлайна, — а `init`, `evolve` и всё остальное уходят настоящему клиенту нетронутыми.
+ */
+function withDeadlineLever(client: CoreClient): CoreClient & { fireDeadline(): void } {
+  let deadline: (() => void) | null = null;
+  return {
+    get msPerRun(): number {
+      return client.msPerRun;
+    },
+    init: (files, hash) => {
+      client.init(files, hash);
+    },
+    evolve: (req, onProgress) => client.evolve(req, onProgress),
+    onDeadline: (cb) => {
+      deadline = cb;
+    },
+    startWave: (layout, spec, seed, coreHp) => {
+      client.startWave(layout, spec, seed, coreHp);
+    },
+    stepWave: (ticks, actions) => client.stepWave(ticks, actions),
+    onEvents: (cb) => {
+      client.onEvents(cb);
+    },
+    finish: () => client.finish(),
+    abort: () => {
+      client.abort();
+    },
+    fireDeadline: () => {
+      if (deadline === null) throw new Error('withDeadlineLever: обработчика дедлайна нет — его ставит забег');
+      deadline();
+    },
+  };
+}
+
+/** Копия популяции со своими буферами — снимок «до отправки», который перенос не отсоединяет. */
+function clonePopulation(population: Population): Population {
+  return {
+    ...population,
+    genomes: population.genomes.slice(),
+    niches: population.niches.slice(),
+    parentIndex: population.parentIndex.slice(),
+    mutatedGenes: population.mutatedGenes.slice(),
+  };
+}
+
+/** Сыграть волну до конца: «Готов», итог волны, и автомат доходит до отчёта или конца забега. */
+async function playWave(h: Harness, coreDamage: number): Promise<void> {
+  await playWaveOn(h.machine, h.sim, h.layout, coreDamage);
+}
+
+/** То же для забега с настоящим `evo`-клиентом: волну и там закрывает подставной `sim`. */
+async function playWaveOn(machine: RunMachine, sim: FakeCoreClient, layout: Layout, coreDamage: number): Promise<void> {
+  const ready = machine.ready();
+  sim.settleWave(fakeWaveResult(coreDamage, layout));
+  await ready;
+}
+
+/** Сыграть волну и получить поколение в срок — один полный оборот цикла (§4.2). */
+async function playAndEvolve(h: Harness, coreDamage: number = SMALL_CORE_DAMAGE): Promise<void> {
+  await playWave(h, coreDamage);
+  h.evo.settleEvolve(sampleEvolved());
+  await settle();
+}
+
+/** Оборот очереди задач: промиси разрешаются микрозадачами, и автомату нужен ход. */
+async function settle(): Promise<void> {
+  // Под подменёнными часами `setTimeout` не сработает, пока стрелки не двинут: оборот очереди в
+  // таком тесте — это `advanceTimersByTimeAsync(0)`, и он же спускает микрозадачи.
+  if (vi.isFakeTimers()) {
+    await vi.advanceTimersByTimeAsync(0);
+    return;
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+/** Часы возвращаются настоящими всегда: подменённые часы в соседнем тесте — молчаливый вис. */
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/**
+ * События, которых состояние НЕ знает, — по таблице §4.4.
+ *
+ * `evolved` не входит сюда ни из одного состояния: §8.12 велит усвоить поколение, пришедшее после
+ * дедлайна, то есть уже в `build` или в `wave`, — и модель он меняет законно.
+ */
+const KNOWN_EVENTS: Record<RunState, readonly RunEvent['type'][]> = {
+  build: ['ready'],
+  wave: ['waveEnded', 'coreDown'],
+  report: ['deadline'],
+  victory: [],
+  defeat: [],
+};
+
+function strangeEvents(model: Readonly<RunModel>): RunEvent[] {
+  const known = KNOWN_EVENTS[model.state];
+  const all: RunEvent[] = [
+    { type: 'ready', arsenal: { unlocked: PROTO_TOWER_IDS, placed: [] } },
+    { type: 'waveEnded', coreDamage: 0 },
+    { type: 'coreDown', coreDamage: content.tuning.run.coreHp },
+    { type: 'deadline', waveSpec: model.waveSpec },
+  ];
+  return all.filter((event) => !known.includes(event.type));
+}
+
+/**
+ * Крутить очередь задач, пока условие не выполнится.
+ *
+ * Настоящий диспетчер главного потока считает поколение СРЕЗАМИ через `setTimeout(0)` (T-0.6.3),
+ * поэтому ждать его надо оборотами очереди, а не микрозадачами. Потолок оборотов — чтобы сломанное
+ * ожидание падало сообщением, а не таймаутом прогона.
+ */
+async function until(ready: () => boolean, turns = 2000): Promise<void> {
+  for (let turn = 0; turn < turns && !ready(); turn++) await settle();
+  if (!ready()) throw new Error(`until: условие не выполнилось за ${turns} оборотов очереди`);
+}
+
+describe('T-0.6.4 · автомат забега', () => {
+  it('report → build только по evolved или дедлайну', async () => {
+    // §4.2 и C2: «отчёт нельзя пропустить до `evolved` или дедлайна». Половина проверки — таблица
+    // переходов, половина — живой автомат: автомат, уходящий в `build` сразу после волны, проходит
+    // первую половину и падает на второй.
+    const h = harness();
+
+    // Снимок забега поднимает в стор КОНСТРУКТОР, а не первый переход: до «Готов» волны 1 стор
+    // держал бы `run: null`, а с ним пусты были бы и HUD T-0.6.5 (волна, поколение, HP ядра, сид),
+    // и три карты входа в `build`, и `window.__antigen.run`, на котором стоит критерий T-0.6.6. И
+    // ровно первая фаза строительства — то, что игрок видит в начале забега.
+    expect(h.store.get().run, 'стартовый снимок забега поднят в стор ещё до первого «Готов»').toBe(h.machine.model);
+    expect(h.store.get().run?.state, 'и это фаза строительства первой волны (§4.4)').toBe('build');
+
+    // Контент уезжает ОБОИМ клиентам, и делает это забег: он единственный владелец пары и
+    // единственное место, где порядок «init раньше всего остального» вообще соблюдается (§17.7).
+    // Потерянный `init` у конвейера означает поколение, посчитанное без контента, — за каналом.
+    expect(h.evo.inits, 'конвейер получил контент сообщением init').toBe(1);
+    expect(h.sim.inits, 'и боевой клиент тоже').toBe(1);
+    expect(h.machine.model.missedDeadlines, 'промахов дедлайна в начале забега нет').toBe(0);
+
+    const firstSpec = h.machine.model.waveSpec;
+    await playWave(h, SMALL_CORE_DAMAGE);
+
+    // Волна сыграна ТЕМ составом и ТОЙ расстановкой, что лежат у забега: проверка модели без этой
+    // пары доказывала бы лишь содержимое поля, а не то, что этим составом сыграли.
+    expect(h.sim.started.length, 'волна начата ровно одна').toBe(1);
+    expect(h.sim.started[0].spec, 'в ядро уехал состав из модели, а не собранный заново').toBe(firstSpec);
+    expect(h.sim.started[0].layout, 'и расстановка забега').toBe(h.layout);
+
+    expect(h.machine.model.state, 'после волны забег стоит в отчёте (§4.2)').toBe('report');
+    expect(h.machine.model.evolving, 'флаг поднимается при входе в report (§4.4)').toBe(true);
+    expect(h.evo.evolving, 'эволюция заказана и считается в фоне (§8.12)').toBe(true);
+
+    // Молчащий клиент: отчёт обязан стоять, сколько бы оборотов очереди ни прошло.
+    for (let turn = 0; turn < SILENT_TURNS; turn++) await settle();
+    expect(h.machine.model.state, 'молчащая эволюция отчёт не отпускает').toBe('report');
+
+    // Ни одно другое событие отчёт не двигает — это и есть «только». Сверяется ССЫЛКА, а не поле
+    // `state`: контракт `transition` сильнее («событие, которого состояние не знает, оставляет
+    // модель прежней, ТОЙ ЖЕ ССЫЛКОЙ»), и охрана, ослабленная до «не конечное состояние», тихо
+    // вычла бы урон из HP ядра и заново подняла `evolving`, не тронув имени состояния.
+    const reported = h.machine.model;
+    for (const event of strangeEvents(reported)) {
+      expect(transition(reported, event, content.tuning), `событие ${event.type} отчёт не двигает`).toBe(reported);
+    }
+
+    // Первый из двух законных ходов — пришедшее поколение.
+    const evolved = sampleEvolved();
+    h.evo.settleEvolve(evolved);
+    await settle();
+    expect(h.machine.model.state, 'evolved отпускает отчёт (§4.2)').toBe('build');
+    expect(h.store.get().run, 'и каждый вход в build поднят в стор тем же снимком').toBe(h.machine.model);
+    expect(h.machine.model.evolving, 'флаг снимается по evolved и только по нему (§4.4)').toBe(false);
+    expect(h.machine.model.wave, 'следующая волна — вторая').toBe(2);
+
+    // Ради этого день и замыкает круг: состав, посчитанный конвейером, обязан ДОЙТИ до следующей
+    // волны. Забег, принявший поколение и продолжающий играть состав волны 1, зелен во всём
+    // остальном.
+    expect(h.machine.model.waveSpec, 'состав из evolved усвоен забегом').toBe(evolved.waveSpec);
+    expect(h.machine.model.waveSpec.fallback, 'нормальный выход конвейера fallback не помечен').toBe(false);
+    expect(h.machine.model.missedDeadlines, 'поколение пришло в срок — счёт промахов обнулён (§8.12)').toBe(0);
+
+    // Второй — промах дедлайна. Проверяется на ВТОРОМ отчёте: запасной состав D258 собирается из
+    // оценённого поколения, а до первого `evolved` оценённого поколения в забеге нет.
+    const secondSpec = h.machine.model.waveSpec;
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.sim.started[1].spec, 'вторая волна сыграна составом, пришедшим из конвейера').toBe(secondSpec);
+    expect(h.machine.model.state, 'вторая волна тоже кончается отчётом').toBe('report');
+    h.evo.fireDeadline();
+    await settle();
+    expect(h.machine.model.state, 'дедлайн отпускает отчёт (§8.12)').toBe('build');
+    expect(h.machine.model.wave, 'и забег идёт к третьей волне').toBe(3);
+    expect(h.machine.model.evolving, 'а эволюция досчитывает в фоне — дедлайн счёт не отменяет (§8.12)').toBe(true);
+    expect(h.machine.model.missedDeadlines, 'промах засчитан (§8.12)').toBe(1);
+    expect(h.evo.aborts, 'abort по дедлайну не шлётся — это запрещено §8.12').toBe(0);
+  });
+
+  it('после последней волны — victory', async () => {
+    // §4.4: `report → victory` после последней волны забега; число волн — `tuning.run.waves`, а не
+    // литерал (D195: в прототипе их 15, в полной игре 20).
+    const waves = content.tuning.run.waves;
+    const h = harness();
+
+    for (let wave = 1; wave <= waves; wave++) {
+      expect(h.machine.model.wave, 'номер волны растёт ровно на единицу за оборот цикла').toBe(wave);
+      expect(h.machine.model.state, 'каждый оборот начинается фазой строительства').toBe('build');
+      await playAndEvolve(h);
+    }
+
+    expect(h.machine.model.state, 'забег доигран до конечного состояния (D259)').toBe('victory');
+    expect(h.machine.model.wave, 'и кончился на последней волне, а не за ней').toBe(waves);
+    expect(h.store.get().run?.state, 'состояние поднято в стор — из него его берёт window.__antigen.run').toBe(
+      'victory',
+    );
+
+    // То же таблицей переходов: победа приходит от номера волны, а не от числа оборотов цикла.
+    const last = h.machine.model;
+    const notLast: RunModel = { ...last, state: 'report', wave: waves - 1 };
+    const evolved = evolvedEvent();
+    expect(transition({ ...last, state: 'report' }, evolved, content.tuning).state).toBe('victory');
+    expect(transition(notLast, evolved, content.tuning).state, 'до последней волны отчёт ведёт в build').toBe('build');
+  });
+
+  it('снимок забега в сторе идёт за моделью на КАЖДОЙ фазе, а не только в build', async () => {
+    // Инвариант, а не точечная проверка: стор читает HUD T-0.6.5 и хук T-0.6.6, и снимок, застрявший
+    // на прошлой фазе, замораживает и волну, и HP ядра, и поколение — молча, при исправной модели.
+    const h = harness();
+    const seen: string[] = [];
+    const check = (label: string): void => {
+      seen.push(`${label}:${h.machine.model.state}`);
+      expect(h.store.get().run, `${label}: снимок отстал от модели`).toBe(h.machine.model);
+    };
+
+    check('старт');
+    await playWave(h, SMALL_CORE_DAMAGE);
+    check('после волны');
+    h.evo.settleEvolve(sampleEvolved());
+    await settle();
+    check('после поколения');
+
+    // Фазы обязаны быть разными — иначе инвариант проверен трижды на одном и том же.
+    expect(new Set(seen.map((s) => s.split(':')[1])).size, 'проверка прошла по разным фазам').toBeGreaterThan(1);
+  });
+
+  it('coreDown с несмертельным уроном — отказ, а не тихое поражение', () => {
+    // D97: поражение объявляется по ОБНУЛЁННОМУ ядру. `transition` экспортируется, и её будущие
+    // вызывающие — HUD, рекордер T-0.10.5, реплей — вправе прислать `coreDown` с любым уроном;
+    // охрана обязана отличать «ядро пало» от «ядру попало». Тихое поражение при живом ядре кончило
+    // бы забег там, где игрок ещё играет.
+    const h = harness();
+    const model: RunModel = { ...h.machine.model, state: 'wave' };
+    expect(() => transition(model, { type: 'coreDown', coreDamage: 1 }, content.tuning)).toThrow(/ещё жив/);
+    // Контраст: смертельный урон охрану проходит и даёт defeat.
+    expect(transition(model, { type: 'coreDown', coreDamage: model.coreHp }, content.tuning).state).toBe('defeat');
+  });
+
+  it('последний отчёт, отпущенный дедлайном, тоже даёт victory', async () => {
+    // D259: цикл обязан доигрываться до КОНЕЧНОГО состояния. Развилка «последняя волна → victory»
+    // живёт в выходе из отчёта, а выходов из него два — `evolved` и дедлайн (C2, §4.2), — и тест
+    // выше гоняет только первый. Дыра тихая: забег, отпустивший последний отчёт дедлайном, уходил
+    // бы в `build` шестнадцатой волны и не достигал конечного состояния НИКОГДА, а спек T-0.6.6
+    // ждёт его по `window.__antigen.run` и висел бы молча.
+    const waves = content.tuning.run.waves;
+    const h = harness();
+
+    for (let wave = 1; wave < waves; wave++) await playAndEvolve(h);
+    expect(h.machine.model.wave).toBe(waves);
+
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.machine.model.state, 'последняя волна доиграна и забег стоит в отчёте').toBe('report');
+    const missedBefore = h.machine.model.missedDeadlines;
+
+    h.evo.fireDeadline();
+    await settle();
+
+    expect(h.machine.model.state, 'дедлайн последнего отчёта ведёт в victory, а не в шестнадцатую волну').toBe(
+      'victory',
+    );
+    expect(h.machine.model.wave, 'и номер волны за последнюю не уходит').toBe(waves);
+    expect(h.machine.model.missedDeadlines, 'промах при этом засчитан').toBe(missedBefore + 1);
+    expect(h.store.get().run?.state, 'конечное состояние поднято в стор').toBe('victory');
+  });
+
+  it('состав и бюджет ПЕРВОЙ волны забега сверены с эталоном ядра', async () => {
+    // Волна 1 — то, что игрок видит первым, и якорь детерминизма (§17.3, §17.6): её молчаливый
+    // сдвиг переигрывает весь забег на том же сиде и обесценивает золотые фикстуры дня 10. Тесты
+    // цикла сверяют сыгранную волну с моделью ССЫЛКОЙ — то есть доказывают, что сыграли тем, что
+    // лежит в модели, но не то, ЧТО в ней лежит.
+    const h = harness();
+    const first = h.machine.model.waveSpec;
+    const expected = wildTypeWave(
+      content,
+      biome,
+      biomassDiff(content.tuning, 1, DIFFICULTY),
+      stream(SEED, COMPOSE_STREAM, 1),
+    );
+
+    expect(first.wave, 'забег начинается с первой волны').toBe(1);
+    expect(first.biomassBudget, 'бюджет — B(w) со множителем сложности (§11.4, D202)').toBe(expected.biomassBudget);
+    expect(first.groups, 'состав — дикий тип §7.7 на потоке compose своей волны').toEqual(expected.groups);
+    expect(first.fallback, 'первая волна забега отступлением не является').toBe(false);
+  });
+
+  it('бюджет запасной волны несёт множитель сложности, а не голое B(w)', async () => {
+    // D268 поправил D258: бюджет запасной волны — общий для всякой реальной волны, то есть со
+    // множителем (D202). На сложности прототипа множитель нейтрален (1000 ‰ у «Вспышки»), поэтому
+    // обе формулы дают одно число и ошибка была невидима до дня 8. Здесь берётся «Пандемия» (1200
+    // ‰), где они расходятся.
+    const heavy: DifficultyId = 'pandemic';
+    const h = harness(base, { difficulty: heavy });
+    const evolved = sampleEvolved();
+
+    await playWave(h, SMALL_CORE_DAMAGE);
+    h.evo.settleEvolve(evolved);
+    await settle();
+    await playWave(h, SMALL_CORE_DAMAGE);
+    h.evo.fireDeadline();
+    await settle();
+
+    const spec = h.machine.model.waveSpec;
+    const withMultiplier = biomassDiff(content.tuning, spec.wave, heavy);
+    expect(spec.fallback).toBe(true);
+    expect(spec.biomassBudget, 'бюджет запасной волны — с множителем сложности (D268)').toBe(withMultiplier);
+    expect(withMultiplier, 'фикстура сторожит сама себя: на этой сложности формулы обязаны расходиться').not.toBe(
+      biomass(content.tuning, spec.wave),
+    );
+  });
+
+  it('обнуление ядра даёт defeat после конца волны', async () => {
+    // D97: при обнулении HP ядра волна ДОИГРЫВАЕТСЯ, и `defeat` показывается после неё. Обрыв
+    // волны по нулю HP сделал бы её длину зависимой от урона и сломал сравнение прогонов.
+    const h = harness();
+    const lethal = content.tuning.run.coreHp + 1;
+
+    const ready = h.machine.ready();
+    expect(h.machine.model.state, 'пока волна идёт, забег стоит в wave').toBe('wave');
+
+    // Волна ещё не закрыта — автомат не вправе ни объявить поражение, ни оборвать её.
+    await settle();
+    expect(h.machine.model.state, 'смертельный урон не обрывает волну (D97)').toBe('wave');
+    expect(h.sim.aborts, 'и не шлёт abort').toBe(0);
+
+    h.sim.settleWave(fakeWaveResult(lethal, h.layout));
+    await ready;
+
+    expect(h.machine.model.state, 'поражение приходит после конца волны (D97)').toBe('defeat');
+    expect(h.machine.model.coreHp, 'HP ядра клампится в ноль (D97)').toBe(0);
+    expect(h.evo.requests.length, 'у проигранного забега следующего поколения не бывает').toBe(0);
+    expect(h.store.get().run?.state, 'конец забега поднят в стор').toBe('defeat');
+
+    // Граница: волна, снявшая ПОСЛЕДНИЕ HP, — тоже поражение. Заведомо смертельный урон её не
+    // проверяет, а ошибка ровно на ней (`< 0` вместо `<= 0`) отправила бы забег в отчёт с нулевым
+    // ядром и дала бы ещё одну волну мёртвым ядром — прямое нарушение D97.
+    const edge = harness();
+    await playWave(edge, content.tuning.run.coreHp);
+    expect(edge.machine.model.state, 'ровно обнулённое ядро кончает забег (D97)').toBe('defeat');
+    expect(edge.machine.model.coreHp, 'и остаток равен нулю, а не отрицателен').toBe(0);
+    expect(edge.evo.requests.length, 'поколения после поражения не заказывают').toBe(0);
+  });
+
+  it('run.coreHpRestore решает, переносится ли HP ядра между волнами', async () => {
+    // D198 и D260: при `true` каждая волна начинается с полного `run.coreHp`, при `false` — с
+    // остатка предыдущей, и остаток уезжает в ядро ПЯТЫМ АРГУМЕНТОМ `startWave`. Наблюдается
+    // именно аргумент: автомат, ведущий остаток в модели и не передающий его, оставил бы
+    // переключатель мёртвой ручкой — ровно той болезнью, которую лечит D199.
+    const restored = harness(contentWithRestore(true));
+    const carried = harness(contentWithRestore(false));
+    const full = content.tuning.run.coreHp;
+
+    for (const h of [restored, carried]) {
+      await playAndEvolve(h, SMALL_CORE_DAMAGE);
+      await playWave(h, SMALL_CORE_DAMAGE);
+    }
+
+    expect(restored.sim.started.length, 'обе волны начаты').toBe(2);
+    for (const h of [restored, carried]) {
+      // Та же пара, что и в первой проверке: наблюдается ОТПРАВЛЕННОЕ, а не сложенное в модель.
+      expect(h.sim.started[1].spec, 'вторая волна сыграна составом из модели').toBe(h.machine.model.waveSpec);
+      expect(h.sim.started[1].layout, 'и расстановкой забега').toBe(h.layout);
+    }
+    expect(restored.sim.started[0].coreHp, 'первая волна остатка не несёт ни при каком флаге').toBeUndefined();
+    expect(restored.sim.started[1].coreHp, 'при coreHpRestore = true остаток не передаётся вовсе').toBeUndefined();
+    expect(restored.machine.model.coreHp, 'и волна начинается с полного run.coreHp').toBe(full - SMALL_CORE_DAMAGE);
+
+    expect(carried.sim.started[1].coreHp, 'при coreHpRestore = false едет остаток предыдущей волны').toBe(
+      full - SMALL_CORE_DAMAGE,
+    );
+    expect(carried.machine.model.coreHp, 'и он же продолжает убывать').toBe(full - 2 * SMALL_CORE_DAMAGE);
+  });
+
+  it('промах дедлайна собирает волну на прошлом поколении и ставит fallback', async () => {
+    // D258: ни нового контента, ни новых правил — состав ближайшей волны собирает `composeWave` на
+    // популяции ПРОШЛОГО поколения, волна помечается `fallback = true`, а карты при входе в `build`
+    // повторяются. `mutationPool` §8.12 заводит только T-0.9.4, и подставить оттуда нечего.
+    const h = harness();
+    const evolved = sampleEvolved();
+
+    await playWave(h, SMALL_CORE_DAMAGE);
+    h.evo.settleEvolve(evolved);
+    await settle();
+    await playWave(h, SMALL_CORE_DAMAGE);
+
+    const before = h.machine.model;
+    expect(before.state).toBe('report');
+    h.evo.fireDeadline();
+    await settle();
+
+    const spec = h.machine.model.waveSpec;
+    expect(spec.fallback, 'волна помечена fallback (D258)').toBe(true);
+    expect(spec.wave, 'и собрана она на ближайшую волну').toBe(3);
+    expect(h.machine.model.missedDeadlines, 'промах засчитан — на счёте стоит режим fallback §8.12').toBe(1);
+    expect(h.machine.model.cards, 'карты при входе в build — те же, новых не рождается (D258)').toBe(before.cards);
+    expect(h.machine.model.population, 'популяция осталась прошлой: поколение не пришло').toBe(evolved.population);
+
+    // Эталон: тот же состав теми же функциями ядра на ТОЙ ЖЕ популяции прошлого поколения.
+    const expected = composeWave(
+      content,
+      evolved.population,
+      fitnessFrom([...evolved.fitnessValues], h.layout),
+      evolved.cards,
+      spec.wave,
+      biome,
+      biomass(content.tuning, spec.wave),
+      runBudget(),
+      stream(SEED, COMPOSE_STREAM, spec.wave),
+    );
+    expect(spec.groups, 'состав — из популяции прошлого поколения').toEqual(expected.groups);
+    expect(spec.biomassBudget, 'бюджет — ближайшей волны').toBe(expected.biomassBudget);
+
+    // И контраст: состав на СТАРТОВОЙ популяции — другой. Без него автомат, собравший волну не из
+    // того, стоял бы зелёным: обе волны собраны настоящим `composeWave`.
+    const startPop = startPopulation();
+    const fromStart = composeWave(
+      content,
+      startPop,
+      fitnessFrom(new Array<number>(startPop.size).fill(0), h.layout),
+      [],
+      spec.wave,
+      biome,
+      biomass(content.tuning, spec.wave),
+      runBudget(),
+      stream(SEED, COMPOSE_STREAM, spec.wave),
+    );
+    expect(spec.groups, 'и это не состав стартовой популяции').not.toEqual(fromStart.groups);
+
+    // Арсенал забега — четыре прототипные башни и типы расстановки (D262): он уехал в конвейер
+    // вместе с первым же поколением, и второго источника перечня в проекте нет.
+    expect(h.evo.requests[0].arsenal.unlocked).toEqual(PROTO_TOWER_IDS);
+    expect(h.evo.requests[0].arsenal.placed).toEqual(h.layout.towers.map((t) => t.type));
+  });
+
+  it('стартовая популяция забега строится на потоке evo с номером ноль', () => {
+    // D218: шаги поколения нумеруются с единицы, и взять для стартовой популяции `evo/1` значит
+    // прокрутить одну последовательность дважды — числа, выбравшие мутирующие гены, повторно
+    // выберут стартовые центроиды k-means++ шага 1. Поймать это можно только сравнением с обоими
+    // вариантами: оба воспроизводимы, и тест на одном из них зелен всегда.
+    const h = harness();
+
+    expect(h.machine.model.population.genomes).toEqual(startPopulation(0).genomes);
+    expect(h.machine.model.population.genomes, 'поток evo/1 — это поток ПЕРВОГО шага поколения').not.toEqual(
+      startPopulation(1).genomes,
+    );
+    expect(h.machine.model.generation, 'а поле generation стартовой популяции равно единице (§8.4)').toBe(1);
+    expect(h.machine.model.mode, 'выбор среды автомат берёт готовым у createCoreClients (T-0.6.3)').toBe('fallback');
+    expect(h.machine.model.seenBehaviors, 'маска виденных поведений в фазе 0 — ноль (D263)').toBe(0);
+
+    // Контраст: тот же забег на паре, объявившей себя Worker-ом, обязан сказать `worker`. Без него
+    // проверка сверяет литерал стенда с литералом кода, а `mode` уезжает в `window.__antigen.run`,
+    // и критерий T-0.6.6 мерил бы им не то, что работает.
+    const worker = harness(base, { mode: 'worker' });
+    expect(worker.machine.model.mode, 'забег кладёт в модель то, что отдала createCoreClients').toBe('worker');
+    expect(worker.store.get().run?.mode, 'и тем же снимком режим уезжает в стор (T-0.6.6)').toBe('worker');
+  });
+
+  it('чужое событие оставляет модель той же ссылкой', () => {
+    // Контракт `transition`: «событие, которого состояние не знает, оставляет модель прежней — ТОЙ
+    // ЖЕ ССЫЛКОЙ». Проверяется из всех пяти состояний, а не из одного отчёта: охрана каждого
+    // перехода — отдельная строка кода, и ослабленная охрана (скажем, `waveEnded` до «лишь бы не
+    // конечное состояние») правит модель, не трогая имени состояния: второй раз вычитает урон из
+    // HP ядра и заново поднимает `evolving`.
+    const h = harness();
+    const states: RunState[] = ['build', 'wave', 'report', 'victory', 'defeat'];
+
+    for (const state of states) {
+      const model: RunModel = { ...h.machine.model, state };
+      for (const event of strangeEvents(model)) {
+        expect(transition(model, event, content.tuning), `${state} не знает события ${event.type}`).toBe(model);
+      }
+    }
+
+    // А поздний `evolved` законен в любом состоянии: §8.12 велит усвоить результат, пришедший
+    // после дедлайна, — застаёт он забег уже в `build` или в `wave`.
+    const inBuild: RunModel = { ...h.machine.model, state: 'build' };
+    const late = transition(inBuild, evolvedEvent(), content.tuning);
+    expect(late.population, 'опоздавшее поколение усваивается где угодно (§8.12)').toBe(sampleEvolved().population);
+    expect(late.state, 'но состояния не двигает: отчёт давно отпущен').toBe('build');
+  });
+
+  it('Готов замораживает расстановку забега', async () => {
+    // Столп P-A: «Готов» замораживает расстановку, и дальше против НЕЁ идут и волна, и оценка.
+    // Панель строительства правит `Layout` на месте (D119), поэтому арсенал, посчитанный
+    // конструктором, к моменту нажатия устарел: башни, поставленные за фазу `build`, обязаны
+    // попасть и в `arsenal.placed` модели, и в `EvolveRequest.arsenal`. Иначе конвейер адаптирует
+    // патогенов против расстановки, которой игрок уже не играет, а разбор «кем убит» (C6) читает
+    // чужой арсенал.
+    const layout = runLayout();
+    const built = layout.towers.pop();
+    if (built === undefined) throw new Error('тест: прототипная расстановка пуста');
+    const h = harness(base, { layout });
+
+    expect(h.machine.model.arsenal.placed, 'этой башни на поле ещё нет').not.toContain(built.type);
+    // Ровно то, что делает панель: дописывает башню в ту же расстановку (D119).
+    layout.towers.push(built);
+
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.machine.model.arsenal.placed, '«Готов» пересобирает арсенал по расстановке (D262)').toContain(built.type);
+    expect(h.evo.requests[0].arsenal.placed, 'и он же уезжает в конвейер (столп P-A)').toContain(built.type);
+
+    // То же таблицей переходов: `ready` кладёт в модель ПРИШЕДШИЙ арсенал, а не оставляет старый.
+    const frozen: Arsenal = { unlocked: PROTO_TOWER_IDS, placed: [built.type] };
+    const inBuild: RunModel = { ...h.machine.model, state: 'build' };
+    expect(
+      transition(inBuild, { type: 'ready', arsenal: frozen }, content.tuning).arsenal,
+      'ready берёт арсенал события',
+    ).toBe(frozen);
+  });
+
+  it('сид боевой волны берётся потоком sim с нулевыми поколением и прогоном', async () => {
+    // §17.3 и D107: `rng.sim` = `hash(masterSeed, "sim", wave, generation, j)`, и у БОЕВОЙ волны
+    // последние два индекса — нули; у прогонов оценки `generation` ≥ 1. Сид боевой волны — якорь
+    // детерминизма и реплеев (§17.6): его молчаливый сдвиг переигрывает весь забег при том же
+    // сиде, поэтому проверяется не только значение, но и обе соседние подмены.
+    const h = harness();
+    await playAndEvolve(h);
+    await playWave(h, SMALL_CORE_DAMAGE);
+
+    expect(h.sim.started.length, 'сыграны две волны').toBe(2);
+    expect(h.sim.started[0].seed, 'сид волны 1 (§17.3)').toBe(
+      streamSeed(SEED, SIM_STREAM, 1, BATTLE_GENERATION, BATTLE_RUN),
+    );
+    expect(h.sim.started[1].seed, 'сид волны 2').toBe(streamSeed(SEED, SIM_STREAM, 2, BATTLE_GENERATION, BATTLE_RUN));
+    expect(h.sim.started[0].seed, 'и это не сид прогона ОЦЕНКИ первого поколения').not.toBe(
+      streamSeed(SEED, SIM_STREAM, 1, 1, BATTLE_RUN),
+    );
+    expect(h.sim.started[0].seed, 'и не сид второго прогона той же волны').not.toBe(
+      streamSeed(SEED, SIM_STREAM, 1, BATTLE_GENERATION, 1),
+    );
+  });
+
+  it('вход конвейера поколения собран целиком', async () => {
+    // D264 объявил полный состав сообщения `evolve`, и каждое его поле что-то держит: без
+    // `prevCentroids` со второго поколения молча рушится стабильность id ниш (D209), подменённая
+    // пустышкой `diversity` обнуляет память забега каждое поколение (§8.10), номер ЗАВЕРШЁННОЙ
+    // волны вместо целевой ломает D202, а `evalBudget` держит инвариант D208 «runs = геномы ×
+    // сиды». Проверка одного поля — `arsenal` — оставляла остальные одиннадцать немыми.
+    const h = harness();
+    const evolved = sampleEvolved();
+    const seedsPerGenome = content.tuning.evolution.seedsPerGenome;
+
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.evo.requests.length, 'первый отчёт заказал поколение').toBe(1);
+    const first = h.evo.requests[0];
+
+    expect(first.layout, 'расстановка — та же, против которой играли (столп P-A)').toBe(h.layout);
+    expect(first.arsenal.unlocked, 'открытое — четыре прототипные башни §6.2 (D262)').toEqual(PROTO_TOWER_IDS);
+    expect(first.arsenal.placed, 'поставленное — типы расстановки (D262)').toEqual(h.layout.towers.map((t) => t.type));
+    expect(first.population.genomes, 'популяция — стартовая').toEqual(startPopulation().genomes);
+    expect(first.population.genomes, 'и уехала она КОПИЕЙ: буферы объявлены переносом (D264)').not.toBe(
+      h.machine.model.population.genomes,
+    );
+    expect(first.prevCentroids, 'центроидов до первого поколения ещё нет (D209)').toBeNull();
+    expect(first.wave, 'номер ЗАВЕРШЁННОЙ волны, а не целевой (D202)').toBe(1);
+    expect(first.budget, 'бюджет мутаций забега (§8.8, D213)').toEqual(runBudget());
+    expect(first.difficulty, 'сложность передаётся явно (D213)').toBe(DIFFICULTY);
+    expect(first.masterSeed, 'сид забега (§17.3)').toBe(SEED);
+    expect(first.generation, 'номер поколения текущей популяции (§8.4)').toBe(1);
+    expect(first.diversity, 'память о разнообразии — пустая до первого поколения (§8.10)').toEqual(emptyDiversity());
+    expect(first.deadlineMs, 'дедлайн из ручек, не литералом (§8.12)').toBe(content.tuning.worker.deadlineMs);
+
+    // Сиды оценки считает ядро и от ЦЕЛЕВОЙ волны `w + 1` (D202), а число прогонов держит
+    // инвариант D208.
+    const firstSeeds = evalSeeds(SEED, 2, 1, seedsPerGenome);
+    expect(first.evalBudget.seeds, 'сиды оценки — от целевой волны (D202)').toEqual(firstSeeds);
+    expect(first.evalBudget.runs, 'runs = геномы × сиды (D208)').toBe(
+      h.machine.model.population.size * firstSeeds.length,
+    );
+    expect(first.evalBudget.only, 'в фазе 0 ступень всегда полная (§8.12)').toBe('all');
+
+    // Второе поколение: вот где поля, пустые на первом, обязаны нести возвращённое конвейером.
+    h.evo.settleEvolve(evolved);
+    await settle();
+    expect(h.machine.model.generation, 'номер поколения в модели вырос (§8.4)').toBe(evolved.population.generation);
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.evo.requests.length, 'второй отчёт заказал второе поколение').toBe(2);
+    const second = h.evo.requests[1];
+
+    expect(second.prevCentroids, 'центроиды прошлого поколения — вход стабильности id ниш (D209)').toBe(
+      evolved.centroids,
+    );
+    expect(second.diversity, 'память забега о разнообразии возвращается в конвейер (§8.10, D264)').toBe(
+      evolved.diversity,
+    );
+    expect(second.wave, 'снова номер ЗАВЕРШЁННОЙ волны (D202)').toBe(2);
+    expect(second.generation, 'и номер поколения, пришедшего из конвейера').toBe(evolved.population.generation);
+    expect(second.population.genomes, 'популяция — пришедшая из конвейера').toEqual(evolved.population.genomes);
+
+    const secondSeeds = evalSeeds(SEED, 3, evolved.population.generation, seedsPerGenome);
+    expect(second.evalBudget.seeds, 'сиды второго поколения — от волны 3 (D202)').toEqual(secondSeeds);
+    expect(second.evalBudget.runs, 'runs = геномы × сиды (D208)').toBe(evolved.population.size * secondSeeds.length);
+  });
+
+  it('отказ конвейера отпускает отчёт так же, как дедлайн', async () => {
+    // §17.7: `error` — триггер fallback, и приходит он, в частности, когда Worker не собрался или
+    // упал на первом же поколении (R14). Отпускает отчёт при этом не сам отказ, а ДЕДЛАЙН: C2
+    // знает ровно два выхода из `report` — `evolved` и дедлайн от входа в отчёт, — и «Worker упал»
+    // среди них нет. Свой таймер клиент отказом снимает вместе с поколением, поэтому дедлайн этого
+    // отчёта держит забег: иначе он встал бы в отчёте навсегда, то есть дал бы вылет вместо
+    // конечного состояния (D259).
+    //
+    // Проверяется на ПЕРВОМ отчёте нарочно: оценённого поколения там ещё нет вовсе, и запасной
+    // состав собирается не `composeWave`, а правилом волны 1.
+    //
+    // Часы подменены: ждать 5000 мс §8.12 по-настоящему значило бы держать прогон пять секунд, а
+    // сокращать дедлайн в ручках — мерить не то число, которым живёт игра.
+    vi.useFakeTimers();
+    const deadlineMs = content.tuning.worker.deadlineMs;
+    // Сложность НЕ прототипная: бюджет полевой волны идёт с множителем сложности (D202), а на
+    // «Вспышке» множитель нейтрален — отличить `biomassDiff` от базовой `biomass` там нечем.
+    const h = harness(base, { difficulty: HARD });
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.machine.model.state, 'первая волна кончилась отчётом').toBe('report');
+
+    h.evo.failEvolve('init: Worker не собрался');
+    await vi.advanceTimersByTimeAsync(deadlineMs - 1);
+    expect(h.machine.model.state, 'отказ сам по себе отчёт не отпускает (C2)').toBe('report');
+    expect(h.machine.model.evolving, 'и флага не снимает: его снимает только evolved (§4.4)').toBe(true);
+    expect(h.machine.model.missedDeadlines, 'и промаха не засчитывает: дедлайн ещё не истёк (§8.12)').toBe(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.machine.model.state, 'отчёт отпускает дедлайн от входа в него (§8.12, C2)').toBe('build');
+    expect(h.machine.model.wave, 'и забег идёт ко второй волне').toBe(2);
+    expect(h.machine.model.missedDeadlines, 'вот теперь промах засчитан (§8.12)').toBe(1);
+
+    const spec = h.machine.model.waveSpec;
+    expect(spec.fallback, 'волна помечена fallback (D258)').toBe(true);
+    expect(spec.wave, 'и собрана на ближайшую волну').toBe(2);
+
+    // Оценённого поколения у первого отчёта нет, а сочинять оценку нельзя: `value` есть ключ
+    // отбора `composeWave`, и нули в нём были бы тихой ложью об измерении (D208). Поэтому состав
+    // берётся правилом волны 1 — дикий тип, который от популяции не зависит вовсе (§7.7).
+    const expected = wildTypeWave(
+      content,
+      biome,
+      biomassDiff(content.tuning, 2, HARD),
+      stream(SEED, COMPOSE_STREAM, 2),
+    );
+    expect(spec.groups, 'состав — дикий тип, как у волны 1 (§7.7)').toEqual(expected.groups);
+    expect(spec.biomassBudget, 'бюджет — полевой волны, с множителем сложности (D202)').toBe(expected.biomassBudget);
+    expect(spec.biomassBudget, 'а не базовый B(w) без множителя').not.toBe(biomass(content.tuning, 2));
+
+    // И забег после отказа продолжается: конвейер снова свободен и снова заказывается.
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.evo.requests.length, 'после отказа поколение заказывается заново').toBe(2);
+    expect(h.machine.model.state, 'а забег дошёл до отчёта второй волны, а не упал').toBe('report');
+  });
+
+  it('дедлайн счёт не отменяет и опоздавшее поколение усваивается', async () => {
+    // Вторая половина §8.12: «эволюция досчитывает в фоне, результат применяется к следующему
+    // поколению». Отсюда два следствия, которые проверяются здесь и больше нигде. Первое: отчёт,
+    // заставший конвейер занятым, не вправе заказать второе поколение — `CoreClient.evolve`
+    // бросает синхронно, и бросок изнутри `ready()` оборвал бы круг «build → wave → report →
+    // build» вылетом (D259). Второе: опоздавший результат обязан УСВОИТЬСЯ — забег, выбросивший
+    // его, эволюционировал бы от одной и той же популяции вечно.
+    vi.useFakeTimers();
+    const h = harness();
+    const later = laterEvolved();
+    const deadlineMs = content.tuning.worker.deadlineMs;
+
+    await playAndEvolve(h);
+    await playWave(h, SMALL_CORE_DAMAGE);
+    h.evo.fireDeadline();
+    await settle();
+    expect(h.machine.model.missedDeadlines, 'первый промах').toBe(1);
+    expect(h.evo.evolving, 'счёт продолжается — дедлайн его не отменяет (§8.12)').toBe(true);
+
+    // Третья волна: её отчёт застаёт конвейер занятым. Своего поколения он не заказывает — второй
+    // `evolve` при живом первом сбил бы поток `rng.evo`, и клиент бросает синхронно, — но и
+    // отпускает его не занятость конвейера, а тот же дедлайн от входа в `report` (C2, §4.2).
+    await playWave(h, SMALL_CORE_DAMAGE);
+    expect(h.evo.requests.length, 'второго evolve при живом первом не шлётся').toBe(2);
+    await vi.advanceTimersByTimeAsync(deadlineMs - 1);
+    expect(h.machine.model.state, 'занятый конвейер отчёта не отпускает (C2)').toBe('report');
+    expect(h.machine.model.missedDeadlines, 'и промаха ему не засчитывает').toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.machine.model.state, 'отпускает его дедлайн — и он же считает промах (§8.12)').toBe('build');
+    expect(h.machine.model.wave, 'и круг замкнулся к четвёртой волне').toBe(4);
+    expect(h.machine.model.missedDeadlines, 'второй промах ПОДРЯД (§8.12): на счёте стоит T-0.9.4').toBe(2);
+    expect(h.machine.model.waveSpec.fallback, 'состав снова запасной (D258)').toBe(true);
+
+    // Опоздавшее поколение приходит уже в `build`.
+    const before = h.machine.model;
+    h.evo.settleEvolve(later);
+    await settle();
+
+    expect(h.machine.model.population, 'опоздавшая популяция усвоена (§8.12)').toBe(later.population);
+    expect(h.machine.model.centroids, 'и её центроиды (D209)').toBe(later.centroids);
+    expect(h.machine.model.diversity, 'и её память о разнообразии (§8.10)').toBe(later.diversity);
+    expect(h.machine.model.generation, 'и номер поколения').toBe(later.population.generation);
+    expect(h.machine.model.evolving, 'флаг снимается приходом поколения (§4.4)').toBe(false);
+    expect(h.machine.model.state, 'а состояние не двигается: отчёт давно отпущен').toBe('build');
+    expect(h.machine.model.wave, 'и волна тоже').toBe(before.wave);
+    expect(h.machine.model.waveSpec, 'состав опоздавшего собран на другую волну и не берётся').toBe(before.waveSpec);
+    expect(h.machine.model.missedDeadlines, 'опоздавшее поколение счёт не трогает — оно пришло не в отчёт').toBe(2);
+
+    // А поколение, пришедшее В СРОК, счёт ПОДРЯД идущих промахов обнуляет. Без обнуления два
+    // промаха в разных местах забега (волна 3 и волна 11) прочитались бы как подряд идущие, и
+    // забег ушёл бы в режим fallback T-0.9.4 там, где §8.12 его не включает.
+    await playAndEvolve(h);
+    expect(h.machine.model.missedDeadlines, 'поколение в срок обнуляет счёт подряд идущих промахов (§8.12)').toBe(0);
+
+    // И круг доигрывается до конечного состояния, а не виснет (D259).
+    while (h.machine.model.state === 'build') await playAndEvolve(h);
+    expect(h.machine.model.state, 'забег доигран до конечного состояния (D259)').toBe('victory');
+  });
+
+  it('второй Готов не начинает вторую волну', async () => {
+    // Контракт `RunMachine.ready`: «вызов не из `build` не делает ничего — кнопка вправе нажаться
+    // дважды». Таблица переходов лишнее событие ловит, но охрана живёт в автомате: с ослабленной
+    // охраной второе нажатие запускает волну ПОВЕРХ идущей, а таблица этого не видит.
+    const h = harness();
+    const playing = h.machine.ready();
+    expect(h.machine.model.state, 'первая волна пошла').toBe('wave');
+
+    await h.machine.ready();
+    expect(h.sim.started.length, 'второй «Готов» во время волны волны не начинает').toBe(1);
+
+    h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout));
+    await playing;
+    expect(h.machine.model.state).toBe('report');
+
+    await h.machine.ready();
+    expect(h.sim.started.length, '«Готов» из отчёта волны не начинает').toBe(1);
+    expect(h.evo.requests.length, 'и второго поколения не заказывает').toBe(1);
+  });
+
+  it('популяция прошлого поколения переживает отправку конвейеру', async () => {
+    // Ловушка D266 в её популяционном виде. Четыре буфера `Population` объявлены переносом
+    // (колонка `transfer` §17.7, D264), то есть `postMessage` отсоединяет их У ОТПРАВИТЕЛЯ — и
+    // происходит это ровно в окне между `evolve` и `evolved`, то есть ровно тогда, когда D258
+    // велит собрать состав запасной волны на популяции ПРОШЛОГО поколения. Отсоединённый буфер не
+    // бросает: `size` остаётся числом, `composeWave` не падает и молча собирает не ту волну.
+    //
+    // Подставной клиент этого не видит вовсе — он ничего не постит, — поэтому здесь стоит
+    // НАСТОЯЩАЯ пара главного потока: `MessageChannel`, структурное клонирование и настоящий
+    // список переноса. Глобала `Worker` под jsdom нет, а порт есть, и перенос через него
+    // настоящий. Часы при этом остаются у теста: дедлайн 5000 мс §8.12 ждать по-настоящему
+    // незачем, и подменён ровно один метод клиента — регистрация его обработчика.
+    const tunedContent = tuned((tuning) => {
+      // Один сид оценки на геном вместо четырёх: поколение здесь считается по-настоящему, и 64
+      // прогона вместо 256 стоят вчетверо дешевле. Проверяемое свойство от ступени не зависит.
+      tuning.evolution.seedsPerGenome = 1;
+    });
+    const data = tunedContent.index.biomes[biome.id];
+    const sim = createFakeClient();
+    const evo = withDeadlineLever(createFallbackClients().evo);
+    const { machine, layout } = machineWith(tunedContent, evo, sim);
+
+    // Волна 1 и НАСТОЯЩЕЕ поколение за каналом: только после него у забега есть оценённая
+    // популяция, на которой D258 велит собрать запасной состав.
+    await playWaveOn(machine, sim, layout, SMALL_CORE_DAMAGE);
+    await until(() => machine.model.generation > 1);
+
+    // Снимок ДО отправки второго `evolve`: эталон обязан быть независим от того, что станет с
+    // популяцией забега после переноса, иначе он повторит ту же ошибку, что и проверяемый код.
+    const before = clonePopulation(machine.model.population);
+    const values = [...machine.model.fitnessValues];
+    const cards = machine.model.cards;
+
+    await playWaveOn(machine, sim, layout, SMALL_CORE_DAMAGE);
+    expect(machine.model.state, 'вторая волна кончилась отчётом').toBe('report');
+    expect(machine.model.population.genomes.length, 'геномы забега не отсоединены отправкой').toBe(
+      before.genomes.length,
+    );
+    expect(machine.model.population.niches.length, 'и ниши').toBe(before.niches.length);
+    expect(machine.model.population.parentIndex.length, 'и журнал родителей').toBe(before.parentIndex.length);
+    expect(machine.model.population.mutatedGenes.length, 'и журнал мутировавших генов').toBe(
+      before.mutatedGenes.length,
+    );
+
+    evo.fireDeadline();
+    await settle();
+
+    const spec = machine.model.waveSpec;
+    expect(spec.fallback, 'запасная волна помечена (D258)').toBe(true);
+    expect(spec.wave, 'и собрана на ближайшую').toBe(3);
+    const expected = composeWave(
+      tunedContent.index,
+      before,
+      fitnessFrom(values, layout, data),
+      cards,
+      spec.wave,
+      data,
+      biomass(tunedContent.index.tuning, spec.wave),
+      runBudget(tunedContent.index),
+      stream(SEED, COMPOSE_STREAM, spec.wave),
+    );
+    expect(spec.groups, 'состав — из популяции прошлого поколения, а не из отсоединённых буферов').toEqual(
+      expected.groups,
+    );
+
+    // Прибрать за собой: поколение второго отчёта всё ещё считается срезами главного потока.
+    evo.abort();
+    await settle();
+  });
+});
+
+/** Событие «поколение пришло» из образца — одно на все проверки таблицы переходов. */
+function evolvedEvent(): RunEvent {
+  const evolved = sampleEvolved();
+  return {
+    type: 'evolved',
+    population: evolved.population,
+    fitnessValues: [...evolved.fitnessValues],
+    cards: evolved.cards,
+    centroids: evolved.centroids,
+    diversity: evolved.diversity,
+    waveSpec: evolved.waveSpec,
+  };
+}

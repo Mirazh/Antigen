@@ -277,16 +277,12 @@ class MessageDispatcher implements Dispatcher {
   /** Начало боевой волны и второй буфер журнала — один раз за волну, между тиками (D266). */
   private startWave(msg: StartWaveMsg): void {
     const content = this.require();
-    if (msg.coreHp !== undefined) {
-      // Канал переноса HP ядра объявлен (D260), но принимает остаток сам `startWave` ядра, и
-      // заводит этот аргумент T-0.6.4 вместе с автоматом забега. Молча выбросить остаток нельзя:
-      // волна пошла бы с полным HP, и `run.coreHpRestore = false` перестал бы работать без единого
-      // сообщения.
-      throw new Error('startWave: перенос HP ядра включает T-0.6.4 (D260) — поле coreHp пока не исполняется');
-    }
     const biome = content.biomes[msg.layout.biome];
     if (biome === undefined) throw new Error(`startWave: биом «${msg.layout.biome}» не найден в контенте`);
-    const state = startWave(content, msg.layout, msg.waveSpec, msg.seed);
+    // Остаток HP ядра едет насквозь и разбирается ядром (D260): при `run.coreHpRestore = true`
+    // поля в сообщении нет вовсе, и волна берёт полное `tuning.run.coreHp`. Своего умолчания здесь
+    // не заводится — второе место, знающее стартовое HP, разошлось бы с первым молча.
+    const state = startWave(content, msg.layout, msg.waveSpec, msg.seed, msg.coreHp);
     this.wave = { state, spare: new Int32Array(state.events.length) };
     // Волна без единого существа закрыта условием §8.17 уже на нулевом тике, и ждать от неё
     // `stepWave` не приходится. Итогом такая волна не станет: `finishWave` отказывается сводить

@@ -941,6 +941,21 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(doomed.tick).toBe(1);
   });
 
+  it('startWave принимает перенесённое HP ядра, а без него берёт полное', () => {
+    // D260: перенос остатка при `run.coreHpRestore = false` входит в волну пятым аргументом —
+    // явным и необязательным. Владелец остатка — автомат забега (T-0.6.4), ядро о забеге не знает
+    // и своего умолчания, кроме `tuning.run.coreHp`, не держит. Отрицательное и дробное значение
+    // обязано быть отказом, а не другим хэшем: `coreHp` входит в потиковый хэш (§17.4).
+    const wild = wildTypeGenome(content);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]);
+
+    expect(startWave(content, layoutOf([]), spec, SEED).coreHp).toBe(content.tuning.run.coreHp);
+    expect(startWave(content, layoutOf([]), spec, SEED, 42).coreHp).toBe(42);
+    expect(startWave(content, layoutOf([]), spec, SEED, 0).coreHp, 'ноль законен: волну доигрывает D97').toBe(0);
+    expect(() => startWave(content, layoutOf([]), spec, SEED, -1)).toThrow(/HP ядра/);
+    expect(() => startWave(content, layoutOf([]), spec, SEED, 1.5)).toThrow(/HP ядра/);
+  });
+
   it('leakDamageDivisor делит урон ядру, но не утёкшую биомассу', () => {
     // D199: делитель относится к урону ядру (`coreDamage`, `coreHp`, поле урона события `LEAK`),
     // а `leakedBiomass` — числитель `leak_permille` (§12.5) и метрик §18.4, и не делится ни при

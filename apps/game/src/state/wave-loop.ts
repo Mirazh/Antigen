@@ -118,13 +118,14 @@ class ClientWaveLoop implements WaveLoop {
     spec: WaveSpec,
     seed: number,
     private readonly pb: Playback,
+    coreHp?: number,
   ) {
     // Журнал идёт в воспроизведение прямо из обработчика: буфер приходит видом на чужую память и
     // сейчас же уедет обратно `eventsReturn`-ом (D266), поэтому читать его надо здесь и сразу.
     client.onEvents((events, count) => {
       applyEvents(this.pb, events, count);
     });
-    client.startWave(layout, spec, seed);
+    client.startWave(layout, spec, seed, coreHp);
     this.result = client.finish().then((wave) => ({
       ticks: wave.ticks,
       hashWaveEnd: wave.hash,
@@ -189,6 +190,9 @@ class ClientWaveLoop implements WaveLoop {
  * @param spec состав волны
  * @param seed сид волны
  * @param pb воспроизведение, которому пойдёт журнал
+ * @param coreHp перенесённый остаток HP ядра при `run.coreHpRestore = false` (D260): волну заводит
+ *               этот цикл, поэтому остаток проходит через него. Ведёт остаток автомат забега
+ *               (T-0.6.4), и при поднятом флаге аргумент не передаётся вовсе
  */
 export function createWaveLoop(
   client: CoreClient,
@@ -196,8 +200,9 @@ export function createWaveLoop(
   spec: WaveSpec,
   seed: number,
   pb: Playback,
+  coreHp?: number,
 ): WaveLoop {
-  return new ClientWaveLoop(client, layout, spec, seed, pb);
+  return new ClientWaveLoop(client, layout, spec, seed, pb, coreHp);
 }
 
 /**
