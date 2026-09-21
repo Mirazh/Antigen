@@ -35,7 +35,7 @@ import { EVENT_STRIDE, EventType, pushEvent } from './events';
 import type { Layout } from './layout';
 import type { SimState } from './state';
 import { startWaveOnStream } from './state';
-import { stepWave } from './step';
+import { stepWave, waveOver } from './step';
 import type { GroupTelemetry } from './telemetry';
 import { collectTelemetry, sumTelemetry } from './telemetry';
 import type { WaveSpec } from './wave-spec';
@@ -129,9 +129,9 @@ export function simulateWave(
  * начало последовательности, уже потраченное на входы. Наружу пакета (`src/index.ts`) имя не
  * выводится: единственный вызывающий — `evaluate` внутри ядра.
  *
- * Цикл: `while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0))`. Условие
+ * Цикл: `while (!waveOver(state))` — условие продолжения §8.17 одной функцией ядра (D267). Оно
  * проверяется **до** тика, а `state.tick` растёт в конце тика (D189), поэтому волна, дошедшая до
- * потолка, исполняет ровно `cap` тиков и `ticks` равен `cap`.
+ * потолка, исполняет ровно `waveCapTicks` тиков и `ticks` равен потолку.
  *
  * **Действия** разбираются курсором §8.17: `while (cursor < actions.length && actions[cursor].t ===
  * state.tick)`. Курсор двигается только на точном равенстве, поэтому несортированный массив съел бы
@@ -161,12 +161,12 @@ export function simulateWaveOnStream(
   assertSortedByTick(actions);
 
   const state = startWaveOnStream(content, layout, wave, rng);
-  const biome: BiomeData = content.biomes[layout.biome];
-  const cap = biome.waveCapTicks; // 2400 / 3600 (§4.2, C2)
   const due: Action[] = [];
   let cursor = 0;
 
-  while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0)) {
+  // Условие продолжения §8.17 живёт одной функцией ядра (D267): вторая его копия здесь разошлась бы
+  // с первой молча — обе зелены на волне, которая кончается по `alive`, и обе слепы к потолку биома.
+  while (!waveOver(state)) {
     due.length = 0;
     while (cursor < actions.length && actions[cursor].t === state.tick) due.push(actions[cursor++]);
     stepWave(state, due, 1);

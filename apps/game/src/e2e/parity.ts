@@ -44,6 +44,9 @@ import { loadPalette } from '../render/palette';
 import { createPlayback } from '../render/playback';
 import type { WaveLoop, WaveOutcome } from '../state/wave-loop';
 import { createWaveLoop, runWaveToEnd } from '../state/wave-loop';
+import type { CoreClient } from '../worker/client';
+import { createClient } from '../worker/client';
+import { attachDispatcher } from '../worker/dispatch';
 
 import { buildParityCase } from './parity-case';
 
@@ -57,9 +60,9 @@ export interface ParityRun {
    * Журнал волны целиком в base64.
    *
    * Base64, а не массив чисел: через границу `page.evaluate` журнал в десятки тысяч слов уезжает
-   * строкой дешевле, чем разобранным JSON. Подрезан он уже на выходе из ядра (`WaveOutcome.events`
-   * — копия по `eventCount × EVENT_STRIDE` слов), поэтому отдельного поля с числом записей здесь
-   * нет и сверка сравнивает массивы целиком.
+   * строкой дешевле, чем разобранным JSON. Подрезан он уже на выходе из ядра — `WaveOutcome.events`
+   * несёт значимые слова и ничего сверх них (с дня 6 — склейкой кусков на приёмной стороне, D266),
+   * поэтому отдельного поля с числом записей здесь нет и сверка сравнивает массивы целиком.
    */
   eventsB64: string;
   /** Следы представления: чем доказано, что волну крутило оно, а не раннер. */
@@ -178,14 +181,34 @@ function toBase64(words: Int32Array): string {
 }
 
 /** Контент и палитра страницы: читаются один раз на страницу, а не на прогон. */
-let loaded: Promise<{ content: ContentIndex; pal: Palette }> | undefined;
+let loaded: Promise<{ raw: RawContentFiles; content: ContentIndex; pal: Palette }> | undefined;
 
-function page(): Promise<{ content: ContentIndex; pal: Palette }> {
-  loaded ??= (async () => ({
-    content: loadContent(await fetchContent()),
-    pal: loadPalette(await readJson(paletteUrl)),
-  }))();
+function page(): Promise<{ raw: RawContentFiles; content: ContentIndex; pal: Palette }> {
+  loaded ??= (async () => {
+    const raw = await fetchContent();
+    return { raw, content: loadContent(raw), pal: loadPalette(await readJson(paletteUrl)) };
+  })();
   return loaded;
+}
+
+/**
+ * Ядро за каналом сообщений — то же, за чем волну ведёт игра (T-0.6.2).
+ *
+ * Диспетчер поднимается в ГЛАВНОМ потоке через `MessageChannel`, а не настоящим Worker-ом, и это
+ * выбор сверки, а не упрощение: страница доказывает, что волну воспроизводит ПРЕДСТАВЛЕНИЕ
+ * (D129, критерий T-0.5.8), и лишний поток добавил бы к доказательству транспорт, который
+ * проверяет другой спек (T-0.6.6). Протокол при этом настоящий: те же сообщения, тот же перенос
+ * буферов журнала, тот же `eventsReturn`.
+ *
+ * Клиент новый на каждый прогон: пара буферов журнала принадлежит волне (D266), и второй прогон на
+ * буферах первого дочитывал бы чужой хвост.
+ */
+function connect(raw: RawContentFiles, contentHash: string): CoreClient {
+  const channel = new MessageChannel();
+  attachDispatcher(channel.port2);
+  const client = createClient(channel.port1);
+  client.init(raw, contentHash);
+  return client;
 }
 
 /**
@@ -208,11 +231,11 @@ function countingLoop(loop: WaveLoop, onFrame: () => void): WaveLoop {
     get done(): boolean {
       return loop.done;
     },
-    advance(dtMs: number): void {
+    advance(dtMs: number): Promise<void> {
       onFrame();
-      loop.advance(dtMs);
+      return loop.advance(dtMs);
     },
-    finish(): WaveOutcome {
+    finish(): Promise<WaveOutcome> {
       return loop.finish();
     },
   };
@@ -231,7 +254,7 @@ function countingLoop(loop: WaveLoop, onFrame: () => void): WaveLoop {
  * (`DEATH`, `LEAK`), и оба числа спек сверяет с журналом эталона.
  */
 async function run(): Promise<ParityRun> {
-  const { content, pal } = await page();
+  const { raw, content, pal } = await page();
   const { layout, spec, seed } = buildParityCase(content);
 
   const render = await createRenderApp(fieldCanvas(), content.biomes[layout.biome]);
@@ -250,8 +273,8 @@ async function run(): Promise<ParityRun> {
   });
 
   let frames = 0;
-  const outcome = runWaveToEnd(
-    countingLoop(createWaveLoop(content, layout, spec, seed, pb), () => {
+  const outcome = await runWaveToEnd(
+    countingLoop(createWaveLoop(connect(raw, content.contentHash), layout, spec, seed, pb), () => {
       frames++;
     }),
   );

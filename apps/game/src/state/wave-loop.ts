@@ -1,11 +1,17 @@
 /**
- * Лок-степ волны в главном потоке: кто в фазе 0 зовёт `stepWave` и подаёт журнал в `Playback`
- * (канон C6, GDD §8.17, §17.2, D109, D130, D251).
+ * Лок-степ волны в главном потоке: кто зовёт `stepWave` и подаёт журнал в `Playback`
+ * (канон C6, GDD §8.17, §17.2, §17.7, D109, D130, D251, D266).
  *
- * В модуле нет ничего, кроме вызовов ядра и воспроизведения, и это не стиль, а условие переезда:
- * на дне 6 те же вызовы уходят за `CoreClient` (T-0.6.2), где меняется транспорт, а не форма цикла.
- * Любая игровая арифметика, поселившаяся здесь, переездом стала бы переписыванием — и разошлась бы
- * с ядром молча.
+ * В модуле нет ничего, кроме вызовов ядра и воспроизведения, и это не стиль, а условие переезда,
+ * который здесь и состоялся: с дня 6 те же вызовы идут за `CoreClient` (T-0.6.2) — меняется
+ * транспорт, а не форма цикла. Любая игровая арифметика, поселившаяся здесь, переездом стала бы
+ * переписыванием — и разошлась бы с ядром молча.
+ *
+ * **Что поменял Worker.** Состояние волны живёт за каналом сообщений, поэтому цикл больше не
+ * читает `SimState`: шаг стал ожиданием ответа (`advance` асинхронный), конец волны приходит
+ * сообщением `waveResult`, а не проверкой условия §8.17 в геттере — условие теперь исполняет
+ * диспетчер, у которого состояние волны и есть. Своего счёта тиков ядро отсюда не видит, поэтому
+ * `tick` считает сам цикл: он исполняет ровно один тик за кадр и знает, сколько их было.
  *
  * **Две частоты.** Симуляция идёт фиксированным шагом `MS_PER_TICK` (§17.2), экран — как получится.
  * Накопитель копит время кадра; набрав шаг, цикл исполняет РОВНО ОДИН тик и обнуляет накопитель
@@ -19,13 +25,15 @@
  *
  * **Конец волны пишет ядро** (D251). `finish()` не считает ни хэша, ни утечки: `finishWave` —
  * единственный конец волны на оба пути, и раннер (`simulateWave`) зовёт ту же функцию. Только так
- * потоки `events` у раннера и у представления совпадают побайтово, чего требует D129.
+ * потоки `events` у раннера и у представления совпадают побайтово, чего требует D129. Журнал волны
+ * целиком при этом склеивает приёмная сторона — клиент (D266).
  */
-import type { ContentIndex, Layout, SimState, WaveSpec } from '@antigen/core';
-import { EVENT_STRIDE, MS_PER_TICK, finishWave, startWave, stepWave } from '@antigen/core';
+import type { Layout, WaveSpec } from '@antigen/core';
+import { MS_PER_TICK } from '@antigen/core';
 
 import type { Playback } from '../render/playback';
 import { applyEvents, interpolate } from '../render/playback';
+import type { CoreClient } from '../worker/client';
 
 /**
  * Пустой список действий — один на все тики всех волн.
@@ -36,6 +44,9 @@ import { applyEvents, interpolate } from '../render/playback';
  * чем на сам тик.
  */
 const NO_ACTIONS: never[] = [];
+
+/** Тиков за кадр — один (D109). Скорости ×2 и ×3 после победы включает E1.5, а не этот цикл. */
+const TICKS_PER_FRAME = 1;
 
 /**
  * Итог волны для представления — три величины, которые переживают само состояние волны.
@@ -50,7 +61,12 @@ export interface WaveOutcome {
   ticks: number;
   /** `hashWaveEnd` волны: 16 hex нижнего регистра (§17.4, D107). */
   hashWaveEnd: string;
-  /** Журнал волны целиком, записями по `EVENT_STRIDE` слов — вместе с последней `WAVE_END`. */
+  /**
+   * Журнал волны целиком, записями по `EVENT_STRIDE` слов — вместе с последней `WAVE_END`.
+   *
+   * «Целиком» собирает клиент склейкой кусков, приходивших сообщением `events`, и хвоста из
+   * `waveResult` (D266): за Worker-ом журнал существует только кусками.
+   */
   events: Int32Array;
 }
 
@@ -58,71 +74,90 @@ export interface WaveOutcome {
  * Волна, которую крутит главный поток.
  *
  * Наружу торчит ровно то, что нужно кадру и оснастке сверки: где волна сейчас, кончилась ли она,
- * шаг на кадр и итог. Состояние волны (`SimState`) не отдаётся никому — представление не пишет в
- * него ничего (§17.2), а читает его через журнал `events` и только через него.
+ * шаг на кадр и итог. Состояние волны (`SimState`) не отдаётся никому и никому не видно —
+ * представление не пишет в него ничего (§17.2), а читает его через журнал `events` и только через
+ * него.
  */
 export interface WaveLoop {
-  /** Исполнено тиков: `state.tick` (D189 — после N тиков он равен N). */
+  /** Исполнено тиков: столько шагов цикл дождался (D189 — после N тиков `state.tick` равен N). */
   readonly tick: number;
-  /** Закрылось ли условие продолжения §8.17. */
+  /** Закрылось ли условие продолжения §8.17 — по ответу диспетчера, а не по своей копии условия. */
   readonly done: boolean;
   /**
    * Кадр представления: не более одного тика симуляции и одна интерполяция.
    *
+   * Асинхронный, потому что тик считает Worker: кадр ждёт его ответа, иначе журнал следующего тика
+   * обгонял бы разбор предыдущего и `Playback` собирал бы кадр из двух тиков сразу.
+   *
    * @param dtMs время кадра в миллисекундах
    */
-  advance(dtMs: number): void;
-  /** Закрыть волну и получить её итог; повторный вызов отдаёт тот же самый. */
-  finish(): WaveOutcome;
+  advance(dtMs: number): Promise<void>;
+  /** Дождаться конца волны и получить её итог; повторный вызов отдаёт тот же самый. */
+  finish(): Promise<WaveOutcome>;
 }
 
 /**
  * Реализация лок-степа. Класс, а не замыкание: `WaveLoop` объявлен интерфейсом с двумя
- * `readonly`-величинами, и геттеры читают состояние волны напрямую, без второй копии тика.
+ * `readonly`-величинами, и геттеры читают состояние цикла без второй копии тика.
  */
-class MainThreadWaveLoop implements WaveLoop {
-  /** Состояние волны: заводится `startWave`, дальше его трогает только `stepWave` и `finishWave`. */
-  private readonly state: SimState;
-  /** Потолок тиков биома `waveCapTicks` (§4.2, C2) — вторая половина условия §8.17. */
-  private readonly cap: number;
+class ClientWaveLoop implements WaveLoop {
   /** Накопитель времени кадра, мс: остаток после тика отбрасывается (D109). */
   private acc = 0;
-  /** Итог закрытой волны; `undefined` — волна ещё не закрыта. */
+  /** Исполнено тиков: за Worker-ом `state.tick` не виден, и цикл считает свои шаги. */
+  private ticks = 0;
+  /** Закрылась ли волна: поднимается пришедшим `waveResult` — и отказом тоже. */
+  private ended = false;
+  /** Итог закрытой волны; `undefined` — за ним ещё не приходили. */
   private outcome: WaveOutcome | undefined;
+  /** Обещание итога волны: клиент выдаёт его сразу, разрешает — концом волны. */
+  private readonly result: Promise<WaveOutcome>;
 
   constructor(
-    content: ContentIndex,
+    private readonly client: CoreClient,
     layout: Layout,
     spec: WaveSpec,
     seed: number,
     private readonly pb: Playback,
   ) {
-    this.state = startWave(content, layout, spec, seed);
-    this.cap = content.biomes[layout.biome].waveCapTicks;
+    // Журнал идёт в воспроизведение прямо из обработчика: буфер приходит видом на чужую память и
+    // сейчас же уедет обратно `eventsReturn`-ом (D266), поэтому читать его надо здесь и сразу.
+    client.onEvents((events, count) => {
+      applyEvents(this.pb, events, count);
+    });
+    client.startWave(layout, spec, seed);
+    this.result = client.finish().then((wave) => ({
+      ticks: wave.ticks,
+      hashWaveEnd: wave.hash,
+      events: wave.events,
+    }));
+    // Волна кончилась — цикл обязан это увидеть, чем бы она ни кончилась: отказ, не поднявший
+    // флаг, оставил бы `runWaveToEnd` крутиться вечно, а сам отказ придёт вызывающему из `finish`.
+    void this.result.then(
+      () => {
+        this.ended = true;
+      },
+      () => {
+        this.ended = true;
+      },
+    );
   }
 
   get tick(): number {
-    return this.state.tick;
+    return this.ticks;
   }
 
-  /**
-   * Условие продолжения §8.17 **дословно**, с отрицанием: `state.tick < cap && (state.alive > 0 ||
-   * state.pendingGroups > 0)`. Своей формулировки здесь нет и быть не может — расхождение с ядром
-   * ломает паритет молча: волна представления кончилась бы на другом тике, чем волна раннера, и
-   * `hashWaveEnd` разошёлся бы, не назвав причины.
-   */
   get done(): boolean {
-    const s = this.state;
-    return !(s.tick < this.cap && (s.alive > 0 || s.pendingGroups > 0));
+    return this.ended;
   }
 
-  advance(dtMs: number): void {
+  async advance(dtMs: number): Promise<void> {
     this.acc += dtMs;
-    if (!this.done && this.acc >= MS_PER_TICK) {
-      // Ровно один тик за кадр. Срез журнала приходит видом (`subarray`) на буфер состояния, а не
-      // копией: копия была бы аллокацией в тике (§17.2), и своей здесь тоже не делается.
-      const slice = stepWave(this.state, NO_ACTIONS, 1);
-      applyEvents(this.pb, slice, slice.length / EVENT_STRIDE);
+    if (!this.ended && this.acc >= MS_PER_TICK) {
+      // Ровно один тик за кадр. Ответ ждётся здесь же: журнал этого тика уже ушёл в `Playback`
+      // обработчиком `onEvents`, а конец волны, если он настал, поднял флаг раньше, чем цикл
+      // получит управление обратно.
+      await this.client.stepWave(TICKS_PER_FRAME, NO_ACTIONS);
+      this.ticks += TICKS_PER_FRAME;
       // D109: долг длинного кадра не откладывается на следующий, а пропадает.
       this.acc = 0;
     }
@@ -134,14 +169,11 @@ class MainThreadWaveLoop implements WaveLoop {
 
   /**
    * Итог волны. Считает его ядро (`finishWave`, D251) — здесь остаётся только запомнить ответ:
-   * второй вызов `finishWave` дописал бы в журнал вторую запись `WAVE_END` и сломал побайтовое
-   * равенство потока (D129) любому, кто спросил итог дважды.
+   * второй конец волны дописал бы в журнал вторую запись `WAVE_END` и сломал побайтовое равенство
+   * потока (D129) любому, кто спросил итог дважды.
    */
-  finish(): WaveOutcome {
-    if (this.outcome === undefined) {
-      const result = finishWave(this.state);
-      this.outcome = { ticks: result.ticks, hashWaveEnd: result.hash, events: result.events };
-    }
+  async finish(): Promise<WaveOutcome> {
+    this.outcome ??= await this.result;
     return this.outcome;
   }
 }
@@ -149,23 +181,23 @@ class MainThreadWaveLoop implements WaveLoop {
 /**
  * Завести волну и её лок-степ.
  *
- * Волна начинается сразу: `startWave` печёт поля классов и выделяет всю ёмкость (§17.2), поэтому
- * первый же кадр исполняет тик, а не достраивает состояние.
+ * Волна начинается сразу: сообщение `startWave` уходит из конструктора, и пока кадр копит первый
+ * шаг, диспетчер уже испёк поля классов и выделил всю ёмкость (§17.2).
  *
- * @param content индекс контента (`Layout` хранит только id биома)
+ * @param client ядро за каналом сообщений: Worker (T-0.6.2) или главный поток срезами (T-0.6.3)
  * @param layout расстановка игрока на момент старта волны
  * @param spec состав волны
  * @param seed сид волны
  * @param pb воспроизведение, которому пойдёт журнал
  */
 export function createWaveLoop(
-  content: ContentIndex,
+  client: CoreClient,
   layout: Layout,
   spec: WaveSpec,
   seed: number,
   pb: Playback,
 ): WaveLoop {
-  return new MainThreadWaveLoop(content, layout, spec, seed, pb);
+  return new ClientWaveLoop(client, layout, spec, seed, pb);
 }
 
 /**
@@ -176,7 +208,7 @@ export function createWaveLoop(
  *
  * @param loop лок-степ, заведённый `createWaveLoop`
  */
-export function runWaveToEnd(loop: WaveLoop): WaveOutcome {
-  while (!loop.done) loop.advance(MS_PER_TICK);
+export async function runWaveToEnd(loop: WaveLoop): Promise<WaveOutcome> {
+  while (!loop.done) await loop.advance(MS_PER_TICK);
   return loop.finish();
 }

@@ -166,8 +166,29 @@ export function stepWave(state: SimState, actions: Action[], ticks: 1 | 2 | 3): 
     throw new RangeError(`stepWave: ticks = ${String(ticks)}, а протокол допускает 1, 2 или 3 (§17.7)`);
   }
   const from = state.eventCount;
-  for (let i = 0; i < ticks; i++) oneTick(state, actions);
+  // Пачка останавливается на конце волны (D267). Без этой проверки волна, кончившаяся посреди
+  // пачки, доигрывает лишние тики: при ×3 на эталонной расстановке — 558 вместо 556, а `state.tick`
+  // стоит первым словом `hashState`, поэтому вместе с числом тиков расходится и `hashWaveEnd`. Цена
+  // ровно та, ради которой писался день 10: бой на скорости ×3 и его же реплей через `simulateWave`
+  // давали разные хэши.
+  for (let i = 0; i < ticks && !waveOver(state); i++) oneTick(state, actions);
   return state.events.subarray(from * EVENT_STRIDE, state.eventCount * EVENT_STRIDE);
+}
+
+/**
+ * Волна кончилась — условие продолжения §8.17, взятое с обратным знаком (D267).
+ *
+ * Единственное место, где это условие написано. Копий не заводить: их было две — строка цикла
+ * `simulateWave` и строка диспетчера Worker, — и разъезжались они молча, потому что обе зелены на
+ * волне, которая кончается по `alive`, и обе слепы к потолку биома.
+ *
+ * Проверяется **до** тика, а `state.tick` растёт в конце тика (D189), поэтому волна, дошедшая до
+ * потолка, исполняет ровно `waveCapTicks` тиков.
+ *
+ * @param state состояние волны
+ */
+export function waveOver(state: SimState): boolean {
+  return !(state.tick < state.biome.waveCapTicks && (state.alive > 0 || state.pendingGroups > 0));
 }
 
 /** Один тик в порядке §17.2. Разбит на шаги-функции: порядок вызовов здесь и есть контракт. */

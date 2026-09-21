@@ -29,7 +29,7 @@ import genesJson from '@antigen/content/data/genes.json';
 import paletteJson from '@antigen/content/data/palette.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
-import type { BiomeJson, GeneJson, TowerJson, TuningJson, WaveSpec } from '@antigen/core';
+import type { BiomeJson, GeneJson, RawContentFiles, TowerJson, TuningJson, WaveSpec } from '@antigen/core';
 import {
   EVENT_STRIDE,
   EventType,
@@ -50,13 +50,17 @@ import type { Playback } from '../src/render/playback';
 import { createPlayback } from '../src/render/playback';
 import type { WaveLoop } from '../src/state/wave-loop';
 import { createWaveLoop, runWaveToEnd } from '../src/state/wave-loop';
+import type { CoreClient } from '../src/worker/client';
+import { createClient } from '../src/worker/client';
+import { attachDispatcher } from '../src/worker/dispatch';
 
-const content = loadContent({
+const raw: RawContentFiles = {
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
   towers: towersJson as unknown as Record<string, TowerJson>,
   genes: genesJson as unknown as Record<string, GeneJson>,
   tuning: tuningJson as unknown as TuningJson,
-});
+};
+const content = loadContent(raw);
 const pal = loadPalette(paletteJson);
 
 /** Биом прототипа (C2): единственный биом фазы 0. */
@@ -149,7 +153,23 @@ function layersStub(): RenderApp {
  */
 function freshLoop(): { loop: WaveLoop; pb: Playback } {
   const pb = createPlayback({ spec: SPEC, layers: layersStub(), pal });
-  return { loop: createWaveLoop(content, protoLayout(content, biome), SPEC, SEED, pb), pb };
+  return { loop: createWaveLoop(connect(), protoLayout(content, biome), SPEC, SEED, pb), pb };
+}
+
+/**
+ * Ядро за каналом сообщений — то, чем лок-степ стал на дне 6 (T-0.6.2): волну ведёт `CoreClient`, а
+ * не прямой вызов `startWave`.
+ *
+ * Диспетчер поднимается в этом же потоке через `MessageChannel`: настоящего `Worker` под jsdom не
+ * существует вовсе, зато протокол настоящий — те же сообщения и тот же перенос буферов журнала, на
+ * котором стоит D118/D266. Клиент новый на каждую волну: пара буферов принадлежит волне.
+ */
+function connect(): CoreClient {
+  const channel = new MessageChannel();
+  attachDispatcher(channel.port2);
+  const client = createClient(channel.port1);
+  client.init(raw, content.contentHash);
+  return client;
 }
 
 /** Прогон раннера на той же волне, той же расстановке и том же сиде — эталон сверки. */
@@ -232,26 +252,26 @@ function firstDiff(a: Int32Array, b: Int32Array): number {
 }
 
 describe('T-0.5.5 · лок-степ волны в главном потоке', () => {
-  it('просадка кадра не догоняется', () => {
+  it('просадка кадра не догоняется', async () => {
     const { loop, pb } = freshLoop();
 
     expect(loop.tick, 'до первого кадра волна не исполнила ни одного тика').toBe(0);
     expect(loop.done, 'волна из двенадцати существ на первом кадре не кончена').toBe(false);
 
     // Кадр короче тика симуляцию не двигает вовсе: накопитель копится, шага нет.
-    loop.advance(MS_PER_TICK - 1);
+    await loop.advance(MS_PER_TICK - 1);
     expect(loop.tick).toBe(0);
 
     // Секунда на кадр — долг в двадцать тиков. D109: догонять нечего, шаг ровно один.
-    loop.advance(LONG_FRAME_MS);
+    await loop.advance(LONG_FRAME_MS);
     expect(loop.tick, 'длинный кадр даёт ровно один тик').toBe(1);
-    loop.advance(LONG_FRAME_MS);
+    await loop.advance(LONG_FRAME_MS);
     expect(loop.tick, 'второй длинный кадр — ещё один тик, а не остаток первого').toBe(2);
 
     // Сам накопитель, а не его след в числе тиков: после длинного кадра долг ОТБРОШЕН, поэтому
     // следующий короткий кадр тика не даёт. Перенос остатка (`acc -= MS_PER_TICK`) числа тиков не
     // меняет вовсе — `advance` всё равно шагает не больше раза, — и ловится только отсюда.
-    loop.advance(TICK_FRAME_MS - 1);
+    await loop.advance(TICK_FRAME_MS - 1);
     expect(loop.tick, 'долг длинного кадра не перенесён в следующий').toBe(2);
 
     // Журнал дошёл до воспроизведения: `Playback.tick` — номер тика последней РАЗОБРАННОЙ записи, а
@@ -262,9 +282,9 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(pb.tick, 'воспроизведение получило журнал каждого тика').toBe(loop.tick - 1);
 
     // Число тиков волны от длины кадра не зависит: остаток накопителя отброшен, а не отложен.
-    while (!loop.done) loop.advance(LONG_FRAME_MS);
-    const lagged = loop.finish();
-    const steady = runWaveToEnd(freshLoop().loop);
+    while (!loop.done) await loop.advance(LONG_FRAME_MS);
+    const lagged = await loop.finish();
+    const steady = await runWaveToEnd(freshLoop().loop);
     const reference = runner();
 
     expect(lagged.ticks, 'волна на просадке длится столько же тиков, сколько на ровных кадрах').toBe(steady.ticks);
@@ -274,24 +294,24 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(lagged.ticks).toBeGreaterThan(1);
   });
 
-  it('кадр ровно в шаг тика даёт тик', () => {
+  it('кадр ровно в шаг тика даёт тик', async () => {
     // Граница накопителя, и только она: 50 мс — номинальный кадр, к которому лок-степ и стремится
     // (§17.2, 20 Гц). Кадр короче тика не двигает симуляцию, кадр ровно в тик двигает. Сдвиг
     // границы на строгое «больше» проходит все остальные проверки файла: волна доигрывается до
     // конца, число тиков не меняется — симуляция просто идёт вдвое медленнее реального времени.
     const { loop } = freshLoop();
 
-    loop.advance(TICK_FRAME_MS - 1);
+    await loop.advance(TICK_FRAME_MS - 1);
     expect(loop.tick, 'кадр короче шага тика симуляцию не двигает').toBe(0);
 
     const fresh = freshLoop().loop;
-    fresh.advance(TICK_FRAME_MS);
+    await fresh.advance(TICK_FRAME_MS);
     expect(fresh.tick, 'кадр ровно в шаг тика исполняет один тик').toBe(1);
-    fresh.advance(TICK_FRAME_MS);
+    await fresh.advance(TICK_FRAME_MS);
     expect(fresh.tick, 'и следующий такой же — ещё один').toBe(2);
   });
 
-  it('кадры короче тика складываются в тик', () => {
+  it('кадры короче тика складываются в тик', async () => {
     // Вторая половина лок-степа, без которой первая бессмысленна: накопитель обязан КОПИТЬ. Все
     // остальные проверки файла подают либо кадр ровно в шаг тика, либо короткий кадр, за которым
     // идёт длинный, — и на такой подаче `acc = dtMs` вместо `acc += dtMs` неотличим от исправного
@@ -299,26 +319,26 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     // шага, следующий кадр начинает счёт заново, и картинка стоит намертво при зелёном наборе.
     const { loop } = freshLoop();
 
-    for (let frame = 0; frame < DISPLAY_FRAMES_BEFORE_FIRST_TICK; frame++) loop.advance(DISPLAY_FRAME_MS);
+    for (let frame = 0; frame < DISPLAY_FRAMES_BEFORE_FIRST_TICK; frame++) await loop.advance(DISPLAY_FRAME_MS);
     expect(loop.tick, 'три кадра по 16 мс — 48 мс, шага тика ещё нет').toBe(0);
 
-    loop.advance(DISPLAY_FRAME_MS);
+    await loop.advance(DISPLAY_FRAME_MS);
     expect(loop.tick, 'четвёртый кадр добрал накопитель до шага: пошёл первый тик').toBe(1);
 
     for (let frame = DISPLAY_FRAMES_BEFORE_FIRST_TICK + 1; frame < DISPLAY_FRAMES; frame++) {
-      loop.advance(DISPLAY_FRAME_MS);
+      await loop.advance(DISPLAY_FRAME_MS);
     }
     expect(loop.tick, 'восемь кадров по 16 мс — ровно два тика').toBe(DISPLAY_TICKS);
 
     // Пара полутиковых кадров — тот же счёт в самой короткой форме: 25 + 25 = 50, ровно шаг.
     const halves = freshLoop().loop;
-    halves.advance(HALF_TICK_MS);
+    await halves.advance(HALF_TICK_MS);
     expect(halves.tick, 'полтика — не тик').toBe(0);
-    halves.advance(HALF_TICK_MS);
+    await halves.advance(HALF_TICK_MS);
     expect(halves.tick, 'два полутиковых кадра складываются в один тик').toBe(1);
   });
 
-  it('между тиками картинка идёт от позиции тика N−1 к позиции тика N', () => {
+  it('между тиками картинка идёт от позиции тика N−1 к позиции тика N', async () => {
     // D130 живёт кадрами МЕЖДУ тиками: интерполяция, вызванная только на тиковых кадрах, и
     // интерполяция с перевёрнутым `alpha` одинаково оставляют волну с тем же хэшем, тем же потоком
     // `events` и тем же числом тиков — расходится только картинка. Поэтому проверка наблюдаемая:
@@ -327,7 +347,7 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
 
     let id = -1;
     for (let frame = 0; frame < WARMUP_FRAMES && id < 0; frame++) {
-      loop.advance(TICK_FRAME_MS);
+      await loop.advance(TICK_FRAME_MS);
       id = firstPlaced(pb);
     }
     expect(id, 'существо вышло и получило позицию').toBeGreaterThanOrEqual(0);
@@ -335,11 +355,11 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     // Кадр, исполнивший тик, обнуляет накопитель: `alpha` равна нулю, то есть показана позиция
     // тика N−1. Следующий тиковый кадр покажет ту же пару, перекатившуюся на тик вперёд, — и это
     // позиция тика N. Между ними лежит ровно половина отрезка.
-    loop.advance(TICK_FRAME_MS);
+    await loop.advance(TICK_FRAME_MS);
     const atTick = posOf(pb, id);
-    loop.advance(HALF_TICK_MS);
+    await loop.advance(HALF_TICK_MS);
     const mid = posOf(pb, id);
-    loop.advance(TICK_FRAME_MS);
+    await loop.advance(TICK_FRAME_MS);
     const next = posOf(pb, id);
 
     expect(apart(atTick, next), 'за тик существо сдвинулось: интерполировать есть что').toBeGreaterThan(0);
@@ -352,11 +372,11 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     // следующий полутиковый кадр снова даёт половину отрезка. Перенос остатка гасил бы долг
     // никогда: `alpha` упиралась бы в единицу до конца волны, и движение между тиками умерло бы,
     // не тронув ни одного числа.
-    loop.advance(LONG_FRAME_MS);
+    await loop.advance(LONG_FRAME_MS);
     const afterDrop = posOf(pb, id);
-    loop.advance(HALF_TICK_MS);
+    await loop.advance(HALF_TICK_MS);
     const midAfterDrop = posOf(pb, id);
-    loop.advance(TICK_FRAME_MS);
+    await loop.advance(TICK_FRAME_MS);
     const nextAfterDrop = posOf(pb, id);
 
     expect(apart(afterDrop, nextAfterDrop), 'существо живо и идёт дальше').toBeGreaterThan(0);
@@ -364,19 +384,19 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(midAfterDrop.y).toBeCloseTo((afterDrop.y + nextAfterDrop.y) / 2, 6);
   });
 
-  it('волна по потолку тиков кончается там же, где у раннера', () => {
+  it('волна по потолку тиков кончается там же, где у раннера', async () => {
     const pb = createPlayback({ spec: CAP_SPEC, layers: layersStub(), pal });
-    const loop = createWaveLoop(content, protoLayout(content, biome), CAP_SPEC, SEED, pb);
+    const loop = createWaveLoop(connect(), protoLayout(content, biome), CAP_SPEC, SEED, pb);
 
     // Кадры считаются с запасом, а не `runWaveToEnd`: потолок — единственное, что закрывает эту
     // волну, и цикл без собственной границы при потерянной половине условия §8.17 не упал бы, а
     // завис. Ограниченный цикл на том же дефекте падает строкой ниже, и сразу видно чем.
     for (let frame = 0; frame < biome.waveCapTicks + FRAME_MARGIN && !loop.done; frame++) {
-      loop.advance(TICK_FRAME_MS);
+      await loop.advance(TICK_FRAME_MS);
     }
     expect(loop.done, 'условие §8.17 закрылось потолком тиков биома').toBe(true);
 
-    const outcome = loop.finish();
+    const outcome = await loop.finish();
     const reference = simulateWave(content, protoLayout(content, biome), CAP_SPEC, SEED);
 
     expect(outcome.ticks, 'волна кончилась ровно на потолке').toBe(biome.waveCapTicks);
@@ -390,7 +410,7 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(firstDiff(outcome.events, reference.events), 'первое расходящееся слово журнала').toBe(-1);
   });
 
-  it('срез тика доходит до Playback целиком: население поля сходится с журналом', () => {
+  it('срез тика доходит до Playback целиком: население поля сходится с журналом', async () => {
     // Побайтовая сверка потока `events` идёт с `WaveOutcome`, то есть с тем, что отдало ЯДРО, и
     // зелена даже тогда, когда до `Playback` дошла лишь часть каждого среза: журнал совпадает,
     // картинка — нет. Промах на одну запись при этом невидим вдвойне, потому что `DEATH` и `LEAK`
@@ -401,11 +421,11 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     // волны сверяется с журналом в обе стороны. Волна берётся по потолку тиков — только у неё есть
     // и снятые с поля, и дожившие до конца.
     const pb = createPlayback({ spec: CAP_SPEC, layers: layersStub(), pal });
-    const loop = createWaveLoop(content, protoLayout(content, biome), CAP_SPEC, SEED, pb);
+    const loop = createWaveLoop(connect(), protoLayout(content, biome), CAP_SPEC, SEED, pb);
     for (let frame = 0; frame < biome.waveCapTicks + FRAME_MARGIN && !loop.done; frame++) {
-      loop.advance(TICK_FRAME_MS);
+      await loop.advance(TICK_FRAME_MS);
     }
-    const outcome = loop.finish();
+    const outcome = await loop.finish();
 
     const spawned: number[] = [];
     const gone = new Set<number>();
@@ -437,8 +457,8 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     }
   });
 
-  it('лок-степ и раннер дают один хэш и побайтово один поток events', () => {
-    const outcome = runWaveToEnd(freshLoop().loop);
+  it('лок-степ и раннер дают один хэш и побайтово один поток events', async () => {
+    const outcome = await runWaveToEnd(freshLoop().loop);
     const reference = runner();
 
     expect(outcome.hashWaveEnd).toMatch(HASH_64_LITE);
@@ -459,9 +479,9 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(outcome.events[at + 5]).toBe(parseInt(outcome.hashWaveEnd.slice(0, 8), 16) | 0);
   });
 
-  it('дошедшая до конца волна дальше не шагает и второй WAVE_END не пишет', () => {
+  it('дошедшая до конца волна дальше не шагает и второй WAVE_END не пишет', async () => {
     const { loop } = freshLoop();
-    const outcome = runWaveToEnd(loop);
+    const outcome = await runWaveToEnd(loop);
 
     expect(loop.done, 'условие §8.17 закрылось').toBe(true);
     expect(loop.tick).toBe(outcome.ticks);
@@ -469,8 +489,8 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     // Кадры после конца волны продолжают идти (пауза и автомат забега — T-0.6.4), и ни один из них
     // не имеет права ни исполнить лишний тик, ни тронуть уже отданный наружу журнал.
     const journal = Int32Array.from(outcome.events);
-    loop.advance(LONG_FRAME_MS);
-    loop.advance(LONG_FRAME_MS);
+    await loop.advance(LONG_FRAME_MS);
+    await loop.advance(LONG_FRAME_MS);
     expect(loop.tick).toBe(outcome.ticks);
     expect(firstDiff(outcome.events, journal), 'кадры после finish() журнал не переписывают').toBe(-1);
 
@@ -485,7 +505,7 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
 
     // Повторный `finish()` не считает ничего заново: вторая запись `WAVE_END` сломала бы побайтовое
     // равенство потока (D129) у любого, кто спросил итог дважды.
-    const again = loop.finish();
+    const again = await loop.finish();
     expect(again.events.length).toBe(outcome.events.length);
     expect(again.hashWaveEnd).toBe(outcome.hashWaveEnd);
     expect(again.ticks).toBe(outcome.ticks);

@@ -56,7 +56,7 @@ import {
   freeSlot,
   startWave,
 } from '../src/sim/state';
-import { DeathCause, stepWave } from '../src/sim/step';
+import { DeathCause, stepWave, waveOver } from '../src/sim/step';
 import { EVENT_STRIDE, EventType } from '../src/sim/events';
 import { FNV_OFFSET, FNV_OFFSET_B, fnv1a32Words, hashState, hashWaveEnd } from '../src/hash/fnv';
 import {
@@ -1874,5 +1874,60 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     // Волна без групп: ноль тиков, журнал без `WAVE_START` и телеметрия без длин массивов.
     const empty: WaveSpec = { wave: 1, biomassBudget: 40, groups: [], fallback: false };
     expect(() => simulateWave(testContent, layout, empty, SEED)).toThrow(/без групп/);
+  });
+
+  it('Пачка тиков останавливается на конце волны: ×1, ×2 и ×3 дают тот же хэш, что раннер', () => {
+    const layout = protoLayout(testContent, testBiome);
+    // Две фикстуры, а не одна, и это не запас прочности: перелёт виден ТОЛЬКО когда длина волны не
+    // делится на размер пачки нацело. Основная волна даёт 1401 тик (нечётна — ловит ×2, но кратна
+    // трём и к ×3 слепа), разнородная — 1406 (ловит ×3, но чётна). Порознь каждая закрывает
+    // половину, вместе — обе. Ровно так дефект D267 и прятался: при ×2 фикстура оказалась чётной.
+    const cases = [
+      { name: 'основная', spec: testWaveSpec() },
+      { name: 'разнородная', spec: testWaveSpecVaried() },
+    ].map((c) => ({ ...c, reference: simulateWave(testContent, layout, c.spec, SEED) }));
+
+    // Страж проверки: для каждой пачки хотя бы одна фикстура обязана давать остаток. Без него
+    // сдвинувшаяся длина волны превратила бы проверку в пустую, не уронив ни одной строки.
+    for (const ticks of [2, 3] as const) {
+      const meaningful = cases.filter((c) => c.reference.ticks % ticks !== 0).map((c) => c.name);
+      expect(meaningful.length, `×${String(ticks)}: ни одна фикстура не даёт остатка`).toBeGreaterThan(0);
+    }
+
+    for (const { name, spec, reference } of cases) {
+      for (const ticks of [1, 2, 3] as const) {
+        const state = startWave(testContent, layout, spec, SEED);
+        while (!waveOver(state)) stepWave(state, [], ticks);
+        const played = finishWave(state);
+
+        // Три величины, а не одна: число тиков ловит перелёт прямо, хэш — его следствие (D189:
+        // `state.tick` стоит первым словом `hashState`), а журнал — лишние записи последних тиков.
+        expect(played.ticks, `${name} ×${String(ticks)}: число тиков`).toBe(reference.ticks);
+        expect(played.hash, `${name} ×${String(ticks)}: hashWaveEnd`).toBe(reference.hash);
+        expect(Array.from(played.events), `${name} ×${String(ticks)}: журнал`).toEqual(Array.from(reference.events));
+      }
+    }
+  });
+
+  it('Волна кончается по потолку тиков биома, а не только по числу живых', () => {
+    const layout = protoLayout(testContent, testBiome);
+    const spec = testWaveSpecToCap();
+    const cap = testBiome.waveCapTicks;
+
+    const state = startWave(testContent, layout, spec, SEED);
+    while (!waveOver(state)) stepWave(state, [], 1);
+
+    // Ветка потолка: живые на поле ещё есть, и всё-таки волна окончена (§8.17, §4.2).
+    expect(state.tick, 'волна упёрлась ровно в потолок биома').toBe(cap);
+    expect(state.alive + state.pendingGroups, 'на потолке волна ещё не опустела').toBeGreaterThan(0);
+    expect(waveOver(state)).toBe(true);
+
+    // И граница не сдвинута на единицу: за тик до потолка волна ещё идёт. Без этой строки
+    // подсадка `<` → `<=` проходит зелёной — проверено мутацией.
+    const before = startWave(testContent, layout, spec, SEED);
+    while (before.tick < cap - 1) stepWave(before, [], 1);
+    expect(waveOver(before), 'за тик до потолка волна продолжается').toBe(false);
+
+    expect(finishWave(state).ticks).toBe(cap);
   });
 });
