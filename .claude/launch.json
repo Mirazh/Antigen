@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "game-preview",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["-F", "@antigen/game", "preview", "--port", "4173", "--strictPort"],
+      "port": 4173
+    }
+  ]
+}
