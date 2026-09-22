@@ -335,7 +335,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
 
   return (
     <div className="build-panel">
-      {renderCards(previewCards(state))}
+      {renderCards(previewCards(state), deps.content)}
       <h2 className="build-panel__title">{t('ui.panel.shop')}</h2>
       <ul className="build-panel__shop">
         {shopTowers(deps.content).map((tower) => (

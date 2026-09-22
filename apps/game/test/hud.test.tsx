@@ -429,6 +429,46 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     expect(hudText('seed'), 'запись сида пришла из словаря, а не собрана в коде').toBe('seed=0A7F19C2');
   });
 
+  it('карта печатает блок ЧЕМ ОТВЕТИТЬ: доступную контрмеру с ценой, недоступную — причиной', async () => {
+    // Третий блок §14.2 и есть то, что делает карту ходом, а не сводкой: без него она сообщает
+    // факт и не даёт игроку ответа. Ядро считает контрмеры с дня 4, строки лежат в обоих словарях
+    // с того же дня — и не печатались нигде.
+    const price = content.towers['tower:complement'].cost;
+    const cards: MutationCard[] = [
+      { ...sampleCards()[0], id: 'c-open', counterHints: [{ id: 'tower:complement', kind: 'tower', available: true }] },
+      {
+        ...sampleCards()[0],
+        id: 'c-two',
+        counterHints: [
+          { id: 'tower:complement', kind: 'tower', available: true },
+          { id: 'tower:mast_cell', kind: 'tower', available: true },
+        ],
+      },
+      {
+        ...sampleCards()[0],
+        id: 'c-locked',
+        counterHints: [{ id: 'vaccine:antitoxin', kind: 'vaccine', available: false, reason: 'locked' }],
+      },
+    ];
+
+    await mountPanel(runModel({ state: 'build', cards }));
+    const text = (id: string): string => element(`[data-card-counter="${id}"]`).textContent ?? '';
+
+    // Имя контрмеры едет ПЛЕЙСХОЛДЕРОМ-id, и разворачивает его словарь: строка, собранная в коде,
+    // не переводится вторым языком (§14.6, D243).
+    expect(text('c-open'), 'одна доступная — имя и цена').toBe(
+      t('card.counter.one', { counter_name: 'tower:complement', price }),
+    );
+    expect(text('c-open')).toContain(String(price));
+    expect(text('c-two'), 'две доступных — обе, цена первой').toBe(
+      t('card.counter.two', { counter_name: 'tower:complement', price, counter_name_2: 'tower:mast_cell' }),
+    );
+    // Недоступная печатается СВОЕЙ причиной (D232): «откроется в исследованиях» и «уже стоит»
+    // говорят игроку разное, и одна строка на обе врала бы в самом частом случае фазы 0.
+    expect(text('c-locked'), 'недоступная — причиной, и без цены').toBe(t('counter.locked'));
+    expect(text('c-locked')).not.toContain(String(price));
+  });
+
   it('Готов зовёт забег и живёт ровно в фазе строительства', () => {
     // §4.2 знает один переход `build → wave`, и делает его ИГРОК. До этой кнопки волну было нечем
     // начать мышью вовсе: «Дальше» обработчика не имеет намеренно (из отчёта забег выходит сам), а

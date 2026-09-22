@@ -12,11 +12,15 @@
  * `renderCards` отдаёт разметку колонки, а вставляет её в своё дерево панель — та же, что читает
  * стор.
  *
- * Чего здесь нет: блока «Чем ответить» с ценой контрмеры (§14.2) — цена приходит из `towers.json`, а
- * контракт карточки контента этой функции не даёт; подсветка контрмеры в магазине — E1.5. Анимация
- * въезда карты — T-0.11.4.
+ * Третий блок карты — «ЧЕМ ОТВЕТИТЬ» (§14.2). Он и делает карту ходом, а не сводкой: без него она
+ * сообщает игроку факт и не даёт ответа, а карта — единственный ответ на вопрос плейтеста «что
+ * изменилось у врагов?». Контрмеры считает ядро (`counterHints`, §8.14), цену даёт индекс контента,
+ * а склейки нет ни одной: имя контрмеры едет плейсхолдером-id, и `t()` разворачивает его в имя
+ * нужной формы (D243, D247).
+ *
+ * Чего здесь нет: подсветки контрмеры в магазине — E1.5; анимации въезда карты — T-0.11.4.
  */
-import type { MutationCard } from '@antigen/core';
+import type { ContentIndex, CounterHint, MutationCard } from '@antigen/core';
 import type { ReactElement } from 'react';
 
 import { t } from '../i18n/index';
@@ -30,8 +34,9 @@ import { t } from '../i18n/index';
  * превью, которого нет.
  *
  * @param cards карты поколения из снимка забега (§8.14)
+ * @param content индекс контента: из него берётся цена контрмеры (§14.2)
  */
-export function renderCards(cards: MutationCard[]): ReactElement | null {
+export function renderCards(cards: MutationCard[], content: ContentIndex): ReactElement | null {
   if (cards.length === 0) return null;
 
   return (
@@ -46,11 +51,43 @@ export function renderCards(cards: MutationCard[]): ReactElement | null {
             <p className="cards__text" data-card-text={card.id}>
               {t(templateKey(card), card.params)}
             </p>
+            <p className="cards__counter" data-card-counter={card.id}>
+              {counterText(card.counterHints, content)}
+            </p>
           </li>
         ))}
       </ul>
     </section>
   );
+}
+
+/**
+ * Строка блока «ЧЕМ ОТВЕТИТЬ» (§14.2, §8.14).
+ *
+ * Доступные контрмеры печатаются именем и ценой: одна — `card.counter.one`, две — `card.counter.two`
+ * (§8.14 отдаёт одну или две). Недоступная печатается СВОЕЙ причиной и только ею: D232 развёл
+ * `locked` («откроется в исследованиях») и `placed` («уже стоит: поставьте ещё или перенесите»),
+ * потому что игроку они говорят разное, — а приписать к причине имя контрмеры значило бы склеить
+ * строку в коде, что запрещает §14.6.
+ *
+ * Цена берётся у башни: в фазе 0 арсенал — четыре прототипные башни и ничего сверх (D262), поэтому
+ * доступной контрмерой может быть только башня. Контрмера другого вида приходит сюда лишь
+ * недоступной, и цены ей не нужно.
+ *
+ * @param hints контрмеры карты, одна или две
+ * @param content индекс контента
+ */
+function counterText(hints: readonly CounterHint[], content: ContentIndex): string {
+  const open = hints.filter((hint) => hint.available);
+  const [first, second] = open;
+  if (first === undefined) {
+    const reason = hints[0]?.reason;
+    return reason === undefined ? '' : t(`counter.${reason}`);
+  }
+  const price = content.towers[first.id]?.cost ?? 0;
+  return second === undefined
+    ? t('card.counter.one', { counter_name: first.id, price })
+    : t('card.counter.two', { counter_name: first.id, price, counter_name_2: second.id });
 }
 
 /**
