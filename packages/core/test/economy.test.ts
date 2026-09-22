@@ -14,7 +14,8 @@ import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 
-import type { BiomeJson, GeneJson, TowerJson, TuningJson } from '../src/content/index';
+import type { BiomeJson } from '../src/content/biome';
+import type { GeneJson, TowerJson, TuningJson } from '../src/content/index';
 import { loadContent } from '../src/content/index';
 import { waveIncome } from '../src/economy';
 
