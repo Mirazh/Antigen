@@ -44,6 +44,8 @@ export interface FakeCoreClient extends CoreClient {
   failEvolve(message: string): void;
   /** Сообщить о промахе дедлайна; счёт при этом продолжается (§8.12). */
   fireDeadline(): void;
+  /** Прислать сообщение `error` §17.7 наблюдателю. */
+  fireError(message: string): void;
   /** Закрыть идущую волну её итогом — то же, что приход `waveResult`. */
   settleWave(result: WaveResult): void;
 }
@@ -75,6 +77,9 @@ class FakeClient implements FakeCoreClient {
   private pendingEvolve: Deferred<EvolvedResult> | null = null;
   private pendingWave: Deferred<WaveResult> | null = null;
   private deadlineCb: (() => void) | null = null;
+
+  /** Наблюдатель сообщения `error`; `null`, пока никто не подписался. */
+  private errorCb: ((message: string) => void) | null = null;
   private progressCb: ProgressHandler | null = null;
   private eventsCb: EventsHandler | null = null;
 
@@ -99,6 +104,19 @@ class FakeClient implements FakeCoreClient {
 
   onDeadline(cb: () => void): void {
     this.deadlineCb = cb;
+  }
+
+  /** Наблюдатель сообщения `error` §17.7. Подставной клиент его не шлёт — подписку принимает и молчит. */
+  onError(cb: (message: string) => void): void {
+    this.errorCb = cb;
+  }
+
+  /** Прислать сообщение `error` наблюдателю: им проверяется проводка до хука оснастки. */
+  fireError(message: string): void {
+    if (this.errorCb === null) {
+      throw new Error('FakeCoreClient.fireError: наблюдателя нет — его ставит onError (§17.7)');
+    }
+    this.errorCb(message);
   }
 
   startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {

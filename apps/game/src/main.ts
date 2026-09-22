@@ -31,19 +31,32 @@ import type {
 } from '@antigen/core';
 import { applyBuildAction, loadContent } from '@antigen/core';
 import { Container, Graphics } from 'pixi.js';
+// Тикер — типом: волну ведёт кадр приложения (§17.8, D109), и его длина приходит сюда полем
+// `deltaMS`. Своих часов у страницы нет ни одних.
+import type { Ticker } from 'pixi.js';
 
+// Объявление хука оснастки — ТИПОМ и только типом. Модуль страницы сверки публикует свой
+// `window.__antigen` прямо на загрузке, и значимый импорт отсюда утащил бы в бандл игры и вторую
+// сцену Pixi, и второй прогон волны. `import type` стирается компилятором целиком
+// (`verbatimModuleSyntax`), поэтому в графе модулей страницы его нет вовсе.
+import type { AntigenRunHook, RunRenderTrace } from './e2e/parity';
 import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
+import type { FrameStats } from './render/frame-stats';
+import { startFrameStats } from './render/frame-stats';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import { createPlayback } from './render/playback';
-import type { PlayWave, RunMachine } from './state/run';
+import type { PlayWave, RunMachine, RunModel } from './state/run';
 import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
 import { createStore } from './state/store';
-import { createWaveLoop, runWaveToEnd } from './state/wave-loop';
+import type { WaveLoop } from './state/wave-loop';
+import { createWaveLoop } from './state/wave-loop';
+import type { CoreClient } from './worker/client';
+import type { CoreClients } from './worker/fallback';
 import { createCoreClients } from './worker/fallback';
 import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-panel';
 import { mountHud, renderHud } from './ui/hud';
@@ -262,25 +275,173 @@ function drawStatics(
 }
 
 /**
+ * Крутить волну КАДРАМИ приложения — §17.8 («кадр меряется тикером Pixi»), §4.2 и D109.
+ *
+ * Волна идёт по стенным часам игрока, а не так быстро, как ядро успевает считать: §4.2 отводит ей
+ * 45–90 с при потолке `waveCapTicks`, и это единственная причина, по которой лок-степ (T-0.5.5)
+ * вообще принимает длину кадра. `runWaveToEnd` соседнего модуля — оснастка сверки и тестов, он
+ * докручивает волну без часов; на боевой странице он сыграл бы весь забег за секунды, и ни игрок
+ * (плейтест дня 7), ни счётчик кадров (§17.8) не увидели бы ни одной волны.
+ *
+ * **Ровно один шаг за кадр.** Тик отмеряет сам лок-степ накопителем `deltaMS`; просадка кадра не
+ * догоняется (D109), поэтому длинный кадр растягивает волну — и именно поэтому спек полного забега
+ * ждёт по состоянию, а не по часам.
+ *
+ * **Пока ответ шага не пришёл, кадр пропускается.** Шаг за Worker-ом асинхронный, и второй `advance`
+ * поверх незакрытого первого перепутал бы порядок тиков; кадр, на котором ответа ещё нет, — это та
+ * же просадка, и по D109 она не отыгрывается пачкой.
+ *
+ * **Следы представления снимаются здесь же.** Кадр видит слой `creatures` снаружи: число его детей
+ * рождается только на пути «журнал → `Playback` → сцена», и подменённый путь (например, журнал,
+ * доехавший пустым) произвести его не может — на это и смотрит свидетельство рендера в спеке
+ * полного забега (T-0.6.6).
+ *
+ * @param ticker тикер приложения Pixi — место, где меряется кадр (§17.8)
+ * @param loop лок-степ волны, заведённый `createWaveLoop`
+ * @param layers слои сцены: с них снимается число живых видов
+ * @param trace следы представления забега — общий на весь забег
+ */
+function advanceOnFrames(ticker: Ticker, loop: WaveLoop, layers: RenderApp, trace: RunRenderTrace): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let stepping = false;
+    const onFrame = (frame: Ticker): void => {
+      const live = layers.creatures.children.length;
+      if (live > trace.peakViews) trace.peakViews = live;
+      if (stepping) return;
+      if (loop.done) {
+        ticker.remove(onFrame);
+        resolve();
+        return;
+      }
+      stepping = true;
+      void loop.advance(frame.deltaMS).then(
+        () => {
+          stepping = false;
+        },
+        (failure: unknown) => {
+          ticker.remove(onFrame);
+          reject(failure instanceof Error ? failure : new Error(String(failure)));
+        },
+      );
+    };
+    ticker.add(onFrame);
+  });
+}
+
+/**
  * Чем забег играет одну волну: лок-степ T-0.5.5 поверх настоящего воспроизведения.
  *
  * Собрано замыканием над слоями сцены, потому что `PlayWave` их не принимает: клиент, расстановка,
  * состав, сид и остаток HP ядра приходят от забега (D260), а слои принадлежат странице.
  *
- * Своих чисел у раннера нет и быть не может: длину кадра держит `runWaveToEnd` (один шаг на кадр,
- * без стенных часов — D109), итог волны считает ядро (`finishWave`, D251).
+ * Своих чисел у раннера нет и быть не может: длину кадра отмеряет тикер приложения (один шаг на
+ * кадр, D109), итог волны считает ядро (`finishWave`, D251).
  *
  * @param layers слои сцены, на которых идёт волна
  * @param pal палитра направления
+ * @param trace следы представления для оснастки (T-0.6.6)
  */
-function playWaveWith(layers: RenderApp, pal: Palette): PlayWave {
+function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace): PlayWave {
   return async (client, waveLayout, spec, seed, coreHp) => {
     const pb = createPlayback({ spec, layers, pal });
-    await runWaveToEnd(createWaveLoop(client, waveLayout, spec, seed, pb, coreHp));
+    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp);
     // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
     // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
-    return client.finish();
+    //
+    // Спрашивается он ЗАРАНЕЕ, одной парой с прокруткой, и это не стиль: `finish()` отдаёт промись
+    // идущей волны, а пришедший `waveResult` её у клиента забывает (`waving = null`, §17.7).
+    // Второй `finish()` после конца волны падает «волна не начата» — первый же забег на настоящем
+    // Worker-е умирал на первой волне. Обе промиси ждутся вместе, чтобы отказ волны не остался
+    // непойманным у второй.
+    const [, result] = await Promise.all([advanceOnFrames(layers.app.ticker, loop, layers, trace), client.finish()]);
+    return result;
   };
+}
+
+/**
+ * Слушать сбои ядра, не изменив ни одного пути (T-0.6.6, §17.7).
+ *
+ * Сбой внутри Worker-а не бросает исключение в страницу: диспетчер ловит его и отвечает сообщением
+ * `error`. Отказ конвейера забег переживает нарочно (D268: отчёт отпускает собственный дедлайн и
+ * забег доигрывается до конечного состояния) — то есть в исправном на вид забеге сбой ядра не виден
+ * НИГДЕ: ни в консоли страницы, ни в `pageerror`, ни в состоянии автомата. Этот список —
+ * единственное место, где он остаётся наблюдаемым; его читает спек полного забега.
+ *
+ * Слушается САМО сообщение (`onError`), а не отказ промиси, который оно вызывает. Разница не
+ * академическая: `acceptError` роняет только то, что сейчас в полёте, поэтому `error`, пришедший,
+ * когда в полёте нет ничего, не наблюдался бы вовсе — а это ровно тот случай, ради которого
+ * «Грабли» карточки и требуют проверять сообщение. Прежняя обёртка-посредник вдобавок повторяла
+ * весь интерфейс клиента и отставала бы от него на каждом новом методе: `onError` она уже пропустила.
+ *
+ * @param clients пара клиентов и выбранная среда (T-0.6.3)
+ * @param record куда писать сообщения сбоев
+ */
+export function watchCoreErrors(clients: CoreClients, record: (message: string) => void): CoreClients {
+  clients.evo.onError(record);
+  clients.sim.onError(record);
+  return clients;
+}
+
+/**
+ * Снимок забега для оснастки — ровно те поля, которые читает спек полного забега (T-0.6.6).
+ *
+ * Поколения считаются, а не нумеруются: у стартовой популяции номер 1, а посчитано ноль поколений
+ * (§8.4). Критерий дня сверяет это число с числом волн, за которыми шёл отчёт, поэтому сдвиг на
+ * единицу здесь сделал бы зелёной сборку, где эволюция не считала ни разу.
+ *
+ * @param model снимок забега из стора (T-0.6.4)
+ */
+function hookRunView(model: RunModel): Pick<AntigenRunHook, 'wave' | 'state' | 'evolving' | 'generations' | 'mode'> {
+  return {
+    wave: model.wave,
+    state: model.state,
+    evolving: model.evolving,
+    generations: model.generation - 1,
+    mode: model.mode,
+  };
+}
+
+/**
+ * Опубликовать хук оснастки боевой страницы: `window.__antigen` полями `frameStats` и `run`
+ * (T-0.6.6).
+ *
+ * Хук один на проект и объявлен в `e2e/parity.ts`; здесь он только пополняется — расстелить второй
+ * глобал значило бы развести спеки фазы 0 по двум именам. Существующие поля не затираются: страницы
+ * две, и каждая публикует своё.
+ *
+ * Поля снимка живут на одном объекте и переписываются подпиской на стор: спек читает их когда
+ * захочет, а ссылка у него всегда та же. Своего состояния забега хук не держит ни одного поля — всё
+ * приходит из модели (T-0.6.4).
+ *
+ * @param deps забег страницы, счётчик кадров, список сбоев ядра, стор и приёмник действий
+ */
+function publishHook(deps: {
+  run: RunMachine;
+  frameStats: FrameStats;
+  errors: string[];
+  render: RunRenderTrace;
+  store: Store<UiState>;
+  dispatch(a: BuildAction): void;
+}): void {
+  const hook: AntigenRunHook = {
+    ...hookRunView(deps.run.model),
+    errors: deps.errors,
+    // Тот же объект, который правит кадр волны, а не его снимок: спек читает следы после забега, а
+    // число живых видов существует только в разгар волны.
+    render: deps.render,
+    // Тот же `dispatch`, которым действует панель: он проверяет расстановку ядром, списывает АТФ и
+    // кладёт в стор ключ отказа. Ключ и возвращается наружу — иначе отвергнутое действие сценария
+    // прошло бы молча, и спек играл бы забег на пустой расстановке.
+    build: (action) => {
+      deps.dispatch(action);
+      return deps.store.get().refusal;
+    },
+    ready: () => deps.run.ready(),
+  };
+  deps.store.subscribe((state) => {
+    if (state.run !== null) Object.assign(hook, hookRunView(state.run));
+  });
+  window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook };
 }
 
 /**
@@ -347,6 +508,24 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     if (state.run !== null) renderHud(state.run, state.atp);
   });
 
+  // Счётчик кадров §17.8 на тикере Pixi. Окно замера — флаг `evolving` снимка забега: он поднят
+  // входом в `report` и снят приходом поколения (§4.2, §4.4), то есть окно и есть ФОНОВАЯ эволюция,
+  // про которую говорит критерий дня. Не состояние `report`: промах дедлайна выпускает забег в
+  // `build` с поднятым флагом (§8.12), и кадры, которые эволюция делит с игроком, — как раз те,
+  // ради которых счётчик заведён.
+  const frameStats = startFrameStats(render.app);
+  store.subscribe((state) => {
+    if (state.run !== null) frameStats.markEvolving(state.run.evolving);
+  });
+
+  // Сбои ядра приходят сообщением `error` (§17.7) и превращаются в отказ промиси, который забег
+  // переживает нарочно (D268). Список — единственное место, где они остаются наблюдаемыми.
+  const coreErrors: string[] = [];
+
+  // Следы представления: их копит кадр волны, а читает оснастка (`window.__antigen.run.render`).
+  // Объект заводится до забега и живёт весь забег — волн в нём много, а слой существ один.
+  const renderTrace: RunRenderTrace = { peakViews: 0 };
+
   // Забег страницы: сид, пара клиентов ядра и автомат T-0.6.4. Заводится ПОСЛЕ подписки — свой
   // первый снимок он кладёт в стор прямо из конструктора, и подписка, поставленная следом, его бы
   // не увидела.
@@ -355,13 +534,12 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     files,
     layout,
     store,
-    clients: createCoreClients(),
+    clients: watchCoreErrors(createCoreClients(), (message) => coreErrors.push(message)),
     masterSeed: resolveSeed(location.search),
     difficulty: RUN_DIFFICULTY,
-    // Волну играет лок-степ дня 5 на настоящем воспроизведении. Кадра у него пока нет: `ticker`
-    // и счётчик кадров заводит T-0.6.6, и до неё волна крутится так же, как её крутит страница
-    // сверки, — шагом на кадр без стенных часов (D109).
-    playWave: playWaveWith(render, pal),
+    // Волну играет лок-степ дня 5 на настоящем воспроизведении, шагом на КАДР тикера Pixi (§17.8,
+    // D109): волна идёт по часам игрока, а не так быстро, как ядро успевает считать.
+    playWave: playWaveWith(render, pal, renderTrace),
   });
 
   const dispatch = (a: BuildAction): void => {
@@ -384,6 +562,12 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   };
 
   host.onWired?.({ store, dispatch, layout, run });
+
+  // Хук оснастки — последним: он отдаёт наружу уже собранную проводку (забег, счётчик кадров,
+  // список сбоев ядра и тот же `dispatch`, которым действует панель). Публикуется он на ЛЮБОЙ
+  // сборке, а не под флагом: гейта сборки в фазе 0 нет, зато спек полного забега обязан видеть
+  // ровно ту страницу, которую видит разработчик (T-0.6.6).
+  publishHook({ run, frameStats, errors: coreErrors, render: renderTrace, store, dispatch });
 
   mountBuildPanel(panel, { store, content, app: render, dispatch });
 

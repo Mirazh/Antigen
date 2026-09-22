@@ -383,8 +383,8 @@ interface RunOptions {
 }
 
 /**
- * Завести забег. Волну играет подставной раннер: кадра в игре ещё нет (`ticker` заводит T-0.6.6),
- * а лок-степ T-0.5.5 требует `Playback`, то есть Pixi, — под jsdom он не поднимается.
+ * Завести забег. Волну играет подставной раннер: настоящую волну ведёт кадр тикера Pixi (T-0.6.6),
+ * а лок-степ T-0.5.5 требует `Playback`, то есть Pixi, — под jsdom не поднимается ни тот, ни другой.
  */
 function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunOptions = {}): Run {
   const index = c.index;
@@ -439,6 +439,9 @@ function withDeadlineLever(client: CoreClient): CoreClient & { fireDeadline(): v
     evolve: (req, onProgress) => client.evolve(req, onProgress),
     onDeadline: (cb) => {
       deadline = cb;
+    },
+    onError: (cb) => {
+      client.onError(cb);
     },
     startWave: (layout, spec, seed, coreHp) => {
       client.startWave(layout, spec, seed, coreHp);

@@ -32,6 +32,12 @@
  * и про `bootstrap` не знает ничего, поэтому без проверки здесь зелёными остаются обе крайности
  * разом — HUD, не поднятый вовсе, и подписка, печатающая снимок забега только в одной фазе. Сид
  * тем более: он приходит из адреса страницы (`?seed=`), а увидеть его можно только в HUD.
+ *
+ * Пятое — проводка оснастки T-0.6.6: окно счётчика кадров и выбранная среда ядра. Оба поля читает
+ * спек полного забега, и оба он сверить не может — ненулевая сводка кадров получается при ЛЮБОЙ
+ * проводке флага (перепутанное окно, инвертированное, открытое на весь забег), а `mode` спек
+ * сравнивает с литералом, то есть с самим собой. Проверяется здесь именно ПРОВОДКА: что `bootstrap`
+ * подаёт счётчику `run.evolving` снимка, а хуку — `run.mode` снимка, оба неизменными.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -49,13 +55,49 @@ import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
 import type { RunModel } from '../src/state/run';
 import type { BootstrapWiring } from '../src/main';
-import { availableField, bootstrap, fetchContent, pickBiome, resolveSeed } from '../src/main';
+import { availableField, bootstrap, fetchContent, pickBiome, resolveSeed, watchCoreErrors } from '../src/main';
+
+import { createFakeClient } from './fake-client';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const gameRoot = join(here, '..');
 const stylesheet = readFileSync(join(gameRoot, 'src', 'ui', 'layout.css'), 'utf8');
 const markup = readFileSync(join(gameRoot, 'index.html'), 'utf8');
 const contentData = join(gameRoot, '..', '..', 'packages', 'content', 'data');
+
+/**
+ * Тикер Pixi для стуба приложения (T-0.6.6).
+ *
+ * `bootstrap` вешает на него счётчик кадров окна эволюции (§17.8), а настоящий `Application` под
+ * jsdom не поднимается вовсе. Подписка никого не зовёт: кадров в тесте нет, и считать нечего —
+ * поведение самого счётчика проверяет `frame-stats.test.ts` на своём стубе.
+ */
+function tickerStub(): RenderApp['app'] {
+  return { ticker: { add: (): void => {} } } as unknown as RenderApp['app'];
+}
+
+/**
+ * Тот же тикер, но кадры ему подаёт сам тест (T-0.6.6).
+ *
+ * Нужен там, где проверяется ПРОВОДКА счётчика: считать ему нечего, пока кадра нет, а `Application`
+ * под jsdom не поднимается и настоящих кадров не даёт ни одного. Длина кадра приходит числом, а не
+ * от часов, — иначе тест мерил бы машину.
+ */
+function drivenTicker(): { app: RenderApp['app']; frame(deltaMS: number): void } {
+  const callbacks: ((ticker: { deltaMS: number }) => void)[] = [];
+  return {
+    app: {
+      ticker: {
+        add(fn: (ticker: { deltaMS: number }) => void): void {
+          callbacks.push(fn);
+        },
+      },
+    } as unknown as RenderApp['app'],
+    frame(deltaMS: number): void {
+      for (const fn of callbacks) fn({ deltaMS });
+    },
+  };
+}
 
 /** Словарь RU — тот же файл, что грузит страница: строки в тест вторым экземпляром не выписываются. */
 const ru = ruJson as Record<string, string>;
@@ -293,6 +335,7 @@ describe('точка входа', () => {
           seenCanvas = canvas;
           seenBiome = biome;
           return Promise.resolve({
+            app: tickerStub(),
             field,
             resize: (availW: number, availH: number): void => {
               resizes.push([availW, availH]);
@@ -344,7 +387,11 @@ describe('точка входа', () => {
     await act(async () => {
       await bootstrap({
         createRender: (): Promise<RenderApp> =>
-          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
       });
     });
 
@@ -388,7 +435,11 @@ describe('точка входа', () => {
         // Стуб той же формы, что и в проверке раскладки выше: `resize` объявлен с параметрами, иначе
         // приведение к `RenderApp` не проходит по арности.
         createRender: (): Promise<RenderApp> =>
-          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -550,7 +601,11 @@ describe('точка входа', () => {
     await act(async () => {
       await bootstrap({
         createRender: (): Promise<RenderApp> =>
-          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -608,6 +663,137 @@ describe('точка входа', () => {
 
     window.history.replaceState(null, '', search === '' ? '/' : search);
     vi.unstubAllGlobals();
+  });
+
+  it('bootstrap подаёт счётчику кадров окно фоновой эволюции, а не соседнее', async () => {
+    // Счётчик сам по себе проверен (`frame-stats.test.ts`), но его ПРОВОДКА — нет, и спек полного
+    // забега её не видит: свидетельство (4) критерия T-0.6.6 читает «кадров больше нуля», а
+    // ненулевая сводка получается при любом окне — при перепутанном, при инвертированном
+    // (`markEvolving(!evolving)`) и при открытом на весь забег. Здесь окно проверяется с обеих
+    // сторон: кадры фазы `build` в сводку не идут, кадры отчёта идут, после прихода поколения счёт
+    // снова стоит.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const ticker = drivenTicker();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: ticker.app,
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const stats = window.__antigen?.frameStats;
+    expect(stats, 'точка входа публикует сводку счётчика кадров').toBeDefined();
+    const { store, run } = wiring as BootstrapWiring;
+
+    // Забег начинается фазой `build` (§4.2): окно закрыто, и кадры игрока счётчику не принадлежат.
+    expect(store.get().run?.evolving, 'на старте фоновой эволюции нет').toBe(false);
+    ticker.frame(20);
+    ticker.frame(50);
+    expect(stats?.frames, 'кадры вне окна эволюции не считаются').toBe(0);
+
+    // Отчёт поднимает флаг (§4.4) — и ровно это значение обязано доехать до счётчика.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'report', evolving: true } });
+    });
+    ticker.frame(20);
+    ticker.frame(10);
+    expect(stats?.frames, 'кадры окна фоновой эволюции посчитаны').toBe(2);
+    expect(stats?.worstMs, 'самый долгий кадр окна измерен').toBe(20);
+
+    // Поколение пришло, окно закрылось: накопленное цело, новые кадры в сводку не идут.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build', evolving: false } });
+    });
+    ticker.frame(50);
+    expect(stats?.frames, 'после окна счёт стоит').toBe(2);
+    expect(stats?.worstMs, 'кадр вне окна в сводку не попал').toBe(20);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstrap доносит выбранную среду ядра до хука неизменной', async () => {
+    // Свидетельство (2) критерия T-0.6.6 («`run.mode` равен `worker`») в спеке самоподтверждающееся:
+    // он сравнивает поле хука с литералом, а не с наблюдаемой величиной. Проводку держит эта
+    // проверка: хук обязан печатать `mode` СНИМКА забега, а не своё решение о среде. Под jsdom
+    // глобала `Worker` нет вовсе, поэтому `createCoreClients()` выбирает `fallback` — это и есть
+    // независимая величина, с которой сверяется хук.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store, run } = wiring as BootstrapWiring;
+    expect(typeof Worker, 'под jsdom глобала Worker нет — забег считает срезами главного потока').toBe('undefined');
+    expect(store.get().run?.mode, 'выбор среды сделал createCoreClients').toBe('fallback');
+    expect(window.__antigen?.run?.mode, 'хук печатает mode снимка забега, а не свой литерал').toBe(
+      store.get().run?.mode,
+    );
+
+    // Второе значение приезжает снимком: подмена, всегда печатающая `fallback`, краснеет здесь.
+    await act(async () => {
+      store.set({ run: { ...run.model, mode: 'worker' } });
+    });
+    expect(window.__antigen?.run?.mode, 'снимок со средой worker доехал до хука неизменным').toBe('worker');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('сообщение error обоих клиентов доезжает до списка сбоев неизменным', () => {
+    // Свидетельство «ошибок протокола §17.7 за забег нет» самоподтверждающееся: спек сравнивает
+    // пустой список с пустым, и одинаково зелен при рабочей записи и при наблюдателе, который не
+    // пишет ничего. Проводку держит эта проверка.
+    //
+    // Слушается САМО сообщение, а не отказ промиси: `acceptError` роняет только то, что сейчас в
+    // полёте, поэтому `error`, пришедший, когда в полёте нет ничего, отказом не наблюдается вовсе —
+    // а «Грабли» карточки требуют проверять именно сообщение, потому что консоль страницы слепа ко
+    // всему, что случилось внутри воркера.
+    const evo = createFakeClient();
+    const sim = createFakeClient();
+    const seen: string[] = [];
+    const clients = watchCoreErrors({ evo, sim, mode: 'fallback' }, (message) => seen.push(message));
+
+    expect(clients.evo, 'наблюдатель не подменяет клиента — он только подписывается').toBe(evo);
+    expect(clients.sim).toBe(sim);
+    expect(clients.mode, 'выбор среды сквозь наблюдателя проходит неизменным').toBe('fallback');
+
+    // Оба клиента пары, а не только `evo`: сбой лок-степа теряется так же тихо.
+    evo.fireError('evolve: конвейер упал');
+    sim.fireError('stepWave: волна не начата');
+    expect(seen, 'оба сообщения записаны дословно и в порядке прихода').toEqual([
+      'evolve: конвейер упал',
+      'stepWave: волна не начата',
+    ]);
   });
 
   it('импорт точки входа не запускает bootstrap', async () => {

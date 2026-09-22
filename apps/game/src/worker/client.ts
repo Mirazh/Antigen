@@ -102,6 +102,15 @@ export interface CoreClient {
   /** Кого звать при промахе дедлайна эволюции. Счёт при этом продолжается (§8.12). */
   onDeadline(cb: () => void): void;
   /**
+   * Кого звать на сообщение `error` §17.7 — НА САМО СООБЩЕНИЕ, а не на его последствие.
+   *
+   * Отказ промиси для этого не годится: `acceptError` роняет только то, что сейчас в полёте
+   * (`evolving`, `waving`, `stepping`), поэтому `error`, пришедший, когда в полёте нет ничего,
+   * не наблюдается вовсе — а «Грабли» T-0.6.6 требуют, чтобы спек проверял именно сообщение:
+   * консоль страницы слепа ко всему, что случилось ВНУТРИ воркера.
+   */
+  onError(cb: (message: string) => void): void;
+  /**
    * Начать боевую волну в лок-степе. Ответа нет: волна идёт тиками.
    *
    * @param coreHp перенесённый остаток HP ядра при `run.coreHpRestore = false` (D260). Владелец
@@ -188,6 +197,9 @@ class PortClient implements CoreClient {
   /** Таймер дедлайна: снимается пришедшим `evolved`, но счёт не отменяет (§8.12). */
   private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private deadlineCb: (() => void) | null = null;
+
+  /** Кого звать на сообщение `error` §17.7: наблюдатель самого сообщения, а не его последствия. */
+  private errorCb: ((message: string) => void) | null = null;
   private progressCb: ProgressHandler | null = null;
   private eventsCb: EventsHandler | null = null;
   /** Ожидаемый ответ за шаг волны: журнал или конец волны. */
@@ -235,6 +247,10 @@ class PortClient implements CoreClient {
 
   onDeadline(cb: () => void): void {
     this.deadlineCb = cb;
+  }
+
+  onError(cb: (message: string) => void): void {
+    this.errorCb = cb;
   }
 
   startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {
@@ -292,6 +308,9 @@ class PortClient implements CoreClient {
         this.acceptWaveResult(msg.result);
         break;
       case 'error':
+        // Сообщение объявляется наблюдателю ДО того, как упадут промиси: отказ роняет только то,
+        // что в полёте, и `error` без единого ожидания иначе не наблюдался бы ничем.
+        this.errorCb?.(`${msg.code}: ${msg.message}`);
         this.acceptError(new Error(`${msg.code}: ${msg.message}`));
         break;
     }
