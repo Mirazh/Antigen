@@ -544,6 +544,72 @@ describe('точка входа', () => {
     vi.unstubAllGlobals();
   });
 
+  it('вне фазы строительства расстановка заморожена: отказ тостом, остаток цел, магазин заперт', async () => {
+    // «Готов» замораживает расстановку — столп P-A и контракт T-0.6.4. Без охраны расстановка
+    // расходится НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией, поэтому построенная
+    // во время волны башня в бой не попадает, а в сообщение `evolve` уезжает ЖИВОЙ `layout` — и
+    // эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const content = diskContent();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store, dispatch, layout, run } = wiring as BootstrapWiring;
+    const [cell, otherCell] = buildableCells(pickBiome(content.biomes), 2);
+    const atpBefore = store.get().atp;
+    const towersBefore = layout.towers.length;
+
+    // Все четыре фазы, кроме `build`: волна, отчёт и оба конечных состояния. Поражение здесь не
+    // формальность — именно в нём магазин оставался рабочим и АТФ списывался у мёртвого забега.
+    for (const state of ['wave', 'report', 'victory', 'defeat'] as const) {
+      await act(async () => {
+        store.set({ run: { ...run.model, state }, refusal: null });
+      });
+
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell });
+      });
+
+      expect(store.get().refusal, `фаза ${state}: отказ назван ключом словаря`).toBe('ui.toast.build_phase_only');
+      expect(layout.towers, `фаза ${state}: расстановка не тронута`).toHaveLength(towersBefore);
+      expect(store.get().atp, `фаза ${state}: остаток цел`).toBe(atpBefore);
+
+      const shop = [...document.querySelectorAll<HTMLButtonElement>('#panel .build-panel__tower')];
+      expect(shop.length, `фаза ${state}: магазин на месте`).toBeGreaterThan(0);
+      expect(
+        shop.every((button) => button.disabled),
+        `фаза ${state}: все кнопки магазина заперты`,
+      ).toBe(true);
+    }
+
+    // И обратно: в фазе строительства всё работает, иначе охрана заперла бы игру целиком.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build' }, refusal: null });
+    });
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:macrophage', cell: otherCell });
+    });
+    expect(store.get().refusal, 'в фазе строительства отказа нет').toBeNull();
+    expect(layout.towers, 'башня встала').toHaveLength(towersBefore + 1);
+  });
+
   it('сид забега приходит из адреса страницы, а негодная запись заменяется выбранным', () => {
     // §12.6: сид записывается восемью hex — той же записью, что челлендж `antigen://seed/<hex>`,
     // и `?seed=` дня 6 повторяет её знак в знак. Разбор идёт в Int32 (§17.3): старший бит

@@ -42,6 +42,8 @@ export interface FakeCoreClient extends CoreClient {
   settleEvolve(result: EvolvedResult): void;
   /** Уронить поколение сообщением `error` (§17.7). */
   failEvolve(message: string): void;
+  /** Уронить идущую волну — то же, что сообщение `error` от `sim` посреди боя (§17.7, D269). */
+  failWave(message: string): void;
   /** Сообщить о промахе дедлайна; счёт при этом продолжается (§8.12). */
   fireDeadline(): void;
   /** Прислать сообщение `error` §17.7 наблюдателю. */
@@ -156,6 +158,13 @@ class FakeClient implements FakeCoreClient {
     this.pendingEvolve = null;
     this.progressCb = null;
     if (pending === null) throw new Error('FakeCoreClient.failEvolve: поколения никто не заказывал');
+    pending.reject(new Error(message));
+  }
+
+  failWave(message: string): void {
+    const pending = this.pendingWave;
+    this.pendingWave = null;
+    if (pending === null) throw new Error('FakeCoreClient.failWave: волны никто не начинал');
     pending.reject(new Error(message));
   }
 

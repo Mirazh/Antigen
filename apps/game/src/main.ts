@@ -233,6 +233,14 @@ export interface BootstrapWiring {
   run: RunMachine;
 }
 
+/**
+ * Ключ отказа «Только в фазе строительства» (§14.4): действие строительства вне фазы `build`.
+ *
+ * Строка лежит в словаре с T-0.4.5 и до сих пор не печаталась ничем — её ждал автомат забега,
+ * которого не было до T-0.6.4. Ключ, а не текст: собранную строку запрещает §14.6.
+ */
+const BUILD_PHASE_ONLY = 'ui.toast.build_phase_only';
+
 /** Настоящая среда: `createRenderApp` из `render/app.ts`. Умолчание параметра `bootstrap`. */
 export const DEFAULT_BOOTSTRAP_HOST: BootstrapHost = {
   createRender: createRenderApp,
@@ -557,6 +565,18 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   });
 
   const dispatch = (a: BuildAction): void => {
+    // «Готов» замораживает расстановку (столп P-A, контракт T-0.6.4): с этого момента и волна, и
+    // оценка идут против неё. Охрана стоит здесь, а не в панели, потому что `dispatch` — единственная
+    // воронка действий строительства: её зовут и тап по полю, и кнопки, и оснастка спека.
+    //
+    // Без неё расстановка расходилась НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией,
+    // поэтому построенная во время волны башня в бой не попадает, — а в сообщение `evolve` уезжает
+    // живой `layout`, и эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
+    const phase = store.get().run;
+    if (phase !== null && phase.state !== 'build') {
+      store.set({ refusal: BUILD_PHASE_ONLY });
+      return;
+    }
     const before = layout.towers.length;
     const verdict = applyBuildAction(content, layout, a);
     if (!verdict.ok) {

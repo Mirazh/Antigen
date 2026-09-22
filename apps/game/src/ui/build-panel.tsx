@@ -143,6 +143,19 @@ function shopTowers(content: ContentIndex): TowerData[] {
 }
 
 /**
+ * Забег стоит в фазе строительства — единственной, где расстановку можно менять (§4.2).
+ *
+ * Снимок забега `null` до первого перехода автомата: страница поднялась, забег ещё не собран, и
+ * запирать нечего. Все остальные фазы — `wave`, `report`, `victory`, `defeat` — расстановку не
+ * меняют: «Готов» её замораживает (столп P-A).
+ *
+ * @param state снимок интерфейса
+ */
+function inBuildPhase(state: Readonly<UiState>): boolean {
+  return state.run === null || state.run.state === 'build';
+}
+
+/**
  * Башня по карману — единственное место, где цена сравнивается с остатком.
  *
  * Сравнение живёт в трёх местах: кнопка магазина (D253), тап по полю и призрак (D257). Разойтись им
@@ -272,6 +285,9 @@ export function drawBuildGhost(
   // этого решения здесь стояло условие «выбрана башня и курсор на поле», цены не знавшее вовсе:
   // остаток падал ниже цены, кнопка магазина гасла, а силуэт под курсором продолжал обещать
   // постройку, которой тап уже не делал.
+  // Вне фазы строительства призрак не рисуется вовсе: клик по полю отвергнут воронкой, и силуэт
+  // под курсором обещал бы постройку, которой не будет, — та же болезнь, что закрыл D257.
+  if (state.run !== null && state.run.state !== 'build') return;
   const data = affordableTower(state.selectedTower, state.atp, content);
   if (data === null || state.hoverCell < 0) return;
 
@@ -328,7 +344,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
               type="button"
               className="build-panel__tower"
               aria-pressed={state.selectedTower === tower.id}
-              disabled={!affordable(tower, state.atp)}
+              disabled={!affordable(tower, state.atp) || !inBuildPhase(state)}
               onClick={(): void => {
                 deps.store.set({ selectedTower: tower.id, refusal: null });
               }}

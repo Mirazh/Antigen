@@ -240,14 +240,25 @@ export function transition(model: Readonly<RunModel>, event: RunEvent, tuning: T
         ...model,
         population: event.population,
         fitnessValues: event.fitnessValues,
-        cards: event.cards,
         centroids: event.centroids,
         diversity: event.diversity,
         generation: event.population.generation,
         evolving: false,
       };
-      if (model.state !== 'report') return adopted;
-      return leaveReport({ ...adopted, waveSpec: event.waveSpec, missedDeadlines: 0 }, tuning);
+
+      // Состав и карты применяются ВМЕСТЕ — или не применяются вовсе. Карта обещает группу волны
+      // (§8.11 шаг 1, D26), и свойство §17.9 «геном из карты всегда есть в `WaveSpec.groups`»
+      // держится только этой связкой: карты одного поколения при составе другого показывают игроку
+      // врага, которого в бою не будет.
+      //
+      // «Этот отчёт заказал это поколение» проверяется НОМЕРОМ волны, а не состоянием: отчёт,
+      // заставший конвейер занятым, своего поколения не заказывает вовсе (`startEvolution`
+      // возвращается молча), и чужое, досчитанное от прошлой волны, пришло бы в него состоянием
+      // `report` и было бы взято целиком. Поколение, заказанное на завершённой волне `w`, собирает
+      // состав `w + 1`; отчёт волны `w` стоит с `model.wave === w`.
+      const ours = model.state === 'report' && event.waveSpec.wave === model.wave + 1;
+      if (!ours) return adopted;
+      return leaveReport({ ...adopted, cards: event.cards, waveSpec: event.waveSpec, missedDeadlines: 0 }, tuning);
     }
 
     case 'deadline':
@@ -455,16 +466,19 @@ class Run implements RunMachine {
 
     const { deps } = this;
     const wave = this.current.wave;
-    const result = await deps.playWave(
-      deps.clients.sim,
-      deps.layout,
-      this.current.waveSpec,
-      // Сид боевой волны (§17.3): `generation = 0`, `j = 0` отличают её от прогонов оценки.
-      streamSeed(deps.masterSeed, SIM_STREAM, wave, BATTLE_GENERATION, BATTLE_RUN),
-      // Остаток переносится только при снятом флаге (D260): при поднятом волна берёт полное
-      // `run.coreHp` сама, и лишний аргумент был бы вторым местом, знающим стартовое HP.
-      deps.content.tuning.run.coreHpRestore ? undefined : this.current.coreHp,
-    );
+    let result: WaveResult;
+    try {
+      result = await this.play(wave);
+    } catch (failure) {
+      // D269: сбой боевого клиента посреди волны заканчивает забег. До этой ветки отказ доходил до
+      // `void run.ready()` точки входа и проглатывался там молча, а забег оставался в состоянии
+      // `wave` НАВСЕГДА — против D259, на котором стоит критерий дня, и молчаливым висом спека,
+      // который ждёт конечного состояния. Правильный ответ §17.7 — авторские волны, но их заводит
+      // T-0.9.4; до неё подставить в бой нечего, и `victory` объявил бы победу, которой не было.
+      this.clearDeadline();
+      this.apply({ type: 'coreDown', coreDamage: this.current.coreHp });
+      throw failure;
+    }
 
     // D97: волна доигрывается до конца, и только теперь решается, поражение это или отчёт. Своей
     // арифметики у развилки нет — остаток считает `transition`, здесь только знак.
@@ -513,6 +527,28 @@ class Run implements RunMachine {
         // конечного состояния (D259), а не встаёт в отчёте.
         this.evolvePending = false;
       },
+    );
+  }
+
+  /**
+   * Сыграть волну: тот же лок-степ, что и у страницы сверки, на настоящем воспроизведении.
+   *
+   * Отдельным методом, чтобы отказ волны ловился ОДНИМ `try` вокруг одного вызова: раскрытые
+   * аргументы внутри `try` затянули бы туда и сбор сида, а сбой сида — это не сбой волны.
+   *
+   * @param wave номер идущей волны
+   */
+  private play(wave: number): Promise<WaveResult> {
+    const { deps } = this;
+    return deps.playWave(
+      deps.clients.sim,
+      deps.layout,
+      this.current.waveSpec,
+      // Сид боевой волны (§17.3): `generation = 0`, `j = 0` отличают её от прогонов оценки.
+      streamSeed(deps.masterSeed, SIM_STREAM, wave, BATTLE_GENERATION, BATTLE_RUN),
+      // Остаток переносится только при снятом флаге (D260): при поднятом волна берёт полное
+      // `run.coreHp` сама, и лишний аргумент был бы вторым местом, знающим стартовое HP.
+      deps.content.tuning.run.coreHpRestore ? undefined : this.current.coreHp,
     );
   }
 

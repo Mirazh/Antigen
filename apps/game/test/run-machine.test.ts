@@ -252,7 +252,7 @@ function sampleGeneration(): GenerationResult {
 }
 
 /** Ответ `evolved` в форме §17.7: плоские буферы собирает тот же кодек, что и диспетчер (D216). */
-function sampleEvolved(): EvolvedResult {
+function sampleEvolved(wave?: number): EvolvedResult {
   const step = sampleGeneration();
   return {
     population: step.population,
@@ -261,7 +261,11 @@ function sampleEvolved(): EvolvedResult {
     fitnessValues: packFitness(step.fitness),
     telemetry: packTelemetry(step.fitness.map((fitness) => fitness.telemetry)),
     cards: step.cards,
-    waveSpec: step.waveSpec,
+    // Номер целевой волны — параметром, а не намертво из образца: конвейер собирает состав для
+    // `w + 1` от той волны, на которой его заказали, и забег берёт состав только у СВОЕГО поколения
+    // (иначе карты одного поколения приехали бы с составом другого). Образец, замерший на второй
+    // волне, годился бы только для первого оборота цикла.
+    waveSpec: wave === undefined ? step.waveSpec : { ...step.waveSpec, wave },
     stats: { simsPerSec: 0, msPerRun: 0, H: 0, H_pheno: 0 },
   };
 }
@@ -487,7 +491,7 @@ async function playWaveOn(machine: RunMachine, sim: FakeCoreClient, layout: Layo
 /** Сыграть волну и получить поколение в срок — один полный оборот цикла (§4.2). */
 async function playAndEvolve(h: Harness, coreDamage: number = SMALL_CORE_DAMAGE): Promise<void> {
   await playWave(h, coreDamage);
-  h.evo.settleEvolve(sampleEvolved());
+  h.evo.settleEvolve(sampleEvolved(h.machine.model.wave + 1));
   await settle();
 }
 
@@ -643,9 +647,65 @@ describe('T-0.6.4 · автомат забега', () => {
     // То же таблицей переходов: победа приходит от номера волны, а не от числа оборотов цикла.
     const last = h.machine.model;
     const notLast: RunModel = { ...last, state: 'report', wave: waves - 1 };
-    const evolved = evolvedEvent();
-    expect(transition({ ...last, state: 'report' }, evolved, content.tuning).state).toBe('victory');
-    expect(transition(notLast, evolved, content.tuning).state, 'до последней волны отчёт ведёт в build').toBe('build');
+    // Каждому отчёту — СВОЁ поколение: состав берётся, только если он собран на следующую волну
+    // именно этого отчёта, и одним событием обе строки проверить уже нельзя.
+    expect(transition({ ...last, state: 'report' }, evolvedEvent(last.wave + 1), content.tuning).state).toBe('victory');
+    expect(
+      transition(notLast, evolvedEvent(notLast.wave + 1), content.tuning).state,
+      'до последней волны отчёт ведёт в build',
+    ).toBe('build');
+  });
+
+  it('сбой боевого клиента посреди волны заканчивает забег, а не вешает его', async () => {
+    // D269. До этой ветки отказ волны доходил до `void run.ready()` точки входа и проглатывался
+    // там молча: забег оставался в состоянии `wave` НАВСЕГДА — против D259, на котором стоит
+    // критерий дня, и молчаливым висом спека T-0.6.6, который ждёт конечного состояния.
+    const h = harness();
+    const failed = h.machine.ready().then(
+      () => 'доиграна',
+      (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),
+    );
+    await until(() => h.sim.started.length > 0);
+    expect(h.machine.model.state, 'волна началась').toBe('wave');
+
+    h.sim.failWave('stepWave: воркер упал');
+
+    expect(await failed, 'отказ не проглочен — он летит вызывающему дальше').toBe('stepWave: воркер упал');
+    expect(h.machine.model.state, 'забег доигран до конечного состояния (D259, D269)').toBe('defeat');
+    expect(h.machine.model.coreHp, 'ядро обнулено — третьего конечного состояния у прототипа нет').toBe(0);
+    expect(h.store.get().run?.state, 'конечное состояние поднято в стор').toBe('defeat');
+  });
+
+  it('поколение чужого отчёта не отдаёт ни состав, ни карты', () => {
+    // Третий случай, которого не знала ни одна проверка: забег стоит в `report`, но СВОЕГО
+    // поколения этот отчёт не заказывал — `startEvolution` возвращается молча, когда конвейер занят
+    // прошлым. Досчитавшее чужое поколение приходит состоянием `report` и до этой правки бралось
+    // целиком: состав волны, собранный на ДРУГОЙ номер, плюс карты этого поколения.
+    //
+    // Цена — столп P-B и свойство §17.9 «геном из карты всегда есть в `WaveSpec.groups`»: карта
+    // обещает группу волны (§8.11 шаг 1, D26), и карты одного поколения при составе другого
+    // показывают игроку врага, которого в бою не будет.
+    const h = harness();
+    const report: RunModel = { ...h.machine.model, state: 'report', wave: 7, evolving: true };
+
+    // Чужое: собрано на волну 5, пока забег стоит в отчёте седьмой.
+    const foreign = evolvedEvent(5) as Extract<RunEvent, { type: 'evolved' }>;
+    const after = transition(report, foreign, content.tuning);
+
+    expect(after.state, 'чужое поколение отчёт не отпускает').toBe('report');
+    expect(after.waveSpec, 'состав чужой волны не берётся').toBe(report.waveSpec);
+    expect(after.cards, 'и карты чужого поколения тоже: они ездят вместе с составом').toBe(report.cards);
+    // А популяция, центроиды и память забега усвоены: §8.12 велит принять досчитанное поколение.
+    expect(after.population, 'популяция усвоена').toBe(foreign.population);
+    expect(after.generation, 'номер поколения усвоен').toBe(foreign.population.generation);
+    expect(after.evolving, 'флаг снят приходом поколения (§4.4)').toBe(false);
+
+    // Своё — берётся целиком, иначе охрана заперла бы забег насовсем.
+    const own = evolvedEvent(report.wave + 1) as Extract<RunEvent, { type: 'evolved' }>;
+    const moved = transition(report, own, content.tuning);
+    expect(moved.state, 'своё поколение отпускает отчёт').toBe('build');
+    expect(moved.waveSpec, 'состав своей волны взят').toBe(own.waveSpec);
+    expect(moved.cards, 'и карты вместе с ним').toBe(own.cards);
   });
 
   it('снимок забега в сторе идёт за моделью на КАЖДОЙ фазе, а не только в build', async () => {
@@ -1243,8 +1303,8 @@ describe('T-0.6.4 · автомат забега', () => {
 });
 
 /** Событие «поколение пришло» из образца — одно на все проверки таблицы переходов. */
-function evolvedEvent(): RunEvent {
-  const evolved = sampleEvolved();
+function evolvedEvent(wave?: number): RunEvent {
+  const evolved = sampleEvolved(wave);
   return {
     type: 'evolved',
     population: evolved.population,
