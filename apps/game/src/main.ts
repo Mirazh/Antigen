@@ -45,6 +45,7 @@ import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
 import type { FrameStats, FrameTicker } from './render/frame-stats';
 import { startFrameStats } from './render/frame-stats';
+import { fpsRequested, mountFpsOverlay } from './render/fps-overlay';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import { createPlayback } from './render/playback';
@@ -568,6 +569,12 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // `build` с поднятым флагом (§8.12), и кадры, которые эволюция делит с игроком, — как раз те,
   // ради которых счётчик заведён.
   const frameStats = startFrameStats(render.app);
+
+  // Экранный счётчик кадров — только по `?fps=1` и только разработчику: вайрфрейм §14.2 его не
+  // содержит, в ссылке тестеру параметра нет. Счётчик окна эволюции выше меряет ДРУГОЕ — 100–300 мс
+  // между волнами, — и по нему о плавности боя судить нельзя.
+  if (fpsRequested(location.search)) mountFpsOverlay(render.app, app);
+
   store.subscribe((state) => {
     if (state.run !== null) frameStats.markEvolving(state.run.evolving);
   });
