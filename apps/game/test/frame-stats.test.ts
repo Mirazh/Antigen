@@ -33,6 +33,10 @@ function tickerStub(): { host: TickerHost; frame(deltaMS: number): void } {
         add(fn: (ticker: { deltaMS: number }) => void): void {
           callbacks.push(fn);
         },
+        remove(fn: (ticker: { deltaMS: number }) => void): void {
+          const at = callbacks.indexOf(fn);
+          if (at >= 0) callbacks.splice(at, 1);
+        },
       },
     },
     frame(deltaMS: number): void {

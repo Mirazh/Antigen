@@ -1132,6 +1132,37 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(() => measureMsPerRun(1000, 0)).toThrow();
   });
 
+  it('сбой разбора роняет ожидания и объявляется наблюдателю, а не уходит в никуда', async () => {
+    // `onmessage` зовёт среда, и его исключение не ловит никто. Диспетчер на другом конце канала
+    // устроен наоборот: он превращает свой сбой в сообщение `error` §17.7. У клиента этой
+    // симметрии не было — бросок разбора оставлял бы промиси волны и поколения висеть навсегда,
+    // а забег стоять в фазе, из которой его никто не выпустит.
+    const channel = new MessageChannel();
+    const worker = fakeWorker(channel.port2);
+    const client = createClient(channel.port1);
+    const seen: string[] = [];
+    client.onError((message) => seen.push(message));
+    client.init(raw, content.contentHash);
+
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const stepping = client.stepWave(1, []).then(
+      () => 'закрыт',
+      (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),
+    );
+    await worker.wait(2);
+
+    // Итог волны, чей хвост НЕ кончается записью `WAVE_END`: разбор бросает, потому что конец
+    // волны пишет ядро (D251), и клиент отказывается склеивать журнал из такого хвоста.
+    // Отправка мимо `worker.reply`: `transfers` собрал бы буферы настоящего итога, а здесь важен
+    // ровно испорченный хвост — и он до этих буферов не доходит.
+    channel.port2.postMessage({ type: 'waveResult', result: { events: new Int32Array(EVENT_STRIDE) } });
+
+    const outcome = await stepping;
+    expect(outcome, 'ожидание шага отклонено, а не брошено висеть').not.toBe('закрыт');
+    expect(seen.length, 'сбой разбора объявлен наблюдателю').toBe(1);
+    expect(seen[0]).toMatch(/receive:/);
+  });
+
   it('Шаг волны разрешается только своим ответом, а не любым пришедшим сообщением', async () => {
     const channel = new MessageChannel();
     const worker = fakeWorker(channel.port2);

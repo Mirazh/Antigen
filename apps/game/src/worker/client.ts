@@ -212,7 +212,18 @@ class PortClient implements CoreClient {
 
   constructor(private readonly port: MessageEndpoint) {
     port.onmessage = (event: MessageEvent): void => {
-      this.receive(event.data as FromWorker);
+      // Разбор обёрнут, и это не перестраховка: диспетчер на другом конце канала устроен так же —
+      // он превращает свой сбой в сообщение `error` (§17.7), — а здесь бросок уходил В НИКУДА.
+      // `onmessage` зовёт среда, и его исключение не ловит никто: промиси волны и поколения
+      // оставались бы висеть навсегда, а забег — стоять в фазе, из которой его никто не выпустит.
+      // Сбой разбора поэтому роняет то, что в полёте, тем же путём, что и сообщение `error`.
+      try {
+        this.receive(event.data as FromWorker);
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        this.errorCb?.(`receive: ${message}`);
+        this.acceptError(failure instanceof Error ? failure : new Error(message));
+      }
     };
   }
 

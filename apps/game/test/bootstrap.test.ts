@@ -786,13 +786,35 @@ describe('точка входа', () => {
     expect(stats?.frames, 'кадры окна фоновой эволюции посчитаны').toBe(2);
     expect(stats?.worstMs, 'самый долгий кадр окна измерен').toBe(20);
 
+    // Промах дедлайна выпускает забег в `build` с ПОДНЯТЫМ флагом (§8.12) — и это единственный
+    // случай, который отличает окно от состояния `report`. Без него подсадка «мерить по состоянию»
+    // проходит весь пакет зелёной: во всех прочих снимках флаг и состояние совпадают, а кадры,
+    // которые эволюция делит с игроком, — как раз те, ради которых счётчик и заведён.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build', evolving: true } });
+    });
+    ticker.frame(30);
+    expect(stats?.frames, 'счёт идёт по флагу, а не по состоянию отчёта').toBe(3);
+    expect(stats?.worstMs, 'и худший кадр обновился в том же окне').toBe(30);
+
     // Поколение пришло, окно закрылось: накопленное цело, новые кадры в сводку не идут.
     await act(async () => {
       store.set({ run: { ...run.model, state: 'build', evolving: false } });
     });
     ticker.frame(50);
-    expect(stats?.frames, 'после окна счёт стоит').toBe(2);
-    expect(stats?.worstMs, 'кадр вне окна в сводку не попал').toBe(20);
+    expect(stats?.frames, 'после окна счёт стоит').toBe(3);
+    expect(stats?.worstMs, 'кадр вне окна в сводку не попал').toBe(30);
+
+    // Свидетельство (3) критерия дня: хук печатает число ПОСЧИТАННЫХ поколений, а не номер
+    // текущего. Сдвиг на единицу сделал бы зелёной сборку, где эволюция не считала ни разу.
+    await act(async () => {
+      store.set({ run: { ...run.model, generation: 7 } });
+    });
+    expect(window.__antigen?.run?.generations, 'поколений посчитано на одно меньше номера').toBe(6);
+    await act(async () => {
+      store.set({ run: { ...run.model, generation: 1 } });
+    });
+    expect(window.__antigen?.run?.generations, 'у стартовой популяции посчитано ноль').toBe(0);
 
     vi.unstubAllGlobals();
   });

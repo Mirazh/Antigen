@@ -33,7 +33,6 @@ import { applyBuildAction, loadContent } from '@antigen/core';
 import { Container, Graphics } from 'pixi.js';
 // Тикер — типом: волну ведёт кадр приложения (§17.8, D109), и его длина приходит сюда полем
 // `deltaMS`. Своих часов у страницы нет ни одних.
-import type { Ticker } from 'pixi.js';
 
 // Объявление хука оснастки — ТИПОМ и только типом. Модуль страницы сверки публикует свой
 // `window.__antigen` прямо на загрузке, и значимый импорт отсюда утащил бы в бандл игры и вторую
@@ -44,7 +43,7 @@ import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
-import type { FrameStats } from './render/frame-stats';
+import type { FrameStats, FrameTicker } from './render/frame-stats';
 import { startFrameStats } from './render/frame-stats';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
@@ -309,10 +308,15 @@ function drawStatics(
  * @param layers слои сцены: с них снимается число живых видов
  * @param trace следы представления забега — общий на весь забег
  */
-function advanceOnFrames(ticker: Ticker, loop: WaveLoop, layers: RenderApp, trace: RunRenderTrace): Promise<void> {
+export function advanceOnFrames(
+  ticker: FrameTicker,
+  loop: WaveLoop,
+  layers: FrameLayers,
+  trace: RunRenderTrace,
+): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let stepping = false;
-    const onFrame = (frame: Ticker): void => {
+    const onFrame = (frame: { deltaMS: number }): void => {
       const live = layers.creatures.children.length;
       if (live > trace.peakViews) trace.peakViews = live;
       if (stepping) return;
@@ -334,6 +338,18 @@ function advanceOnFrames(ticker: Ticker, loop: WaveLoop, layers: RenderApp, trac
     };
     ticker.add(onFrame);
   });
+}
+
+/**
+ * Что кадровый цикл читает у сцены: только слой существ, и только его длину.
+ *
+ * Структурный срез, а не `RenderApp`: цикл проверяется тестом, а поднять настоящее приложение Pixi
+ * под jsdom нельзя («CanvasRenderer is not yet implemented») — тот же шов, что у `RenderHost` и
+ * `TickerHost`.
+ */
+export interface FrameLayers {
+  /** Слой `creatures` сцены: число его детей и есть след представления (§17.8, T-0.6.6). */
+  readonly creatures: { readonly children: readonly unknown[] };
 }
 
 /**
