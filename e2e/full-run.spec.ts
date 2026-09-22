@@ -112,6 +112,8 @@ interface RunView {
   evolving: boolean;
   /** Завершённых поколений конвейера (§8.2). */
   generations: number;
+  /** Промахов дедлайна эволюции за забег (§8.12): на столько законно отстаёт счёт поколений. */
+  missedDeadlines: number;
   /** Чем считается ядро: `worker` или `fallback` (T-0.6.3). */
   mode: string;
   /** Сообщения `error` протокола §17.7, которые страница видела за забег. */
@@ -226,6 +228,7 @@ test('Полный забег доигрывается до конечного �
         state: run.state,
         evolving: run.evolving,
         generations: run.generations,
+        missedDeadlines: run.missedDeadlines,
         mode: run.mode,
         errors: run.errors,
         peakViews: run.render.peakViews,
@@ -335,7 +338,7 @@ test('Полный забег доигрывается до конечного �
   mkdirSync(reportsDir, { recursive: true });
   writeFileSync(
     `${reportsDir}full-run-frames.json`,
-    `${JSON.stringify({ seed: RUN_SEED_HEX, state: final.state, wave: final.wave, generations: final.generations, mode: final.mode, errors: final.errors, peakViews: final.peakViews, frameStats: frames }, null, 2)}\n`,
+    `${JSON.stringify({ seed: RUN_SEED_HEX, state: final.state, wave: final.wave, generations: final.generations, missedDeadlines: final.missedDeadlines, mode: final.mode, errors: final.errors, peakViews: final.peakViews, frameStats: frames }, null, 2)}\n`,
   );
 
   // Забег дошёл до конца: `victory` или `defeat` — по D259 не обязательно до пятнадцатой волны.
@@ -349,7 +352,23 @@ test('Полный забег доигрывается до конечного �
   // независимые величины, а не поле само с собой.
   const reports = final.state === 'defeat' ? played - 1 : played;
   expect(reports, 'волн, за которыми шёл отчёт').toBeGreaterThan(0);
-  expect(final.generations, 'завершённых поколений против числа отчётов').toBe(reports);
+  // Точное равенство здесь — не «строже», а неверно: отчёт, отпущенный дедлайном (§8.12),
+  // поколения НЕ применяет, оно приходит позже и уже в `build`, — и промах на ПОСЛЕДНЕМ отчёте
+  // забега законно оставляет одно поколение недосчитанным. Собственный тест дня
+  // (`run-machine.test.ts`, «последний отчёт, отпущенный дедлайном, тоже даёт victory») эту ветвь
+  // объявляет законной. Сегодня она не стреляет только из-за запаса производительности: поколение
+  // считается за ~319 мс при дедлайне 5000 мс, — то есть точное равенство держалось на запасе, а
+  // не на правиле. Поэтому оно требуется там, где промахов не было, и ослабляется ровно на число
+  // промахов там, где были: слабее «≥ reports − 1» и сильнее любого неравенства без числа.
+  if (final.missedDeadlines === 0) {
+    expect(final.generations, 'без промахов дедлайна — поколение за каждым отчётом').toBe(reports);
+  } else {
+    expect(final.generations, 'поколений и промахов вместе — не меньше числа отчётов').toBeGreaterThanOrEqual(
+      reports - final.missedDeadlines,
+    );
+    expect(final.generations, 'поколений не больше, чем отчётов').toBeLessThanOrEqual(reports);
+    expect(final.generations, 'эволюция считала').toBeGreaterThan(0);
+  }
 
   // Свидетельство 4, вторая половина: окно замера открывалось и кадры в нём были. Вместе с нулём
   // до первой волны это две величины, а не одна: окно, открытое не там, краснеет одной из них.

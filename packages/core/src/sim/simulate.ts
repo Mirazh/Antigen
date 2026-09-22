@@ -109,6 +109,7 @@ export interface WaveResult {
  * @param wave состав волны
  * @param seed сид волны (`rng.sim = sfc32(seed)` через `splitmix32`, D174)
  * @param actions действия игрока по тикам, отсортированные по возрастанию `t`
+ * @param coreHp перенесённый остаток HP ядра или `undefined` — волна берёт полное `run.coreHp` (D276)
  */
 export function simulateWave(
   content: ContentIndex,
@@ -116,8 +117,9 @@ export function simulateWave(
   wave: WaveSpec,
   seed: number,
   actions: Action[] = [],
+  coreHp?: number,
 ): WaveResult {
-  return simulateWaveOnStream(content, layout, wave, seedStream(seed), actions);
+  return simulateWaveOnStream(content, layout, wave, seedStream(seed), actions, coreHp);
 }
 
 /**
@@ -142,7 +144,15 @@ export function simulateWave(
  * Буфер `due` один на всю волну (`length = 0` вместо нового массива): §17.2 запрещает аллокации в
  * тике, а `stepWave` фильтрует действия по `t` ещё раз и за пределы вызова ссылку не сохраняет.
  *
+ * **Остаток HP ядра приходит сюда тем же необязательным аргументом, что и в `startWave`** (D276).
+ * Поле входит в потиковый `hashState` (§17.4), поэтому вход у волны обязан быть один и тот же с
+ * обеих сторон: бой начинает её через `startWave(..., coreHp)`, реплей и лаборатория — через этот
+ * вызов, и без аргумента волна, начатая с остатка, воспроизводилась бы с полного значения. В фазе 0
+ * расхождение невидимо (`run.coreHpRestore: true`), и ровно поэтому оно записано решением, а не
+ * оставлено на день реплеев: ловится оно только сверкой хэшей, то есть уже после сохранения файла.
+ *
  * @param rng поток прогона `rng.sim`, возможно уже сдвинутый розыгрышами входов (D207)
+ * @param coreHp перенесённый остаток HP ядра или `undefined` — полное `run.coreHp` биома (D276)
  */
 export function simulateWaveOnStream(
   content: ContentIndex,
@@ -150,6 +160,7 @@ export function simulateWaveOnStream(
   wave: WaveSpec,
   rng: Sfc32,
   actions: Action[] = [],
+  coreHp?: number,
 ): WaveResult {
   // Волна без групп: `alive = 0` и `pendingGroups = 0` уже на первом обороте, то есть ноль тиков,
   // журнал без `WAVE_START` (его пишет тик 0, решение дня 2 №28) и телеметрия без единой записи, у
@@ -159,7 +170,7 @@ export function simulateWaveOnStream(
   if (wave.groups.length === 0) throw new Error('simulateWave: волна без групп — журнал остался бы без WAVE_START');
   assertSortedByTick(actions);
 
-  const state = startWaveOnStream(content, layout, wave, rng);
+  const state = startWaveOnStream(content, layout, wave, rng, coreHp);
   const due: Action[] = [];
   let cursor = 0;
 

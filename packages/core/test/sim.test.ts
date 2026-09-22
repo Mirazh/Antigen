@@ -1710,6 +1710,30 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     expect(even.spawnedBiomass).toBe(240);
   });
 
+  it('simulateWave принимает перенесённое HP ядра тем же аргументом, что и startWave (D276)', () => {
+    // `coreHp` входит в потиковый `hashState` (§17.4), поэтому у волны обязан быть ОДИН вход с
+    // обеих сторон: бой начинает её через `startWave(..., coreHp)`, реплей и лаборатория — через
+    // `simulateWave`. Без аргумента волна, начатая с остатка, воспроизводилась бы с полного
+    // значения, и бой разошёлся бы с реплеем хэшем — тот самый класс дефекта, который D267 закрыл
+    // с другого конца. В фазе 0 он невидим: `run.coreHpRestore: true`.
+    // Остаток берётся от ручки, а не числом: литерал разошёлся бы с `run.coreHp` первой же
+    // калибровкой, и волна перестала бы доносить урон до ядра молча (§18.5).
+    const carriedHp = Math.trunc(testContent.tuning.run.coreHp / 2);
+    const full = simulateWave(testContent, testLayout(), testWaveSpec(), SEED);
+    const carried = simulateWave(testContent, testLayout(), testWaveSpec(), SEED, [], carriedHp);
+
+    // Остаток доехал: волна с половиной HP ядра кончается другим состоянием, то есть другим хэшем.
+    expect(carried.hash, 'перенесённый остаток меняет состояние конца волны').not.toBe(full.hash);
+    // И фикстура не врёт сама себе: волна обязана до ядра ДОЙТИ, иначе разошлись бы не хэши, а
+    // ничего — при нулевой утечке остаток HP на состояние не влияет вовсе.
+    expect(full.coreDamage, 'фикстура доносит урон до ядра').toBeGreaterThan(0);
+
+    // Отсутствие аргумента и полное `run.coreHp` — одно и то же (D213: умолчания у поля нет, есть
+    // отсутствие поля). Без этой половины проверка зелена и на аргументе, который ядро игнорирует.
+    const explicit = simulateWave(testContent, testLayout(), testWaveSpec(), SEED, [], testContent.tuning.run.coreHp);
+    expect(explicit.hash, 'полное HP явным аргументом равно его отсутствию').toBe(full.hash);
+  });
+
   it('WaveResult.coreDamage считается по HP ядра, а не по утёкшей биомассе', () => {
     // Штатный делитель утечки — единица (D22), и при нём `coreDamage` и `leakedBiomass` численно
     // СОВПАДАЮТ: оба равны 60. Сверка с числом такое совпадение не различает вовсе, а совпадение —

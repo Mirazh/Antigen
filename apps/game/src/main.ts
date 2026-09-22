@@ -425,12 +425,15 @@ export function watchCoreErrors(clients: CoreClients, record: (message: string) 
  *
  * @param model снимок забега из стора (T-0.6.4)
  */
-function hookRunView(model: RunModel): Pick<AntigenRunHook, 'wave' | 'state' | 'evolving' | 'generations' | 'mode'> {
+function hookRunView(
+  model: RunModel,
+): Pick<AntigenRunHook, 'wave' | 'state' | 'evolving' | 'generations' | 'missedDeadlines' | 'mode'> {
   return {
     wave: model.wave,
     state: model.state,
     evolving: model.evolving,
     generations: model.generation - 1,
+    missedDeadlines: model.missedDeadlines,
     mode: model.mode,
   };
 }
