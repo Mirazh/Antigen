@@ -63,6 +63,7 @@ interface HudRefs {
   seed: RefObject<HTMLElement | null>;
   /** «⟳ Штамм готовится…» — строка отчёта §14.2. Пуста вне `report`. */
   ready: RefObject<HTMLButtonElement | null>;
+  outcome: RefObject<HTMLElement | null>;
   strain: RefObject<HTMLElement | null>;
   /** «[ Дальше ]» — кнопка той же строки. */
   next: RefObject<HTMLButtonElement | null>;
@@ -104,6 +105,7 @@ export function mountHud(root: HTMLElement, deps: HudDeps): () => void {
     core: createRef<HTMLElement>(),
     seed: createRef<HTMLElement>(),
     ready: createRef<HTMLButtonElement>(),
+    outcome: createRef<HTMLElement>(),
     strain: createRef<HTMLElement>(),
     next: createRef<HTMLButtonElement>(),
   };
@@ -168,6 +170,12 @@ export function renderHud(model: RunModel, atp: number): void {
   readyButton.textContent = t('ui.button.ready');
   readyButton.disabled = model.state !== 'build';
 
+  // Конец забега — строкой нижней полосы (D270). Экрана итогов в фазе 0 нет (D261), и до этой
+  // строки в `victory` и `defeat` на экране менялись только «Ядро 0» и погасшая «Готов»: игрок не
+  // понимал ни что забег кончился, ни почему. Обе строки транскрибированы из §14.2, куда D270 их и
+  // дописал: сочинить их в обход вайрфрейма запрещает D256.
+  node(refs.outcome).textContent = outcomeText(model, mounted.waves);
+
   const preparing = model.state === 'report';
   node(refs.strain).textContent = preparing ? t('ui.report.strain_pending') : '';
 
@@ -215,6 +223,7 @@ function Hud(props: { refs: HudRefs }): ReactElement {
          * нажатие молча не доходило бы до забега, и волну снова нельзя было бы начать мышью.
          */}
         <button type="button" className="hud__ready" data-hud="ready" ref={refs.ready} disabled />
+        <span className="hud__value hud__outcome" data-hud="outcome" ref={refs.outcome} />
         <span className="hud__value" data-hud="strain" ref={refs.strain} />
         {/*
          * «Дальше» заперта ВСЕГДА, и обработчика у неё нет — ни то, ни другое не забытая проводка.
@@ -229,6 +238,21 @@ function Hud(props: { refs: HudRefs }): ReactElement {
       </div>
     </>
   );
+}
+
+/**
+ * Строка конца забега — §14.2, нижняя полоса (D270).
+ *
+ * Пустая во всех фазах, кроме конечных: забег, который ещё идёт, итога не имеет, а строка, висящая
+ * с начала, обесценила бы ту единственную, ради которой она и заведена.
+ *
+ * @param model снимок забега
+ * @param waves сколько волн в забеге
+ */
+function outcomeText(model: Readonly<RunModel>, waves: number): string {
+  if (model.state === 'defeat') return t('ui.hud.defeat', { wave: model.wave, waves });
+  if (model.state === 'victory') return t('ui.hud.victory', { waves });
+  return '';
 }
 
 /**

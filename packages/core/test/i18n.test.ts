@@ -108,6 +108,8 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'ui.hud.generation': ['generation'],
   'ui.hud.core': ['hp'],
   'ui.hud.seed': ['seed'],
+  'ui.hud.defeat': ['wave', 'waves'],
+  'ui.hud.victory': ['waves'],
 };
 
 /** Ключ строки шаблона по его id из `TEMPLATE_IDS`. */

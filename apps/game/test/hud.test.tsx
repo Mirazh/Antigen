@@ -389,6 +389,7 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
       'core',
       'seed',
       'ready',
+      'outcome',
       'strain',
       'next',
     ]);
@@ -427,6 +428,31 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     setLocale('en', { ...en, 'ui.hud.seed': 'seed={seed}' });
     renderHud(model, SAMPLE_ATP);
     expect(hudText('seed'), 'запись сида пришла из словаря, а не собрана в коде').toBe('seed=0A7F19C2');
+  });
+
+  it('конец забега объявлен строкой нижней полосы, и только в конечных фазах', () => {
+    // D270. До этой строки в `victory` и `defeat` на экране менялись только «Ядро 0» и погасшая
+    // «Готов»: экрана итогов в фазе 0 нет (D261), карты исчезают, поле замирает — и плейтестер дня
+    // 7 не понимал ни что забег кончился, ни почему.
+    mount();
+    const waves = content.tuning.run.waves;
+    const outcome = (): string => hudText('outcome');
+
+    for (const state of ['build', 'wave', 'report'] as const) {
+      renderHud(runModel({ state }), SAMPLE_ATP);
+      expect(outcome(), `фаза ${state}: идущий забег итога не имеет`).toBe('');
+    }
+
+    // Поражение называет ВОЛНУ, на которой пало ядро: «Ядро пало на волне 12 из 15» §14.2.
+    renderHud(runModel({ state: 'defeat', wave: 12 }), SAMPLE_ATP);
+    expect(outcome()).toBe(t('ui.hud.defeat', { wave: 12, waves }));
+    expect(outcome(), 'номер волны в строке настоящий').toContain('12');
+
+    renderHud(runModel({ state: 'victory', wave: waves }), SAMPLE_ATP);
+    expect(outcome()).toBe(t('ui.hud.victory', { waves }));
+    // Обе строки — из словаря, а не из исходника: §14.6 и D252 запрещают собирать их в коде.
+    expect(ru['ui.hud.defeat'], 'подпись поражения — шаблон §14.2').toContain('{wave}');
+    expect(ru['ui.hud.victory'], 'подпись победы — шаблон §14.2').toContain('{waves}');
   });
 
   it('карта печатает блок ЧЕМ ОТВЕТИТЬ: доступную контрмеру с ценой, недоступную — причиной', async () => {

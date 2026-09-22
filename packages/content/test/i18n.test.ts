@@ -144,6 +144,8 @@ const UI_KEYS: readonly string[] = [
   'ui.hud.generation',
   'ui.hud.core',
   'ui.hud.seed',
+  'ui.hud.defeat',
+  'ui.hud.victory',
   // §14.2, нижняя строка вайрфрейма `wave_report`: «⟳ Штамм готовится…». Сам экран отчёта остаётся
   // фазе 1 (D261), а эта строка — то единственное, что день 6 из него берёт.
   'ui.report.strain_pending',

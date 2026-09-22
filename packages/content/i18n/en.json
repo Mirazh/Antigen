@@ -114,6 +114,8 @@
   "ui.hud.generation": "Generation {generation}",
   "ui.hud.core": "Core {hp}",
   "ui.hud.seed": "#{seed}",
+  "ui.hud.defeat": "The core fell on wave {wave} of {waves}",
+  "ui.hud.victory": "Run complete: {waves} of {waves} waves",
   "ui.report.strain_pending": "⟳ Strain is preparing…",
   "ui.toast.build_phase_only": "Build phase only"
 }
