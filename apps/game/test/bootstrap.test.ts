@@ -544,6 +544,71 @@ describe('точка входа', () => {
     vi.unstubAllGlobals();
   });
 
+  it('тост отказа гаснет через полторы секунды §14.2, и новый отказ берёт свой срок', async () => {
+    // На плейтесте «Путь перекрыт» провисел двенадцать волн: снимало отказ только успешное
+    // действие или выбор башни в магазине, а §14.2 даёт ему полторы секунды. День 6 положил над
+    // той же точкой экрана заголовки «МАГАЗИН» и «ПРЕВЬЮ МУТАЦИЙ», и чёрный текст лёг прямо на них.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const content = diskContent();
+    const biome = pickBiome(content.biomes);
+    let wiring: BootstrapWiring | undefined;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        await bootstrap({
+          createRender: (): Promise<RenderApp> =>
+            Promise.resolve({
+              app: tickerStub(),
+              field: new Container(),
+              resize: (): void => {},
+            } as unknown as RenderApp),
+          onWired: (w: BootstrapWiring): void => {
+            wiring = w;
+          },
+        });
+      });
+      const { store, dispatch } = wiring as BootstrapWiring;
+      const wall = firstWallCell(biome);
+      // Число взято из §14.2 («отказ — красная подсветка разорванного пути 1,5 с и тост «Путь
+      // перекрыт»»), а НЕ импортировано из `main.ts`: общая константа двигалась бы вместе с кодом,
+      // и подсадка «срок в ноль» осталась бы зелёной.
+      const REFUSAL_MS = 1500;
+
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+      });
+      expect(store.get().refusal, 'отказ показан').toBe('ui.build.path_blocked');
+
+      // За миг до срока тост ещё стоит: без этой половины проверка зелена и на таймере в ноль
+      // миллисекунд, то есть на тосте, которого игрок не успевает прочитать.
+      await act(async () => {
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+      });
+      expect(store.get().refusal, 'до срока §14.2 тост стоит').toBe('ui.build.path_blocked');
+
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(store.get().refusal, 'на сроке §14.2 тост снят').toBeNull();
+
+      // Второй отказ берёт СВОЙ срок, а не доживает чужой: таймер перезаводится, иначе два
+      // одинаковых отказа подряд гасли бы по часам первого.
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+      });
+      expect(store.get().refusal, 'новый отказ отсчитывает полторы секунды заново').toBe('ui.build.path_blocked');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('вне фазы строительства расстановка заморожена: отказ тостом, остаток цел, магазин заперт', async () => {
     // «Готов» замораживает расстановку — столп P-A и контракт T-0.6.4. Без охраны расстановка
     // расходится НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией, поэтому построенная

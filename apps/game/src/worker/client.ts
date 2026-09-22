@@ -59,7 +59,7 @@ export type EvolveRequest = Omit<EvolveMsg, 'type'>;
 /** Итог поколения — сообщение `evolved` без дискриминанта; `stats` уже с замером обёртки (§8.12). */
 export type EvolvedResult = Omit<EvolvedMsg, 'type'>;
 
-/** Ход оценки: сколько прогонов позади из скольких (§17.7). Шлёт их T-0.6.3, до неё их нет. */
+/** Ход оценки: сколько прогонов позади из скольких (§17.7); шлёт их диспетчер каждый 16-й прогон в обоих режимах. */
 export type ProgressHandler = (done: number, total: number) => void;
 
 /**

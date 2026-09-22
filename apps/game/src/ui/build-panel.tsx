@@ -46,6 +46,9 @@ import { renderCards } from './cards';
 /** Слой 5 §14.3: уведомления живут над всем остальным и кликов не ловят. */
 const TOAST_SELECTOR = '#toast';
 
+/** `UiState.hoverCell`, когда курсор вне поля: плоских индексов клеток отрицательных не бывает (C3). */
+const NO_CELL = -1;
+
 /**
  * Прозрачность призрака постройки: силуэт под курсором обязан читаться как намерение, а не как уже
  * стоящая башня.
@@ -209,7 +212,7 @@ function attachFieldInput(deps: BuildPanelDeps, biome: BiomeData): () => void {
     const local = field.toLocal(e.global);
     const x = Math.floor(local.x / CELL_PX);
     const y = Math.floor(local.y / CELL_PX);
-    if (x < 0 || y < 0 || x >= biome.width || y >= biome.height) return -1;
+    if (x < 0 || y < 0 || x >= biome.width || y >= biome.height) return NO_CELL;
     return y * biome.width + x;
   };
 
@@ -232,12 +235,26 @@ function attachFieldInput(deps: BuildPanelDeps, biome: BiomeData): () => void {
     deps.dispatch({ type: 'build', tower: tower.id, cell });
   };
 
+  /**
+   * Курсор ушёл с поля — клетки под ним больше нет, и −1 говорит об этом обеим ветвям (D257).
+   *
+   * Без этой подписки `hoverCell` остаётся на последней клетке НАВСЕГДА: `pointermove` за пределами
+   * `hitArea` не приходит вовсе, потому что прямоугольник биома — и есть вся область наведения.
+   * Силуэт башни при этом продолжает стоять на поле, пока игрок читает карты или жмёт кнопки, а
+   * строка «ВЫБРАНО: Макрофаг (15,8)» называет клетку, из которой курсор давно ушёл.
+   */
+  const onLeave = (): void => {
+    if (deps.store.get().hoverCell !== NO_CELL) deps.store.set({ hoverCell: NO_CELL });
+  };
+
   field.on('pointermove', onMove);
   field.on('pointertap', onTap);
+  field.on('pointerleave', onLeave);
 
   return (): void => {
     field.off('pointermove', onMove);
     field.off('pointertap', onTap);
+    field.off('pointerleave', onLeave);
   };
 }
 

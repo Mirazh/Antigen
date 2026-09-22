@@ -239,6 +239,17 @@ export interface BootstrapWiring {
  */
 const BUILD_PHASE_ONLY = 'ui.toast.build_phase_only';
 
+/**
+ * Сколько живёт тост отказа, мс. Число не выдумано и не настраивается: §14.2 пишет «отказ — красная
+ * подсветка разорванного пути 1,5 с и тост «Путь перекрыт»», и вайрфрейм фазы строительства
+ * повторяет ту же полторы секунды. Ручки с таким смыслом нет ни в `tuning.json`, ни в перечне
+ * §18.5, — это число интерфейса, а не игры, и живёт оно там же, где читается.
+ *
+ * Без срока тост не гас вовсе: снимал его только успешное действие или выбор башни в магазине, и на
+ * плейтесте «Путь перекрыт» простоял двенадцать волн поверх заголовков панели.
+ */
+const REFUSAL_MS = 1500;
+
 /** Настоящая среда: `createRenderApp` из `render/app.ts`. Умолчание параметра `bootstrap`. */
 export const DEFAULT_BOOTSTRAP_HOST: BootstrapHost = {
   createRender: createRenderApp,
@@ -582,6 +593,25 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     playWave: playWaveWith(render, pal, renderTrace),
   });
 
+  // Срок жизни тоста §14.2 держится здесь, в воронке, а не в самом тосте: ключ отказа кладёт в стор
+  // `dispatch`, и только он знает, что отказ НОВЫЙ. Реакт-эффект по значению ключа этого не знает —
+  // два одинаковых отказа подряд дают ему один и тот же пропс, и второй тост гас бы по таймеру
+  // первого.
+  let refusalTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearRefusal = (): void => {
+    if (refusalTimer !== null) clearTimeout(refusalTimer);
+    refusalTimer = null;
+  };
+  const refuse = (reason: string | null): void => {
+    clearRefusal();
+    store.set({ refusal: reason });
+    if (reason === null) return;
+    refusalTimer = setTimeout(() => {
+      refusalTimer = null;
+      store.set({ refusal: null });
+    }, REFUSAL_MS);
+  };
+
   const dispatch = (a: BuildAction): void => {
     // «Готов» замораживает расстановку (столп P-A, контракт T-0.6.4): с этого момента и волна, и
     // оценка идут против неё. Охрана стоит здесь, а не в панели, потому что `dispatch` — единственная
@@ -592,14 +622,14 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // живой `layout`, и эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
     const phase = store.get().run;
     if (phase !== null && phase.state !== 'build') {
-      store.set({ refusal: BUILD_PHASE_ONLY });
+      refuse(BUILD_PHASE_ONLY);
       return;
     }
     const before = layout.towers.length;
     const verdict = applyBuildAction(content, layout, a);
     if (!verdict.ok) {
       // Ключ, а не текст: строку по нему соберёт `t()` в тосте (§14.6, D252).
-      store.set({ refusal: verdict.reason ?? null });
+      refuse(verdict.reason ?? null);
       return;
     }
     // Цена списывается только за башню, которая действительно встала: ветвь `ready` расстановку не
@@ -610,6 +640,9 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // списывает цену. Двумя `set` подряд между ними появился бы кадр «денег меньше цены, а выбор
     // ещё стоит», и призрак успел бы нарисоваться именно в нём: `redraw` подписан на каждый снимок.
     const kept = affordableTower(store.get().selectedTower, atp, content);
+    // Таймер снимается до снимка, а не после: успешное действие гасит тост само, и оставленный
+    // таймер погасил бы СЛЕДУЮЩИЙ отказ раньше срока.
+    clearRefusal();
     store.set({ refusal: null, atp, selectedTower: kept?.id ?? null });
   };
 
