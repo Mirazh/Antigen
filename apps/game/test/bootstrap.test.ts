@@ -718,14 +718,20 @@ describe('точка входа', () => {
       store.set({ run: report });
     });
     expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
+    // «Дальше» заперта в обеих фазах: действия у неё нет, и живой она не бывает никогда.
     expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+    // А «Готов» — наоборот: в отчёте заперта, в строительстве живая.
+    expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в отчёте «Готов» заперт').toBe(true);
 
-    // И обратно в `build`: строка гаснет, кнопка отпирается.
+    // И обратно в `build`: строка гаснет, «Готов» отпирается.
     await act(async () => {
       store.set({ run: { ...report, state: 'build', evolving: false } });
     });
     expect(hudText('strain')).toBe('');
-    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(false);
+    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в строительстве «Готов» живой').toBe(
+      false,
+    );
 
     window.history.replaceState(null, '', search === '' ? '/' : search);
     vi.unstubAllGlobals();
@@ -860,6 +866,47 @@ describe('точка входа', () => {
       'evolve: конвейер упал',
       'stepWave: волна не начата',
     ]);
+  });
+
+  it('нажатие «Готов» в HUD доходит до забега — провод целиком, а не половина', async () => {
+    // Единственное, ради чего кнопка и заведена. Половина провода — «`mountHud` зовёт `onReady`» —
+    // проверена в hud.test.tsx со своим спаем; вторая, «`onReady` точки входа зовёт `run.ready()`»,
+    // не проверялась ничем: пустое тело обработчика проходило и `typecheck`, и весь набор, и спек
+    // полного забега (он заказывает волны хуком, а по узлу кнопки не кликает ни разу).
+    //
+    // Ждать волну не нужно: `ready()` применяет переход СИНХРОННО, до первого `await`, — значит
+    // состояние `wave` в сторе и есть доказательство того, что нажатие дошло.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store } = wiring as BootstrapWiring;
+    const button = element('#hud [data-hud="ready"]') as HTMLButtonElement;
+    expect(store.get().run?.state, 'забег ждёт игрока в фазе строительства').toBe('build');
+    expect(button.disabled, 'и кнопка живая').toBe(false);
+
+    act(() => {
+      button.click();
+    });
+
+    expect(store.get().run?.state, 'нажатие дошло до забега: волна началась').toBe('wave');
   });
 
   it('импорт точки входа не запускает bootstrap', async () => {

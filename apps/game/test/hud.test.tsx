@@ -518,7 +518,7 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     );
   });
 
-  it('Дальше включается и по evolved, и по дедлайну', () => {
+  it('строка отчёта гаснет и по evolved, и по дедлайну, а Дальше заперта всегда', () => {
     // Отчёт собирается настоящей таблицей переходов §4.4, а не выписывается полем `state`: вместе
     // с состоянием он приносит и поднятый флаг `evolving`, ради которого вся проверка и стоит.
     // Урон ядру ненулевой: на нуле HP не меняется, и вторая отрисовка не отличалась бы от первой.
@@ -566,7 +566,6 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     );
     expect(evolved.state).toBe('build');
     renderHud(evolved, SAMPLE_ATP_SPENT);
-    expect(nextButton().disabled).toBe(false);
     expect(hudText('strain')).toBe('');
 
     // Значения ПЕРЕрисованы, а не написаны однажды. Каждое из четырёх изменилось этим переходом:
@@ -586,8 +585,7 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     expect(missed.state).toBe('build');
     expect(missed.evolving, 'флаг снимается только по `evolved` (§4.4)').toBe(true);
     renderHud(missed, SAMPLE_ATP);
-    expect(nextButton().disabled).toBe(false);
-    // Строка отчёта гаснет по ТОМУ ЖЕ признаку, что и кнопка: реализация, читающая здесь
+    // Строка отчёта гаснет по признаку СОСТОЯНИЯ: реализация, читающая здесь
     // `evolving`, обещала бы готовящийся штамм до конца забега.
     expect(hudText('strain'), 'вышли из report — строка отчёта пуста даже при поднятом evolving').toBe('');
 
@@ -599,7 +597,14 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     for (const state of NOT_REPORT) {
       renderHud(runModel({ state, evolving: true }), SAMPLE_ATP);
       expect(hudText('strain'), `в состоянии ${state} строка отчёта молчит (§14.2)`).toBe('');
-      expect(nextButton().disabled, `в состоянии ${state} «Дальше» отперта (§14.2)`).toBe(false);
+    }
+
+    // «Дальше» заперта во ВСЕХ пяти состояниях: действия у неё нет, а живая кнопка, которая ничего
+    // не делает, — обещание, которого интерфейс не держит. §14.2 рисует её только в `wave_report`,
+    // и только неактивной; самого экрана в фазе 0 нет (D261).
+    for (const state of [...NOT_REPORT, 'report'] as const) {
+      renderHud(runModel({ state, evolving: true }), SAMPLE_ATP);
+      expect(nextButton().disabled, `в состоянии ${state} «Дальше» заперта`).toBe(true);
     }
   });
 });

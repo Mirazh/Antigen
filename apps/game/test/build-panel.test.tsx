@@ -296,7 +296,7 @@ describe('T-0.5.7 · панель строительства', () => {
     setLocale('ru', ru);
   });
 
-  it('отказ кладёт в стор ключ, а текст собирает t()', async () => {
+  it('отказ кладёт в стор ключ, а текст собирает подстановка', async () => {
     const store = createStore<UiState>(freshState());
     const layout = freshLayout();
     const panel = markup();
