@@ -43,6 +43,14 @@ export interface HudDeps {
    * половина «Волна 7/20» приходит из ручек, и второго места, знающего это число, у игры нет.
    */
   waves: number;
+  /**
+   * Кого звать по нажатию «Готов» — единственный выход из фазы строительства (§4.2, §14.2).
+   *
+   * Кнопка «Готов» отличается от соседней «Дальше» именно этим: переход `build → wave` делает
+   * ИГРОК, и канон другого способа не знает, тогда как из `report` забег выходит сам — по `evolved`
+   * или по дедлайну. Поэтому у одной кнопки обработчик есть, а у другой его нет и быть не должно.
+   */
+  onReady(): void;
 }
 
 /** Узлы значений HUD — те самые «`ref`» §14.3: их держит компонент, а пишет в них `renderHud`. */
@@ -54,6 +62,7 @@ interface HudRefs {
   core: RefObject<HTMLElement | null>;
   seed: RefObject<HTMLElement | null>;
   /** «⟳ Штамм готовится…» — строка отчёта §14.2. Пуста вне `report`. */
+  ready: RefObject<HTMLButtonElement | null>;
   strain: RefObject<HTMLElement | null>;
   /** «[ Дальше ]» — кнопка той же строки. */
   next: RefObject<HTMLButtonElement | null>;
@@ -94,6 +103,7 @@ export function mountHud(root: HTMLElement, deps: HudDeps): () => void {
     generation: createRef<HTMLElement>(),
     core: createRef<HTMLElement>(),
     seed: createRef<HTMLElement>(),
+    ready: createRef<HTMLButtonElement>(),
     strain: createRef<HTMLElement>(),
     next: createRef<HTMLButtonElement>(),
   };
@@ -106,7 +116,17 @@ export function mountHud(root: HTMLElement, deps: HudDeps): () => void {
 
   hud = { waves: deps.waves, refs };
 
+  // Нажатие «Готов» — родным слушателем на самом узле, мимо синтетических событий React (см.
+  // комментарий у кнопки). Вешается один раз на монтировании: доступность меняется значением, а
+  // подписка — нет.
+  const ready = refs.ready.current;
+  if (ready === null) {
+    throw new Error('mountHud: узла «Готов» нет после коммита корня — разметка и `refs` разошлись');
+  }
+  ready.addEventListener('click', deps.onReady);
+
   return (): void => {
+    ready.removeEventListener('click', deps.onReady);
     reactRoot.unmount();
     hud = null;
   };
@@ -141,6 +161,13 @@ export function renderHud(model: RunModel, atp: number): void {
   node(refs.core).textContent = t('ui.hud.core', { hp: model.coreHp });
   node(refs.seed).textContent = t('ui.hud.seed', { seed: seedHex(model.masterSeed) });
 
+  // «Готов» доступен ровно в фазе строительства: §4.2 знает один переход `build → wave`, и делает
+  // его игрок. Нажатие вне фазы автомат отвергает охраной `ready()`, но показывать кнопку живой
+  // там, где она ничего не сделает, — обещание, которого интерфейс не держит.
+  const readyButton = node(refs.ready);
+  readyButton.textContent = t('ui.button.ready');
+  readyButton.disabled = model.state !== 'build';
+
   const preparing = model.state === 'report';
   node(refs.strain).textContent = preparing ? t('ui.report.strain_pending') : '';
   const next = node(refs.next);
@@ -171,6 +198,16 @@ function Hud(props: { refs: HudRefs }): ReactElement {
         <span className="hud__value hud__seed" data-hud="seed" ref={refs.seed} />
       </div>
       <div className="hud__bar bar hud__bar--bottom">
+        {/*
+         * «Готов» §14.2 — единственный выход из фазы строительства: переход `build → wave` делает
+         * игрок, а не забег. Обработчик у неё есть, но вешается он НЕ здесь, а `addEventListener`
+         * по `ref` в `mountHud`, — и это не вкус. React не доставляет `onClick` элементу, который
+         * ОН САМ считает запертым, а `disabled` стоит в разметке литералом: доступность кнопки —
+         * значение снимка, и пишет его `renderHud` прямо в DOM, о чём React не знает никогда
+         * (§14.3 в редакции D249: разметка компонентом, значения через `ref`). Синтетическое
+         * нажатие молча не доходило бы до забега, и волну снова нельзя было бы начать мышью.
+         */}
+        <button type="button" className="hud__ready" data-hud="ready" ref={refs.ready} disabled />
         <span className="hud__value" data-hud="strain" ref={refs.strain} />
         {/*
          * Кнопка поднимается неактивной: до первого `renderHud` забег ещё не показан, и обещать

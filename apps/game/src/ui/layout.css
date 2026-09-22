@@ -127,6 +127,7 @@ body {
   white-space: nowrap;
 }
 
+.hud__ready,
 .hud__next {
   font: inherit;
   cursor: pointer;
@@ -134,6 +135,7 @@ body {
 
 /* «(неакт.)» вайрфрейма §14.2: пока штамм готовится, кнопка погашена — тем же способом, что и
  * недоступная башня магазина. */
+.hud__ready:disabled,
 .hud__next:disabled {
   cursor: not-allowed;
   opacity: 0.4;

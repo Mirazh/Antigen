@@ -306,12 +306,16 @@ let unmounts: (() => void)[] = [];
  * 19 печатает «An update to Hud inside a test was not wrapped in act(...)».
  *
  * @param waves сколько волн в забеге
+ * @param onReady кого звать по нажатию «Готов»; по умолчанию счётчик нажатий теста
  */
-function mount(waves: number = content.tuning.run.waves): void {
+function mount(waves: number = content.tuning.run.waves, onReady: () => void = () => readyClicks++): void {
   act(() => {
-    unmounts.push(mountHud(element('#hud'), { waves }));
+    unmounts.push(mountHud(element('#hud'), { waves, onReady }));
   });
 }
+
+/** Сколько раз HUD позвал «Готов»: обнуляется перед каждым тестом. */
+let readyClicks = 0;
 
 /**
  * Поднять панель строительства со снимком забега в сторе.
@@ -384,6 +388,7 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
       'generation',
       'core',
       'seed',
+      'ready',
       'strain',
       'next',
     ]);
@@ -422,6 +427,33 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     setLocale('en', { ...en, 'ui.hud.seed': 'seed={seed}' });
     renderHud(model, SAMPLE_ATP);
     expect(hudText('seed'), 'запись сида пришла из словаря, а не собрана в коде').toBe('seed=0A7F19C2');
+  });
+
+  it('Готов зовёт забег и живёт ровно в фазе строительства', () => {
+    // §4.2 знает один переход `build → wave`, и делает его ИГРОК. До этой кнопки волну было нечем
+    // начать мышью вовсе: «Дальше» обработчика не имеет намеренно (из отчёта забег выходит сам), а
+    // `ready()` жил только в хуке оснастки — то есть сыграть можно было лишь из консоли браузера.
+    readyClicks = 0;
+    mount();
+
+    const button = (): HTMLButtonElement => element('#hud [data-hud="ready"]') as HTMLButtonElement;
+    expect(button().disabled, 'до первого снимка фаза забега неизвестна — кнопка заперта').toBe(true);
+
+    renderHud(runModel(), SAMPLE_ATP);
+    expect(button().textContent, 'подпись — строка словаря §14.2, а не литерал').toBe(ru['ui.button.ready']);
+    expect(button().disabled, 'в фазе строительства кнопка живая').toBe(false);
+
+    act(() => {
+      button().click();
+    });
+    expect(readyClicks, 'нажатие дошло до забега').toBe(1);
+
+    // И только в `build`: в остальных четырёх фазах нажимать нечего. Охрана `ready()` такой вызов
+    // отвергает и сама, но кнопка, живая там, где она ничего не сделает, — обещание впустую.
+    for (const state of ['wave', 'report', 'victory', 'defeat'] as const) {
+      renderHud({ ...runModel(), state }, SAMPLE_ATP);
+      expect(button().disabled, `фаза ${state}: кнопка заперта`).toBe(true);
+    }
   });
 
   it('карты появляются при входе в build и на первой волне их нет', async () => {
