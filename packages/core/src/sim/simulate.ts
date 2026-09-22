@@ -70,6 +70,8 @@ export interface WaveResult {
   ticks: number;
   /** Утекло биомассы (D175). */
   leakedBiomass: number;
+  /** Убито биомассы — числитель слагаемого убийств формулы дохода (§11.2, D12, D278). */
+  killedBiomass: number;
   /** Выпущено биомассы (D175). */
   spawnedBiomass: number;
   /** Нанесено урона ядру, HP; клампа нет — клампится только `coreHp` (D97, D175). */
@@ -233,6 +235,7 @@ export function finishWave(state: SimState): WaveResult {
     hash,
     ticks: state.tick,
     leakedBiomass: state.leakedBiomass,
+    killedBiomass: state.killedBiomass,
     spawnedBiomass: state.spawnedBiomass,
     coreDamage: state.coreDamage,
     killed: state.killed,

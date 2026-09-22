@@ -308,12 +308,16 @@ function fitnessFrom(values: readonly number[], layout: Layout, data: BiomeData 
   }));
 }
 
-/** Итог подставной волны: автомат читает из него `coreDamage`, всё остальное — форма (C6). */
-function fakeWaveResult(coreDamage: number, layout: Layout): WaveResult {
+/**
+ * Итог подставной волны: автомат читает из него `coreDamage`, а с D278 ещё и обе биомассы —
+ * убитую и утёкшую, из которых считается доход волны (§11.2). Всё остальное — форма (C6).
+ */
+function fakeWaveResult(coreDamage: number, layout: Layout, killedBiomass = 0, leakedBiomass = 0): WaveResult {
   return {
     hash: '0'.repeat(16),
     ticks: FAKE_TICKS,
-    leakedBiomass: 0,
+    leakedBiomass,
+    killedBiomass,
     spawnedBiomass: 0,
     coreDamage,
     killed: 0,
@@ -810,6 +814,45 @@ describe('T-0.6.4 · автомат забега', () => {
     expect(withMultiplier, 'фикстура сторожит сама себя: на этой сложности формулы обязаны расходиться').not.toBe(
       biomass(content.tuning, spec.wave),
     );
+  });
+
+  it('доход за волну начисляется при входе в отчёт и не начисляется за проигранную (D278)', async () => {
+    // §11.2 и C8: платят при входе в `report`, тем же переходом, которым забег уходит считать
+    // поколение. За волну, снявшую последние HP ядра, не платят — тратить уже негде.
+    const h = harness();
+    const before = h.store.get().atp;
+    const killed = 240;
+
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, killed, 0));
+    await ready;
+
+    expect(h.machine.model.state, 'волна закрыта отчётом').toBe('report');
+    // Эталон считается формулой документа на ручках контента, а не берётся у `waveIncome`: общий
+    // вызов двигался бы вместе с кодом и подсадку «платить вдвое» оставил бы зелёной.
+    const { economy } = content.tuning;
+    const mult = content.tuning.difficulty[DIFFICULTY].biomassMultPermille;
+    const wave = 1;
+    const expected =
+      economy.incomeBase +
+      economy.incomeSlope * wave +
+      Math.trunc((killed * 1000) / (economy.killDivisor * mult)) +
+      economy.noLeakBase +
+      economy.noLeakSlope * wave;
+    expect(h.store.get().atp - before, 'доход волны 1 на чистой волне').toBe(expected);
+
+    // Проигранная волна: тот же вход, но урон смертельный — остаток не меняется вовсе.
+    const lost = harness();
+    const lostBefore = lost.store.get().atp;
+    const lethal = content.tuning.run.coreHp + 1;
+    const lostReady = lost.machine.ready();
+    await settle();
+    lost.sim.settleWave(fakeWaveResult(lethal, lost.layout, killed, 0));
+    await lostReady;
+
+    expect(lost.machine.model.state).toBe('defeat');
+    expect(lost.store.get().atp, 'за проигранную волну не платят').toBe(lostBefore);
   });
 
   it('обнуление ядра даёт defeat после конца волны', async () => {

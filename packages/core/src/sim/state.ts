@@ -276,6 +276,15 @@ export interface SimState {
   spawnedBiomass: number;
   /** Утекло биомассы. */
   leakedBiomass: number;
+  /**
+   * Убито биомассы (Σ `biomassCost` убитых) — числитель слагаемого убийств формулы дохода §11.2.
+   *
+   * Отдельным счётчиком, а не разностью `spawnedBiomass − leakedBiomass`: у волны есть третий исход
+   * — выжившие на потолке (§4.2), их биомасса не убита и не утекла, и разность приписала бы доход
+   * за них игроку. В хэш конца волны поле НЕ входит (D188 перечисляет слова явно): оно про деньги
+   * игрока, а не про состояние волны, и добавление его в хэш переписало бы все фикстуры реплеев.
+   */
+  killedBiomass: number;
   /** Убито существ, штуки. */
   killed: number;
   /** Утекло существ, штуки. */
@@ -695,6 +704,7 @@ export function startWaveOnStream(
     alive: 0,
     spawnedBiomass: 0,
     leakedBiomass: 0,
+    killedBiomass: 0,
     killed: 0,
     leakedCount: 0,
     pendingGroups: groups.length,

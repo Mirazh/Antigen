@@ -59,6 +59,7 @@ import {
   stream,
   streamSeed,
   unpackFitness,
+  waveIncome,
   wildTypeWave,
 } from '@antigen/core';
 
@@ -487,6 +488,15 @@ class Run implements RunMachine {
     // Поражение отчёта не открывает: у проигранного забега следующего поколения не бывает.
     const reached: RunState = this.current.state;
     if (reached !== 'report') return;
+
+    // Доход за волну — ПРИ ВХОДЕ В ОТЧЁТ (C8, D12, D278), то есть здесь и только на этой ветви:
+    // за проигранную волну не платят, потому что тратить уже негде. Остаток живёт в `UiState.atp`
+    // (D253), а не в модели забега: второй экземпляр одного числа разъехался бы с первым.
+    const { content, difficulty, store } = this.deps;
+    store.set({
+      atp: store.get().atp + waveIncome(content.tuning, wave, result.killedBiomass, result.leakedBiomass, difficulty),
+    });
+
     this.startEvolution(wave);
   }
 

@@ -766,6 +766,9 @@ function deathStep(state: SimState): void {
     foldLifetimeTicks(telemetry, state.activeTicks[slot], lifetimeCap);
     state.deathHeat[columns[CreatureColumn.cell][slot]]++;
     state.killed++;
+    // Биомасса убитого — тем же доступом, что и у утечки: доход §11.2 считает СУММУ за волну,
+    // иначе осколки и споры стоимостью 4 давали бы 0 или 1 АТФ случайно (D12).
+    state.killedBiomass += phenotypeOf(state, slot).biomassCost;
     state.alive--;
     dropTarget(state, slot);
     freeSlot(state, slot);

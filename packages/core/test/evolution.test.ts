@@ -323,6 +323,7 @@ function fakeResult(coreDamage: number, total: Partial<GroupTelemetry>, layout: 
     hash: '0000000000000000',
     ticks: 0,
     leakedBiomass: 0,
+    killedBiomass: 0,
     spawnedBiomass: 0,
     coreDamage,
     killed: 0,
