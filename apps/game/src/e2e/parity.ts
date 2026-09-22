@@ -18,9 +18,10 @@
  * Pixi», и спек сверяет каждое из них с журналом эталона. Подмени тело `run()` вызовом
  * `simulateWave` — хэш и поток `events` остались бы теми же, а этих чисел не стало бы вовсе.
  *
- * **Хук один на весь проект.** Имя `window.__antigen` объявлено здесь и дальше только пополняется:
- * T-0.6.6 добавит в тот же объект `frameStats` и `run`. Второго глобала (`__antigenParity` и
- * подобных) не существует — спеки фазы 0 ищут состояние в одном месте.
+ * **Хук один на весь проект.** Имя `window.__antigen` объявлено здесь и только пополняется: T-0.6.6
+ * добавила в тот же объект `frameStats` и `run`, которые публикует боевая страница (`main.ts`).
+ * Второго глобала (`__antigenParity` и подобных) не существует — спеки фазы 0 ищут состояние в
+ * одном месте, поэтому и объявление у него одно, хотя публикуют его две страницы.
  *
  * **Почему `run()` асинхронный и ничего не делает на загрузке страницы.** Хук публикуется сразу, а
  * работа начинается по вызову: спек ждёт появления `window.__antigen` и только потом просит прогон,
@@ -35,15 +36,29 @@ import genesUrl from '@antigen/content/data/genes.json?url';
 import paletteUrl from '@antigen/content/data/palette.json?url';
 import towersUrl from '@antigen/content/data/towers.json?url';
 import tuningUrl from '@antigen/content/data/tuning.json?url';
-import type { BiomeJson, ContentIndex, GeneJson, RawContentFiles, TowerJson, TuningJson } from '@antigen/core';
+import type {
+  BiomeJson,
+  BuildAction,
+  ContentIndex,
+  GeneJson,
+  RawContentFiles,
+  TowerJson,
+  TuningJson,
+} from '@antigen/core';
 import { loadContent } from '@antigen/core';
 
 import { createRenderApp } from '../render/app';
+import type { FrameStats } from '../render/frame-stats';
 import type { Palette } from '../render/palette';
 import { loadPalette } from '../render/palette';
 import { createPlayback } from '../render/playback';
+import type { RunState } from '../state/run';
 import type { WaveLoop, WaveOutcome } from '../state/wave-loop';
 import { createWaveLoop, runWaveToEnd } from '../state/wave-loop';
+import type { CoreClient } from '../worker/client';
+import { createClient } from '../worker/client';
+import { attachDispatcher } from '../worker/dispatch';
+import type { CoreMode } from '../worker/fallback';
 
 import { buildParityCase } from './parity-case';
 
@@ -57,9 +72,9 @@ export interface ParityRun {
    * Журнал волны целиком в base64.
    *
    * Base64, а не массив чисел: через границу `page.evaluate` журнал в десятки тысяч слов уезжает
-   * строкой дешевле, чем разобранным JSON. Подрезан он уже на выходе из ядра (`WaveOutcome.events`
-   * — копия по `eventCount × EVENT_STRIDE` слов), поэтому отдельного поля с числом записей здесь
-   * нет и сверка сравнивает массивы целиком.
+   * строкой дешевле, чем разобранным JSON. Подрезан он уже на выходе из ядра — `WaveOutcome.events`
+   * несёт значимые слова и ничего сверх них (с дня 6 — склейкой кусков на приёмной стороне, D266),
+   * поэтому отдельного поля с числом записей здесь нет и сверка сравнивает массивы целиком.
    */
   eventsB64: string;
   /** Следы представления: чем доказано, что волну крутило оно, а не раннер. */
@@ -96,24 +111,111 @@ export interface ParityRenderTrace {
 }
 
 /**
+ * След представления боевой страницы — то же свидетельство, что `ParityRenderTrace` у сверки, но
+ * снятое за целый забег (T-0.6.6).
+ *
+ * Число рождается ТОЛЬКО на пути «журнал → `Playback` → сцена Pixi»: кадр волны смотрит на слой
+ * `creatures` снаружи и запоминает, сколько видов на нём стояло. Сборка, в которой журнал не доехал
+ * до представления (пустой `count`, оборванный `events`, подменённый `simulateWave`-ом путь),
+ * оставляет здесь ноль, а забег при этом доигрывается до конца как ни в чём не бывало — без этого
+ * поля спек полного забега такую подмену не видит вовсе.
+ *
+ * Объект ЖИВОЙ: кадр правит его на месте, поэтому спек читает актуальное значение когда угодно.
+ */
+export interface RunRenderTrace {
+  /** Наибольшее число видов патогенов на слое `creatures` за забег. */
+  peakViews: number;
+}
+
+/**
+ * Забег боевой страницы глазами оснастки (T-0.6.6).
+ *
+ * Хук и наблюдает, и ведёт. Наблюдает потому, что ждать в спеке по стенным часам запрещает D109:
+ * просадка кадра растягивает волну, и таймаут поймал бы исправную сборку, — ждать надо по
+ * состоянию. Ведёт потому, что вести забег кнопкой спек не вправе: «Готов» на странице есть и
+ * работает (T-0.6.5), но вход через неё сделал бы прогон зависимым от раскладки HUD, а фикстура
+ * ведёт забег тем же каналом, которым применяет действия строительства. Проводку самой кнопки
+ * держит юнит-тест точки входа, от узла до перехода автомата.
+ *
+ * Своей логики забега здесь нет ни строки: `build` — тот же `dispatch` точки входа, которым
+ * действует панель, `ready` — тот же `RunMachine.ready`, который позовёт кнопка. Подмени их, и
+ * забег пошёл бы не тем путём, который проверяется.
+ */
+export interface AntigenRunHook {
+  /** Номер идущей волны, с 1 (C2). */
+  wave: number;
+  /** Где забег сейчас (§4.4). */
+  state: RunState;
+  /** Флаг фоновой эволюции (§4.4): поднят входом в `report`, снят приходом поколения. */
+  evolving: boolean;
+  /**
+   * Завершённых поколений конвейера (§8.2).
+   *
+   * Не номер поколения, а счёт: у стартовой популяции номер 1, а посчитано ещё ноль поколений.
+   * Критерий T-0.6.6 сверяет это число с числом волн, за которыми шёл отчёт.
+   */
+  generations: number;
+  /**
+   * Промахов дедлайна эволюции за забег (§8.12).
+   *
+   * Нужен рядом с `generations`: отчёт, отпущенный дедлайном, поколения НЕ применяет — оно придёт
+   * позже и уже в `build`, — поэтому равенство «поколений столько же, сколько отчётов» законно
+   * нарушается ровно на одно, если промах случился на ПОСЛЕДНЕМ отчёте забега. Без этого числа
+   * критерий T-0.6.6 пришлось бы или ослабить неравенством, или оставить красным на исправной
+   * сборке.
+   */
+  missedDeadlines: number;
+  /** Чем считается ядро в этом запуске (T-0.6.3): выбор сделал `createCoreClients`. */
+  mode: CoreMode;
+  /**
+   * Сообщения `error` протокола §17.7, которые страница видела за забег.
+   *
+   * Список нужен потому, что «консоль пуста» слепа ко всему, что происходит ВНУТРИ воркеров: сбой
+   * там не бросает исключение в страницу, а приходит сообщением, и клиент превращает его в отказ
+   * промиси. Отказ конвейера забег переживает по D268 — и без этого списка переживал бы молча.
+   */
+  errors: string[];
+  /** Следы представления за забег: чем доказано, что волну рисовало оно (`RunRenderTrace`). */
+  render: RunRenderTrace;
+  /**
+   * Применить действие фазы строительства — тот же путь, которым действует панель.
+   *
+   * @param action действие §17.5
+   * @returns `null`, если расстановка его приняла, иначе ключ отказа `ui.*`
+   */
+  build(action: BuildAction): string | null;
+  /** «Готов»: волна играется целиком, промись разрешается её концом. */
+  ready(): Promise<void>;
+}
+
+/**
  * Браузерный хук фазы 0 — единственный глобал, которым спеки видят состояние страницы.
  *
- * Объявлен один на проект: T-0.6.6 дополняет его полями `frameStats` и `run`, не заводя второго
- * имени.
+ * Объявлен один на проект и пополняется, а не размножается: у T-0.5.8 в нём была одна `parity`,
+ * T-0.6.6 добавила `frameStats` и `run`. Второго глобала (`__antigenParity` и подобных) не
+ * существует.
+ *
+ * Все три поля необязательны, потому что страниц две и каждая публикует своё: `parity.html` —
+ * прогон сверки, `index.html` — забег и счётчик кадров. Обязательное поле здесь означало бы, что
+ * одна из страниц лжёт о другой.
  */
 export interface AntigenHook {
-  /** Сверка «кадр в кадр»: прогон волны представлением. */
-  parity: {
+  /** Сверка «кадр в кадр»: прогон волны представлением (`parity.html`, T-0.5.8). */
+  parity?: {
     /** Докрутить волну сверки до конца и отдать её итог. */
     run(): Promise<ParityRun>;
   };
+  /** Сводка счётчика кадров окна фоновой эволюции (`index.html`, T-0.6.6, §17.8). */
+  frameStats?: FrameStats;
+  /** Забег боевой страницы (`index.html`, T-0.6.6). */
+  run?: AntigenRunHook;
 }
 
 declare global {
   interface Window {
     /**
-     * Хук оснастки. Публикует его страница сверки (`parity.html`, T-0.5.8) — и только она:
-     * страница забега (`index.html`) хука пока не знает, её дополняет T-0.6.6.
+     * Хук оснастки. Публикуют его обе страницы: страница сверки (`parity.html`, T-0.5.8) — полем
+     * `parity`, страница забега (`index.html`, T-0.6.6) — полями `frameStats` и `run`.
      */
     __antigen?: AntigenHook;
   }
@@ -178,14 +280,34 @@ function toBase64(words: Int32Array): string {
 }
 
 /** Контент и палитра страницы: читаются один раз на страницу, а не на прогон. */
-let loaded: Promise<{ content: ContentIndex; pal: Palette }> | undefined;
+let loaded: Promise<{ raw: RawContentFiles; content: ContentIndex; pal: Palette }> | undefined;
 
-function page(): Promise<{ content: ContentIndex; pal: Palette }> {
-  loaded ??= (async () => ({
-    content: loadContent(await fetchContent()),
-    pal: loadPalette(await readJson(paletteUrl)),
-  }))();
+function page(): Promise<{ raw: RawContentFiles; content: ContentIndex; pal: Palette }> {
+  loaded ??= (async () => {
+    const raw = await fetchContent();
+    return { raw, content: loadContent(raw), pal: loadPalette(await readJson(paletteUrl)) };
+  })();
   return loaded;
+}
+
+/**
+ * Ядро за каналом сообщений — то же, за чем волну ведёт игра (T-0.6.2).
+ *
+ * Диспетчер поднимается в ГЛАВНОМ потоке через `MessageChannel`, а не настоящим Worker-ом, и это
+ * выбор сверки, а не упрощение: страница доказывает, что волну воспроизводит ПРЕДСТАВЛЕНИЕ
+ * (D129, критерий T-0.5.8), и лишний поток добавил бы к доказательству транспорт, который
+ * проверяет другой спек (T-0.6.6). Протокол при этом настоящий: те же сообщения, тот же перенос
+ * буферов журнала, тот же `eventsReturn`.
+ *
+ * Клиент новый на каждый прогон: пара буферов журнала принадлежит волне (D266), и второй прогон на
+ * буферах первого дочитывал бы чужой хвост.
+ */
+function connect(raw: RawContentFiles, contentHash: string): CoreClient {
+  const channel = new MessageChannel();
+  attachDispatcher(channel.port2);
+  const client = createClient(channel.port1);
+  client.init(raw, contentHash);
+  return client;
 }
 
 /**
@@ -208,11 +330,11 @@ function countingLoop(loop: WaveLoop, onFrame: () => void): WaveLoop {
     get done(): boolean {
       return loop.done;
     },
-    advance(dtMs: number): void {
+    advance(dtMs: number): Promise<void> {
       onFrame();
-      loop.advance(dtMs);
+      return loop.advance(dtMs);
     },
-    finish(): WaveOutcome {
+    finish(): Promise<WaveOutcome> {
       return loop.finish();
     },
   };
@@ -231,7 +353,7 @@ function countingLoop(loop: WaveLoop, onFrame: () => void): WaveLoop {
  * (`DEATH`, `LEAK`), и оба числа спек сверяет с журналом эталона.
  */
 async function run(): Promise<ParityRun> {
-  const { content, pal } = await page();
+  const { raw, content, pal } = await page();
   const { layout, spec, seed } = buildParityCase(content);
 
   const render = await createRenderApp(fieldCanvas(), content.biomes[layout.biome]);
@@ -250,8 +372,8 @@ async function run(): Promise<ParityRun> {
   });
 
   let frames = 0;
-  const outcome = runWaveToEnd(
-    countingLoop(createWaveLoop(content, layout, spec, seed, pb), () => {
+  const outcome = await runWaveToEnd(
+    countingLoop(createWaveLoop(connect(raw, content.contentHash), layout, spec, seed, pb), () => {
       frames++;
     }),
   );

@@ -56,7 +56,7 @@ import {
   freeSlot,
   startWave,
 } from '../src/sim/state';
-import { DeathCause, stepWave } from '../src/sim/step';
+import { DeathCause, stepWave, waveOver } from '../src/sim/step';
 import { EVENT_STRIDE, EventType } from '../src/sim/events';
 import { FNV_OFFSET, FNV_OFFSET_B, fnv1a32Words, hashState, hashWaveEnd } from '../src/hash/fnv';
 import {
@@ -941,6 +941,21 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(doomed.tick).toBe(1);
   });
 
+  it('startWave принимает перенесённое HP ядра, а без него берёт полное', () => {
+    // D260: перенос остатка при `run.coreHpRestore = false` входит в волну пятым аргументом —
+    // явным и необязательным. Владелец остатка — автомат забега (T-0.6.4), ядро о забеге не знает
+    // и своего умолчания, кроме `tuning.run.coreHp`, не держит. Отрицательное и дробное значение
+    // обязано быть отказом, а не другим хэшем: `coreHp` входит в потиковый хэш (§17.4).
+    const wild = wildTypeGenome(content);
+    const spec = specWith([{ genome: wild, count: 1, spawnIndex: 0, delayTicks: LATE }]);
+
+    expect(startWave(content, layoutOf([]), spec, SEED).coreHp).toBe(content.tuning.run.coreHp);
+    expect(startWave(content, layoutOf([]), spec, SEED, 42).coreHp).toBe(42);
+    expect(startWave(content, layoutOf([]), spec, SEED, 0).coreHp, 'ноль законен: волну доигрывает D97').toBe(0);
+    expect(() => startWave(content, layoutOf([]), spec, SEED, -1)).toThrow(/HP ядра/);
+    expect(() => startWave(content, layoutOf([]), spec, SEED, 1.5)).toThrow(/HP ядра/);
+  });
+
   it('leakDamageDivisor делит урон ядру, но не утёкшую биомассу', () => {
     // D199: делитель относится к урону ядру (`coreDamage`, `coreHp`, поле урона события `LEAK`),
     // а `leakedBiomass` — числитель `leak_permille` (§12.5) и метрик §18.4, и не делится ни при
@@ -1695,6 +1710,30 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     expect(even.spawnedBiomass).toBe(240);
   });
 
+  it('simulateWave принимает перенесённое HP ядра тем же аргументом, что и startWave (D276)', () => {
+    // `coreHp` входит в потиковый `hashState` (§17.4), поэтому у волны обязан быть ОДИН вход с
+    // обеих сторон: бой начинает её через `startWave(..., coreHp)`, реплей и лаборатория — через
+    // `simulateWave`. Без аргумента волна, начатая с остатка, воспроизводилась бы с полного
+    // значения, и бой разошёлся бы с реплеем хэшем — тот самый класс дефекта, который D267 закрыл
+    // с другого конца. В фазе 0 он невидим: `run.coreHpRestore: true`.
+    // Остаток берётся от ручки, а не числом: литерал разошёлся бы с `run.coreHp` первой же
+    // калибровкой, и волна перестала бы доносить урон до ядра молча (§18.5).
+    const carriedHp = Math.trunc(testContent.tuning.run.coreHp / 2);
+    const full = simulateWave(testContent, testLayout(), testWaveSpec(), SEED);
+    const carried = simulateWave(testContent, testLayout(), testWaveSpec(), SEED, [], carriedHp);
+
+    // Остаток доехал: волна с половиной HP ядра кончается другим состоянием, то есть другим хэшем.
+    expect(carried.hash, 'перенесённый остаток меняет состояние конца волны').not.toBe(full.hash);
+    // И фикстура не врёт сама себе: волна обязана до ядра ДОЙТИ, иначе разошлись бы не хэши, а
+    // ничего — при нулевой утечке остаток HP на состояние не влияет вовсе.
+    expect(full.coreDamage, 'фикстура доносит урон до ядра').toBeGreaterThan(0);
+
+    // Отсутствие аргумента и полное `run.coreHp` — одно и то же (D213: умолчания у поля нет, есть
+    // отсутствие поля). Без этой половины проверка зелена и на аргументе, который ядро игнорирует.
+    const explicit = simulateWave(testContent, testLayout(), testWaveSpec(), SEED, [], testContent.tuning.run.coreHp);
+    expect(explicit.hash, 'полное HP явным аргументом равно его отсутствию').toBe(full.hash);
+  });
+
   it('WaveResult.coreDamage считается по HP ядра, а не по утёкшей биомассе', () => {
     // Штатный делитель утечки — единица (D22), и при нём `coreDamage` и `leakedBiomass` численно
     // СОВПАДАЮТ: оба равны 60. Сверка с числом такое совпадение не различает вовсе, а совпадение —
@@ -1874,5 +1913,60 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     // Волна без групп: ноль тиков, журнал без `WAVE_START` и телеметрия без длин массивов.
     const empty: WaveSpec = { wave: 1, biomassBudget: 40, groups: [], fallback: false };
     expect(() => simulateWave(testContent, layout, empty, SEED)).toThrow(/без групп/);
+  });
+
+  it('Пачка тиков останавливается на конце волны: ×1, ×2 и ×3 дают тот же хэш, что раннер', () => {
+    const layout = protoLayout(testContent, testBiome);
+    // Две фикстуры, а не одна, и это не запас прочности: перелёт виден ТОЛЬКО когда длина волны не
+    // делится на размер пачки нацело. Основная волна даёт 1401 тик (нечётна — ловит ×2, но кратна
+    // трём и к ×3 слепа), разнородная — 1406 (ловит ×3, но чётна). Порознь каждая закрывает
+    // половину, вместе — обе. Ровно так дефект D267 и прятался: при ×2 фикстура оказалась чётной.
+    const cases = [
+      { name: 'основная', spec: testWaveSpec() },
+      { name: 'разнородная', spec: testWaveSpecVaried() },
+    ].map((c) => ({ ...c, reference: simulateWave(testContent, layout, c.spec, SEED) }));
+
+    // Страж проверки: для каждой пачки хотя бы одна фикстура обязана давать остаток. Без него
+    // сдвинувшаяся длина волны превратила бы проверку в пустую, не уронив ни одной строки.
+    for (const ticks of [2, 3] as const) {
+      const meaningful = cases.filter((c) => c.reference.ticks % ticks !== 0).map((c) => c.name);
+      expect(meaningful.length, `×${String(ticks)}: ни одна фикстура не даёт остатка`).toBeGreaterThan(0);
+    }
+
+    for (const { name, spec, reference } of cases) {
+      for (const ticks of [1, 2, 3] as const) {
+        const state = startWave(testContent, layout, spec, SEED);
+        while (!waveOver(state)) stepWave(state, [], ticks);
+        const played = finishWave(state);
+
+        // Три величины, а не одна: число тиков ловит перелёт прямо, хэш — его следствие (D189:
+        // `state.tick` стоит первым словом `hashState`), а журнал — лишние записи последних тиков.
+        expect(played.ticks, `${name} ×${String(ticks)}: число тиков`).toBe(reference.ticks);
+        expect(played.hash, `${name} ×${String(ticks)}: hashWaveEnd`).toBe(reference.hash);
+        expect(Array.from(played.events), `${name} ×${String(ticks)}: журнал`).toEqual(Array.from(reference.events));
+      }
+    }
+  });
+
+  it('Волна кончается по потолку тиков биома, а не только по числу живых', () => {
+    const layout = protoLayout(testContent, testBiome);
+    const spec = testWaveSpecToCap();
+    const cap = testBiome.waveCapTicks;
+
+    const state = startWave(testContent, layout, spec, SEED);
+    while (!waveOver(state)) stepWave(state, [], 1);
+
+    // Ветка потолка: живые на поле ещё есть, и всё-таки волна окончена (§8.17, §4.2).
+    expect(state.tick, 'волна упёрлась ровно в потолок биома').toBe(cap);
+    expect(state.alive + state.pendingGroups, 'на потолке волна ещё не опустела').toBeGreaterThan(0);
+    expect(waveOver(state)).toBe(true);
+
+    // И граница не сдвинута на единицу: за тик до потолка волна ещё идёт. Без этой строки
+    // подсадка `<` → `<=` проходит зелёной — проверено мутацией.
+    const before = startWave(testContent, layout, spec, SEED);
+    while (before.tick < cap - 1) stepWave(before, [], 1);
+    expect(waveOver(before), 'за тик до потолка волна продолжается').toBe(false);
+
+    expect(finishWave(state).ticks).toBe(cap);
   });
 });

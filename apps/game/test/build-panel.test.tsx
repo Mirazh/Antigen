@@ -108,7 +108,7 @@ function element(selector: string): HTMLElement {
 
 /** Состояние UI фазы 0 на старте: капитал — `tuning.economy.startAtp` (D9, D253). */
 function freshState(): UiState {
-  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp };
+  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp, run: null };
 }
 
 /** Пустая расстановка игрока в биоме забега. */
@@ -296,7 +296,7 @@ describe('T-0.5.7 · панель строительства', () => {
     setLocale('ru', ru);
   });
 
-  it('отказ кладёт в стор ключ, а текст собирает t()', async () => {
+  it('отказ кладёт в стор ключ, а текст собирает подстановка', async () => {
     const store = createStore<UiState>(freshState());
     const layout = freshLayout();
     const panel = markup();
@@ -620,6 +620,20 @@ describe('T-0.5.7 · панель строительства', () => {
       mounted.field.emit('pointertap', pointerAt(-1, -1));
     });
     expect(mounted.dispatched, 'тап мимо поля не строит').toHaveLength(1);
+
+    // Курсор УШЁЛ с поля: `pointermove` за пределами `hitArea` не приходит вовсе — прямоугольник
+    // биома и есть вся область наведения, — поэтому без подписки на уход клетка остаётся под
+    // курсором навсегда. На плейтесте это читалось так: силуэт башни стоит на поле, пока игрок
+    // читает карты, а строка «ВЫБРАНО: Макрофаг (15,8)» называет клетку, из которой курсор ушёл.
+    await act(async () => {
+      mounted.field.emit('pointermove', pointerAtCell(x, y));
+    });
+    expect(mounted.store.get().hoverCell, 'курсор на поле — клетка есть').toBe(cell);
+
+    await act(async () => {
+      mounted.field.emit('pointerleave', pointerAtCell(x, y));
+    });
+    expect(mounted.store.get().hoverCell, 'курсор ушёл с поля — клетки нет').toBe(-1);
 
     // Снятая панель отпускает поле: без `field.off(...)` слушатели живут на контейнере и дальше,
     // а стор продолжает меняться из панели, которой уже нет.

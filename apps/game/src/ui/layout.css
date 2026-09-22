@@ -95,6 +95,94 @@ body {
   pointer-events: auto;
 }
 
+/* Полосы HUD (T-0.6.5): верхняя со значениями забега, нижняя со строкой отчёта §14.2. Класс `bar`
+ * на них стоит не для красоты — это он в дословном блоке §14.3 возвращает полосам `pointer-events`,
+ * снятые с корня слоя. Растянуты по ширине `#app`, а не колонки поля: вайрфрейм §14.2 рисует их
+ * через весь экран. */
+.hud__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+}
+
+.hud__bar--top {
+  top: 0;
+}
+
+.hud__bar--bottom {
+  bottom: 0;
+}
+
+/* Числа, сиды и id — моноширинные (ART §2.1); сид ещё и не ломается посреди записи. */
+.hud__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud__seed {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.hud__ready,
+.hud__next {
+  font: inherit;
+  cursor: pointer;
+}
+
+/* «(неакт.)» вайрфрейма §14.2: пока штамм готовится, кнопка погашена — тем же способом, что и
+ * недоступная башня магазина. */
+.hud__ready:disabled,
+.hud__next:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* Строка конца забега §14.2 (D270): та же нижняя полоса, где живёт «⟳ Штамм готовится…». */
+.hud__outcome {
+  font-weight: 600;
+}
+
+/* Блок «ЧЕМ ОТВЕТИТЬ» карты (§14.2): третья строка карты, отделённая от «почему». */
+.cards__counter {
+  margin: 0.25rem 0 0;
+}
+
+/* Превью мутаций (T-0.6.5) — верх правой колонки §14.2, над магазином. */
+.cards__title {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+}
+
+.cards__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cards__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem;
+}
+
+.cards__header {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.cards__text {
+  margin: 0;
+}
+
 /* Слой 2 — своя колонка grid, поле она не перекрывает. */
 #panel {
   grid-column: 2;

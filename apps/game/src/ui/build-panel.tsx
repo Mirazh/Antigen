@@ -26,7 +26,7 @@
  * пространства `ui.*` транскрибированы из §14.2, §14.4 и §5.2 (D252) — сочинять их нельзя, и
  * недостающая подпись правится в GDD, а не в `ru.json`.
  */
-import type { BiomeData, BuildAction, ContentIndex, TowerData } from '@antigen/core';
+import type { BiomeData, BuildAction, ContentIndex, MutationCard, TowerData } from '@antigen/core';
 import { PROTO_TOWER_IDS } from '@antigen/core';
 import type { FederatedPointerEvent } from 'pixi.js';
 import { Container, Rectangle } from 'pixi.js';
@@ -41,9 +41,13 @@ import type { RenderApp } from '../render/app';
 import { drawTowers } from '../render/field';
 import type { Palette } from '../render/palette';
 import type { Store, UiState } from '../state/store';
+import { renderCards } from './cards';
 
 /** Слой 5 §14.3: уведомления живут над всем остальным и кликов не ловят. */
 const TOAST_SELECTOR = '#toast';
+
+/** `UiState.hoverCell`, когда курсор вне поля: плоских индексов клеток отрицательных не бывает (C3). */
+const NO_CELL = -1;
 
 /**
  * Прозрачность призрака постройки: силуэт под курсором обязан читаться как намерение, а не как уже
@@ -142,6 +146,19 @@ function shopTowers(content: ContentIndex): TowerData[] {
 }
 
 /**
+ * Забег стоит в фазе строительства — единственной, где расстановку можно менять (§4.2).
+ *
+ * Снимок забега `null` до первого перехода автомата: страница поднялась, забег ещё не собран, и
+ * запирать нечего. Все остальные фазы — `wave`, `report`, `victory`, `defeat` — расстановку не
+ * меняют: «Готов» её замораживает (столп P-A).
+ *
+ * @param state снимок интерфейса
+ */
+function inBuildPhase(state: Readonly<UiState>): boolean {
+  return state.run === null || state.run.state === 'build';
+}
+
+/**
  * Башня по карману — единственное место, где цена сравнивается с остатком.
  *
  * Сравнение живёт в трёх местах: кнопка магазина (D253), тап по полю и призрак (D257). Разойтись им
@@ -195,7 +212,7 @@ function attachFieldInput(deps: BuildPanelDeps, biome: BiomeData): () => void {
     const local = field.toLocal(e.global);
     const x = Math.floor(local.x / CELL_PX);
     const y = Math.floor(local.y / CELL_PX);
-    if (x < 0 || y < 0 || x >= biome.width || y >= biome.height) return -1;
+    if (x < 0 || y < 0 || x >= biome.width || y >= biome.height) return NO_CELL;
     return y * biome.width + x;
   };
 
@@ -218,12 +235,26 @@ function attachFieldInput(deps: BuildPanelDeps, biome: BiomeData): () => void {
     deps.dispatch({ type: 'build', tower: tower.id, cell });
   };
 
+  /**
+   * Курсор ушёл с поля — клетки под ним больше нет, и −1 говорит об этом обеим ветвям (D257).
+   *
+   * Без этой подписки `hoverCell` остаётся на последней клетке НАВСЕГДА: `pointermove` за пределами
+   * `hitArea` не приходит вовсе, потому что прямоугольник биома — и есть вся область наведения.
+   * Силуэт башни при этом продолжает стоять на поле, пока игрок читает карты или жмёт кнопки, а
+   * строка «ВЫБРАНО: Макрофаг (15,8)» называет клетку, из которой курсор давно ушёл.
+   */
+  const onLeave = (): void => {
+    if (deps.store.get().hoverCell !== NO_CELL) deps.store.set({ hoverCell: NO_CELL });
+  };
+
   field.on('pointermove', onMove);
   field.on('pointertap', onTap);
+  field.on('pointerleave', onLeave);
 
   return (): void => {
     field.off('pointermove', onMove);
     field.off('pointertap', onTap);
+    field.off('pointerleave', onLeave);
   };
 }
 
@@ -271,6 +302,9 @@ export function drawBuildGhost(
   // этого решения здесь стояло условие «выбрана башня и курсор на поле», цены не знавшее вовсе:
   // остаток падал ниже цены, кнопка магазина гасла, а силуэт под курсором продолжал обещать
   // постройку, которой тап уже не делал.
+  // Вне фазы строительства призрак не рисуется вовсе: клик по полю отвергнут воронкой, и силуэт
+  // под курсором обещал бы постройку, которой не будет, — та же болезнь, что закрыл D257.
+  if (state.run !== null && state.run.state !== 'build') return;
   const data = affordableTower(state.selectedTower, state.atp, content);
   if (data === null || state.hoverCell < 0) return;
 
@@ -318,6 +352,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
 
   return (
     <div className="build-panel">
+      {renderCards(previewCards(state), deps.content)}
       <h2 className="build-panel__title">{t('ui.panel.shop')}</h2>
       <ul className="build-panel__shop">
         {shopTowers(deps.content).map((tower) => (
@@ -326,7 +361,7 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
               type="button"
               className="build-panel__tower"
               aria-pressed={state.selectedTower === tower.id}
-              disabled={!affordable(tower, state.atp)}
+              disabled={!affordable(tower, state.atp) || !inBuildPhase(state)}
               onClick={(): void => {
                 deps.store.set({ selectedTower: tower.id, refusal: null });
               }}
@@ -340,6 +375,25 @@ function BuildPanel(props: { deps: BuildPanelDeps; biome: BiomeData; toastRoot: 
       <Toast refusal={state.refusal} toastRoot={toastRoot} />
     </div>
   );
+}
+
+/**
+ * Карты, которые колонка показывает сейчас (T-0.6.5).
+ *
+ * Превью мутаций — панель фазы `build` (§14.1: `mutation_preview` — «панель в `build`»), и
+ * показывается она при ВХОДЕ в build (§4.2), до таймера фазы: порядок закреплён здесь, чтобы
+ * таймер T-1.3 просто встал рядом. Вне `build` карты не печатаются вовсе — волна идёт против
+ * состава, который они обещали, и превью поверх боя обещало бы его второй раз.
+ *
+ * Решает это панель, а не `renderCards`: стор читает она, а карты приходят функции готовым списком
+ * (контракт T-0.6.5).
+ *
+ * @param state снимок интерфейса со снимком забега
+ */
+function previewCards(state: Readonly<UiState>): MutationCard[] {
+  const run = state.run;
+  if (run === null || run.state !== 'build') return [];
+  return run.cards;
 }
 
 /**

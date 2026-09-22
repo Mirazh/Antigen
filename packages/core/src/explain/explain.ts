@@ -145,6 +145,15 @@ export function explain(
       // `−1` — пустое место строки журнала (§8.3), а не ген 0.
       if (gene < 0) continue;
 
+      // Журнал мутаций пишет РОЗЫГРЫШ, а не его последствие: ген, чей шаг съел кламп границы или
+      // ужала починка D203, остаётся в строке журнала с фактической дельтой ноль — 17,7 % записей
+      // по замеру D237. Объяснять такому гену нечего, и говорить о нём нечем: у стойкостей, чей
+      // дикий тип стоит на нижней границе, карта выходила строкой «теперь получают на 0 % меньше
+      // урона (+0 п. п.)». Поэтому кандидатом он не становится вовсе (D271), а недобор — та самая
+      // «нехватка кандидатов» §8.14, которую добирает `consolidation`.
+      const delta = childGenome[gene] - parentGenome[gene];
+      if (delta === 0) continue;
+
       const template = pickTemplate(content, gene, NO_BEHAVIOR_SEEN);
       if (!fillable(template, attribution, telemetry, parentTelemetry, layout, biome)) continue;
 
@@ -160,7 +169,7 @@ export function explain(
         gain,
         score,
         behavior,
-        delta: childGenome[gene] - parentGenome[gene],
+        delta,
         template,
       });
     }

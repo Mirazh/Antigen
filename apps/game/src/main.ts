@@ -22,6 +22,7 @@ import type {
   BiomeJson,
   BuildAction,
   ContentIndex,
+  DifficultyId,
   GeneJson,
   Layout,
   RawContentFiles,
@@ -30,16 +31,33 @@ import type {
 } from '@antigen/core';
 import { applyBuildAction, loadContent } from '@antigen/core';
 import { Container, Graphics } from 'pixi.js';
+// Тикер — типом: волну ведёт кадр приложения (§17.8, D109), и его длина приходит сюда полем
+// `deltaMS`. Своих часов у страницы нет ни одних.
 
+// Объявление хука оснастки — ТИПОМ и только типом. Модуль страницы сверки публикует свой
+// `window.__antigen` прямо на загрузке, и значимый импорт отсюда утащил бы в бандл игры и вторую
+// сцену Pixi, и второй прогон волны. `import type` стирается компилятором целиком
+// (`verbatimModuleSyntax`), поэтому в графе модулей страницы его нет вовсе.
+import type { AntigenRunHook, RunRenderTrace } from './e2e/parity';
 import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
+import type { FrameStats, FrameTicker } from './render/frame-stats';
+import { startFrameStats } from './render/frame-stats';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
+import { createPlayback } from './render/playback';
+import type { PlayWave, RunMachine, RunModel } from './state/run';
+import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
 import { createStore } from './state/store';
+import type { WaveLoop } from './state/wave-loop';
+import { createWaveLoop } from './state/wave-loop';
+import type { CoreClients } from './worker/fallback';
+import { createCoreClients } from './worker/fallback';
 import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-panel';
+import { mountHud, renderHud } from './ui/hud';
 
 /**
  * Прочитать один файл контента.
@@ -124,6 +142,43 @@ export function pickBiome(biomes: Record<string, BiomeData>): BiomeData {
   return biome;
 }
 
+/**
+ * Имя параметра адреса, которым задаётся сид забега: `?seed=<8 hex>`.
+ *
+ * В документах имя не задано — описаны только `?record=1` (§20.2) и челлендж-строка
+ * `antigen://seed/<hex>` (§12.6); взята форма, совпадающая с челленджем (умолчание инструмента дня
+ * 6). Разбирается ровно восемь знаков: столько их в челлендже и столько печатает HUD (§12.6).
+ */
+const SEED_PARAM = 'seed';
+
+/** Запись сида: восемь hex, регистр любой (§12.6). */
+const SEED_HEX = /^[0-9a-fA-F]{8}$/;
+
+/** Основание записи сида (§12.6). */
+const SEED_RADIX = 16;
+
+/** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
+const RUN_DIFFICULTY: DifficultyId = 'outbreak';
+
+/**
+ * Сид забега (§17.3): из адреса страницы, иначе выбранный при загрузке.
+ *
+ * Выбор живёт ЗДЕСЬ, а не в ядре: `Math.random` и `Date` §17.2 запрещает всему `packages/core`
+ * целиком, поэтому случайность принадлежит точке входа — ровно как чтение файлов (§17.1). Негодная
+ * запись (не восемь hex) равна её отсутствию: сид, который игрок не сможет ни повторить, ни
+ * передать челленджем, забегу не годится.
+ *
+ * @param search строка запроса страницы (`location.search`)
+ */
+export function resolveSeed(search: string): number {
+  const raw = new URLSearchParams(search).get(SEED_PARAM);
+  // `| 0` — приведение к Int32: восемь hex дают до 2³²−1, а сид забега целый со знаком (§17.3).
+  if (raw !== null && SEED_HEX.test(raw)) return parseInt(raw, SEED_RADIX) | 0;
+  const words = new Uint32Array(1);
+  crypto.getRandomValues(words);
+  return words[0] | 0;
+}
+
 /** Найти обязательный элемент раскладки `index.html`. Его отсутствие — поломка сборки, а не ветка логики. */
 function required<T extends Element>(selector: string): T {
   const el = document.querySelector<T>(selector);
@@ -172,7 +227,28 @@ export interface BootstrapWiring {
   dispatch(a: BuildAction): void;
   /** Расстановка игрока: `applyBuildAction` меняет её на месте. */
   layout: Layout;
+  /** Забег страницы (T-0.6.4): его снимок и есть то, что печатает HUD. */
+  run: RunMachine;
 }
+
+/**
+ * Ключ отказа «Только в фазе строительства» (§14.4): действие строительства вне фазы `build`.
+ *
+ * Строка лежит в словаре с T-0.4.5 и до сих пор не печаталась ничем — её ждал автомат забега,
+ * которого не было до T-0.6.4. Ключ, а не текст: собранную строку запрещает §14.6.
+ */
+const BUILD_PHASE_ONLY = 'ui.toast.build_phase_only';
+
+/**
+ * Сколько живёт тост отказа, мс. Число не выдумано и не настраивается: §14.2 пишет «отказ — красная
+ * подсветка разорванного пути 1,5 с и тост «Путь перекрыт»», и вайрфрейм фазы строительства
+ * повторяет ту же полторы секунды. Ручки с таким смыслом нет ни в `tuning.json`, ни в перечне
+ * §18.5, — это число интерфейса, а не игры, и живёт оно там же, где читается.
+ *
+ * Без срока тост не гас вовсе: снимал его только успешное действие или выбор башни в магазине, и на
+ * плейтесте «Путь перекрыт» простоял двенадцать волн поверх заголовков панели.
+ */
+const REFUSAL_MS = 1500;
 
 /** Настоящая среда: `createRenderApp` из `render/app.ts`. Умолчание параметра `bootstrap`. */
 export const DEFAULT_BOOTSTRAP_HOST: BootstrapHost = {
@@ -216,6 +292,196 @@ function drawStatics(
 }
 
 /**
+ * Крутить волну КАДРАМИ приложения — §17.8 («кадр меряется тикером Pixi»), §4.2 и D109.
+ *
+ * Волна идёт по стенным часам игрока, а не так быстро, как ядро успевает считать: §4.2 отводит ей
+ * 45–90 с при потолке `waveCapTicks`, и это единственная причина, по которой лок-степ (T-0.5.5)
+ * вообще принимает длину кадра. `runWaveToEnd` соседнего модуля — оснастка сверки и тестов, он
+ * докручивает волну без часов; на боевой странице он сыграл бы весь забег за секунды, и ни игрок
+ * (плейтест дня 7), ни счётчик кадров (§17.8) не увидели бы ни одной волны.
+ *
+ * **Ровно один шаг за кадр.** Тик отмеряет сам лок-степ накопителем `deltaMS`; просадка кадра не
+ * догоняется (D109), поэтому длинный кадр растягивает волну — и именно поэтому спек полного забега
+ * ждёт по состоянию, а не по часам.
+ *
+ * **Пока ответ шага не пришёл, кадр пропускается.** Шаг за Worker-ом асинхронный, и второй `advance`
+ * поверх незакрытого первого перепутал бы порядок тиков; кадр, на котором ответа ещё нет, — это та
+ * же просадка, и по D109 она не отыгрывается пачкой.
+ *
+ * **Следы представления снимаются здесь же.** Кадр видит слой `creatures` снаружи: число его детей
+ * рождается только на пути «журнал → `Playback` → сцена», и подменённый путь (например, журнал,
+ * доехавший пустым) произвести его не может — на это и смотрит свидетельство рендера в спеке
+ * полного забега (T-0.6.6).
+ *
+ * @param ticker тикер приложения Pixi — место, где меряется кадр (§17.8)
+ * @param loop лок-степ волны, заведённый `createWaveLoop`
+ * @param layers слои сцены: с них снимается число живых видов
+ * @param trace следы представления забега — общий на весь забег
+ */
+export function advanceOnFrames(
+  ticker: FrameTicker,
+  loop: WaveLoop,
+  layers: FrameLayers,
+  trace: RunRenderTrace,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let stepping = false;
+    const onFrame = (frame: { deltaMS: number }): void => {
+      const live = layers.creatures.children.length;
+      if (live > trace.peakViews) trace.peakViews = live;
+      if (stepping) return;
+      if (loop.done) {
+        ticker.remove(onFrame);
+        resolve();
+        return;
+      }
+      stepping = true;
+      void loop.advance(frame.deltaMS).then(
+        () => {
+          stepping = false;
+        },
+        (failure: unknown) => {
+          ticker.remove(onFrame);
+          reject(failure instanceof Error ? failure : new Error(String(failure)));
+        },
+      );
+    };
+    ticker.add(onFrame);
+  });
+}
+
+/**
+ * Что кадровый цикл читает у сцены: только слой существ, и только его длину.
+ *
+ * Структурный срез, а не `RenderApp`: цикл проверяется тестом, а поднять настоящее приложение Pixi
+ * под jsdom нельзя («CanvasRenderer is not yet implemented») — тот же шов, что у `RenderHost` и
+ * `TickerHost`.
+ */
+export interface FrameLayers {
+  /** Слой `creatures` сцены: число его детей и есть след представления (§17.8, T-0.6.6). */
+  readonly creatures: { readonly children: readonly unknown[] };
+}
+
+/**
+ * Чем забег играет одну волну: лок-степ T-0.5.5 поверх настоящего воспроизведения.
+ *
+ * Собрано замыканием над слоями сцены, потому что `PlayWave` их не принимает: клиент, расстановка,
+ * состав, сид и остаток HP ядра приходят от забега (D260), а слои принадлежат странице.
+ *
+ * Своих чисел у раннера нет и быть не может: длину кадра отмеряет тикер приложения (один шаг на
+ * кадр, D109), итог волны считает ядро (`finishWave`, D251).
+ *
+ * @param layers слои сцены, на которых идёт волна
+ * @param pal палитра направления
+ * @param trace следы представления для оснастки (T-0.6.6)
+ */
+function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace): PlayWave {
+  return async (client, waveLayout, spec, seed, coreHp) => {
+    const pb = createPlayback({ spec, layers, pal });
+    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp);
+    // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
+    // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
+    //
+    // Спрашивается он ЗАРАНЕЕ, одной парой с прокруткой, и это не стиль: `finish()` отдаёт промись
+    // идущей волны, а пришедший `waveResult` её у клиента забывает (`waving = null`, §17.7).
+    // Второй `finish()` после конца волны падает «волна не начата» — первый же забег на настоящем
+    // Worker-е умирал на первой волне. Обе промиси ждутся вместе, чтобы отказ волны не остался
+    // непойманным у второй.
+    const [, result] = await Promise.all([advanceOnFrames(layers.app.ticker, loop, layers, trace), client.finish()]);
+    return result;
+  };
+}
+
+/**
+ * Слушать сбои ядра, не изменив ни одного пути (T-0.6.6, §17.7).
+ *
+ * Сбой внутри Worker-а не бросает исключение в страницу: диспетчер ловит его и отвечает сообщением
+ * `error`. Отказ конвейера забег переживает нарочно (D268: отчёт отпускает собственный дедлайн и
+ * забег доигрывается до конечного состояния) — то есть в исправном на вид забеге сбой ядра не виден
+ * НИГДЕ: ни в консоли страницы, ни в `pageerror`, ни в состоянии автомата. Этот список —
+ * единственное место, где он остаётся наблюдаемым; его читает спек полного забега.
+ *
+ * Слушается САМО сообщение (`onError`), а не отказ промиси, который оно вызывает. Разница не
+ * академическая: `acceptError` роняет только то, что сейчас в полёте, поэтому `error`, пришедший,
+ * когда в полёте нет ничего, не наблюдался бы вовсе — а это ровно тот случай, ради которого
+ * «Грабли» карточки и требуют проверять сообщение. Прежняя обёртка-посредник вдобавок повторяла
+ * весь интерфейс клиента и отставала бы от него на каждом новом методе: `onError` она уже пропустила.
+ *
+ * @param clients пара клиентов и выбранная среда (T-0.6.3)
+ * @param record куда писать сообщения сбоев
+ */
+export function watchCoreErrors(clients: CoreClients, record: (message: string) => void): CoreClients {
+  clients.evo.onError(record);
+  clients.sim.onError(record);
+  return clients;
+}
+
+/**
+ * Снимок забега для оснастки — ровно те поля, которые читает спек полного забега (T-0.6.6).
+ *
+ * Поколения считаются, а не нумеруются: у стартовой популяции номер 1, а посчитано ноль поколений
+ * (§8.4). Критерий дня сверяет это число с числом волн, за которыми шёл отчёт, поэтому сдвиг на
+ * единицу здесь сделал бы зелёной сборку, где эволюция не считала ни разу.
+ *
+ * @param model снимок забега из стора (T-0.6.4)
+ */
+function hookRunView(
+  model: RunModel,
+): Pick<AntigenRunHook, 'wave' | 'state' | 'evolving' | 'generations' | 'missedDeadlines' | 'mode'> {
+  return {
+    wave: model.wave,
+    state: model.state,
+    evolving: model.evolving,
+    generations: model.generation - 1,
+    missedDeadlines: model.missedDeadlines,
+    mode: model.mode,
+  };
+}
+
+/**
+ * Опубликовать хук оснастки боевой страницы: `window.__antigen` полями `frameStats` и `run`
+ * (T-0.6.6).
+ *
+ * Хук один на проект и объявлен в `e2e/parity.ts`; здесь он только пополняется — расстелить второй
+ * глобал значило бы развести спеки фазы 0 по двум именам. Существующие поля не затираются: страницы
+ * две, и каждая публикует своё.
+ *
+ * Поля снимка живут на одном объекте и переписываются подпиской на стор: спек читает их когда
+ * захочет, а ссылка у него всегда та же. Своего состояния забега хук не держит ни одного поля — всё
+ * приходит из модели (T-0.6.4).
+ *
+ * @param deps забег страницы, счётчик кадров, список сбоев ядра, стор и приёмник действий
+ */
+function publishHook(deps: {
+  run: RunMachine;
+  frameStats: FrameStats;
+  errors: string[];
+  render: RunRenderTrace;
+  store: Store<UiState>;
+  dispatch(a: BuildAction): void;
+}): void {
+  const hook: AntigenRunHook = {
+    ...hookRunView(deps.run.model),
+    errors: deps.errors,
+    // Тот же объект, который правит кадр волны, а не его снимок: спек читает следы после забега, а
+    // число живых видов существует только в разгар волны.
+    render: deps.render,
+    // Тот же `dispatch`, которым действует панель: он проверяет расстановку ядром, списывает АТФ и
+    // кладёт в стор ключ отказа. Ключ и возвращается наружу — иначе отвергнутое действие сценария
+    // прошло бы молча, и спек играл бы забег на пустой расстановке.
+    build: (action) => {
+      deps.dispatch(action);
+      return deps.store.get().refusal;
+    },
+    ready: () => deps.run.ready(),
+  };
+  deps.store.subscribe((state) => {
+    if (state.run !== null) Object.assign(hook, hookRunView(state.run));
+  });
+  window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook };
+}
+
+/**
  * Поднять приложение: контент → биом → канвас поля → слои оверлея → панель строительства.
  *
  * Здесь же проходит граница, которую держит контракт панели: `mountBuildPanel` умеет действовать и
@@ -230,7 +496,10 @@ function drawStatics(
  *   требует вызова без аргументов, и автостарт страницы так её и зовёт
  */
 export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): Promise<void> {
-  const content = loadContent(await fetchContent());
+  // Четыре файла нужны дважды: разобранными — игре, сырыми — обоим клиентам ядра, которым `init`
+  // отдаёт именно их (§17.7). Второго чтения не заводится: `ContentIndex` собирает каждый у себя.
+  const files = await fetchContent();
+  const content = loadContent(files);
   const biome = pickBiome(content.biomes);
 
   const pal = loadPalette(await readJson(paletteUrl));
@@ -240,6 +509,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
 
   const app = required<HTMLElement>('#app');
   const panel = required<HTMLElement>('#panel');
+  const hud = required<HTMLElement>('#hud');
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
 
   // Поле на старте пустое: расстановку собирает сам игрок панелью строительства, тратя стартовый
@@ -255,6 +525,8 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     hoverCell: -1,
     refusal: null,
     atp: content.tuning.economy.startAtp,
+    // Снимок забега кладёт сюда автомат T-0.6.4 — он заводится ниже, когда есть куда писать.
+    run: null,
   });
 
   const redraw = (): void => {
@@ -263,12 +535,104 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   redraw();
   store.subscribe(redraw);
 
+  // HUD поднимается до забега и ждёт первый снимок. Число волн приходит из ручек (§18.5): модель
+  // забега несёт НОМЕР волны, а не их общее число.
+  //
+  // «Готов» — единственный выход из фазы строительства (§4.2), и нажимает его игрок.
+  //
+  // Забег заводится НИЖЕ этой строки, и обращение к нему из замыкания безопасно не потому, что
+  // кнопка заперта: свой первый снимок автомат кладёт в стор прямо из конструктора, то есть первый
+  // `renderHud` — и отпирание кнопки вместе с ним — случается ВНУТРИ конструктора, а не после
+  // него. Безопасно оно потому, что тело замыкания исполняет событие DOM: клик не может прийти
+  // посреди синхронного блока, в котором `run` присваивается.
+  mountHud(hud, {
+    waves: content.tuning.run.waves,
+    onReady: (): void => {
+      // Сообщение о сбое уже объявил `onError` пары клиентов, и второй обработчик превратил бы
+      // одно сообщение в два. Но промись, отпущенную в `void`, отказ D269 роняет без единого
+      // ожидающего, и страница получает `unhandledrejection` на каждом сбое ядра посреди волны.
+      // Пустой `catch` ничего к сообщению не добавляет — он снимает ровно этот ярлык.
+      void run.ready().catch(() => undefined);
+    },
+  });
+  // Печатается КАЖДЫЙ снимок, а не снимки одной фазы: строка отчёта и запертая «Дальше» живут в
+  // `report`, остаток АТФ меняется в `build`, HP ядра — после волны. Отбор по состоянию оставил бы
+  // игроку «⟳ Штамм готовится…» до конца забега.
+  store.subscribe((state) => {
+    if (state.run !== null) renderHud(state.run, state.atp);
+  });
+
+  // Счётчик кадров §17.8 на тикере Pixi. Окно замера — флаг `evolving` снимка забега: он поднят
+  // входом в `report` и снят приходом поколения (§4.2, §4.4), то есть окно и есть ФОНОВАЯ эволюция,
+  // про которую говорит критерий дня. Не состояние `report`: промах дедлайна выпускает забег в
+  // `build` с поднятым флагом (§8.12), и кадры, которые эволюция делит с игроком, — как раз те,
+  // ради которых счётчик заведён.
+  const frameStats = startFrameStats(render.app);
+  store.subscribe((state) => {
+    if (state.run !== null) frameStats.markEvolving(state.run.evolving);
+  });
+
+  // Сбои ядра приходят сообщением `error` (§17.7) и превращаются в отказ промиси, который забег
+  // переживает нарочно (D268). Список — единственное место, где они остаются наблюдаемыми.
+  const coreErrors: string[] = [];
+
+  // Следы представления: их копит кадр волны, а читает оснастка (`window.__antigen.run.render`).
+  // Объект заводится до забега и живёт весь забег — волн в нём много, а слой существ один.
+  const renderTrace: RunRenderTrace = { peakViews: 0 };
+
+  // Забег страницы: сид, пара клиентов ядра и автомат T-0.6.4. Заводится ПОСЛЕ подписки — свой
+  // первый снимок он кладёт в стор прямо из конструктора, и подписка, поставленная следом, его бы
+  // не увидела.
+  const run = createRunMachine({
+    content,
+    files,
+    layout,
+    store,
+    clients: watchCoreErrors(createCoreClients(), (message) => coreErrors.push(message)),
+    masterSeed: resolveSeed(location.search),
+    difficulty: RUN_DIFFICULTY,
+    // Волну играет лок-степ дня 5 на настоящем воспроизведении, шагом на КАДР тикера Pixi (§17.8,
+    // D109): волна идёт по часам игрока, а не так быстро, как ядро успевает считать.
+    playWave: playWaveWith(render, pal, renderTrace),
+  });
+
+  // Срок жизни тоста §14.2 держится здесь, в воронке, а не в самом тосте: ключ отказа кладёт в стор
+  // `dispatch`, и только он знает, что отказ НОВЫЙ. Реакт-эффект по значению ключа этого не знает —
+  // два одинаковых отказа подряд дают ему один и тот же пропс, и второй тост гас бы по таймеру
+  // первого.
+  let refusalTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearRefusal = (): void => {
+    if (refusalTimer !== null) clearTimeout(refusalTimer);
+    refusalTimer = null;
+  };
+  const refuse = (reason: string | null): void => {
+    clearRefusal();
+    store.set({ refusal: reason });
+    if (reason === null) return;
+    refusalTimer = setTimeout(() => {
+      refusalTimer = null;
+      store.set({ refusal: null });
+    }, REFUSAL_MS);
+  };
+
   const dispatch = (a: BuildAction): void => {
+    // «Готов» замораживает расстановку (столп P-A, контракт T-0.6.4): с этого момента и волна, и
+    // оценка идут против неё. Охрана стоит здесь, а не в панели, потому что `dispatch` — единственная
+    // воронка действий строительства: её зовут и тап по полю, и кнопки, и оснастка спека.
+    //
+    // Без неё расстановка расходилась НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией,
+    // поэтому построенная во время волны башня в бой не попадает, — а в сообщение `evolve` уезжает
+    // живой `layout`, и эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
+    const phase = store.get().run;
+    if (phase !== null && phase.state !== 'build') {
+      refuse(BUILD_PHASE_ONLY);
+      return;
+    }
     const before = layout.towers.length;
     const verdict = applyBuildAction(content, layout, a);
     if (!verdict.ok) {
       // Ключ, а не текст: строку по нему соберёт `t()` в тосте (§14.6, D252).
-      store.set({ refusal: verdict.reason ?? null });
+      refuse(verdict.reason ?? null);
       return;
     }
     // Цена списывается только за башню, которая действительно встала: ветвь `ready` расстановку не
@@ -279,10 +643,19 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // списывает цену. Двумя `set` подряд между ними появился бы кадр «денег меньше цены, а выбор
     // ещё стоит», и призрак успел бы нарисоваться именно в нём: `redraw` подписан на каждый снимок.
     const kept = affordableTower(store.get().selectedTower, atp, content);
+    // Таймер снимается до снимка, а не после: успешное действие гасит тост само, и оставленный
+    // таймер погасил бы СЛЕДУЮЩИЙ отказ раньше срока.
+    clearRefusal();
     store.set({ refusal: null, atp, selectedTower: kept?.id ?? null });
   };
 
-  host.onWired?.({ store, dispatch, layout });
+  host.onWired?.({ store, dispatch, layout, run });
+
+  // Хук оснастки — последним: он отдаёт наружу уже собранную проводку (забег, счётчик кадров,
+  // список сбоев ядра и тот же `dispatch`, которым действует панель). Публикуется он на ЛЮБОЙ
+  // сборке, а не под флагом: гейта сборки в фазе 0 нет, зато спек полного забега обязан видеть
+  // ровно ту страницу, которую видит разработчик (T-0.6.6).
+  publishHook({ run, frameStats, errors: coreErrors, render: renderTrace, store, dispatch });
 
   mountBuildPanel(panel, { store, content, app: render, dispatch });
 

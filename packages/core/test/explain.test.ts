@@ -2376,29 +2376,36 @@ const CARDS_PER_GENERATION = 3;
  *   (деление усечением, §17.2);
  * - `score = trunc(trunc(gain × p_c / 1000) × (behavior ? 15 : 10) / 10)`: у элиты 0 (`path_preference`,
  *   `gain` = 2173, ниша 3) — `trunc(2173 × 437 / 1000)` = 949 и `trunc(949 × 15 / 10)` = 1423; у элиты 2
- *   (`hp`, `gain` = 1037, ниша 1) — `trunc(1037 × 250 / 1000)` = 259; у элиты 13 (`resist_enzymatic`,
- *   `gain` = 114, ниша 0) — `trunc(114 × 125 / 1000)` = 14;
+ *   (`hp`, `gain` = 1037, ниша 1) — `trunc(1037 × 250 / 1000)` = 259;
  * - `must` — первый по порядку сортировки поведенческий ген с `gain > 300`: это элита 0, она же и
  *   первая по `score`;
  * - дальше правило «≤ 1 карта на ген, ≤ 1 на нишу» снимает всё, что идёт в нишах 3 и 1 по гену
- *   `path_preference`, и первым проходит `hp` элиты 2 (score 259), затем `resist_enzymatic` элиты 13
- *   (score 14);
+ *   `path_preference`, и первым проходит `hp` элиты 2 (score 259);
  * - **все кандидаты по гену `speed` выпадают до сортировки** (D234): `zoneTicksByTower` фикстуры
  *   нулевой во всех шестнадцати записях элиты, а `T_SPEED` требует башню зоны — «шаблон, который
  *   требует плейсхолдер без данных, не выбирается». Без этого правила элита 10 (score 52) отняла бы
- *   у `resist_enzymatic` третью карту, а `buildParams` уронил бы `explain`;
+ *   третью карту, а `buildParams` уронил бы `explain`;
+ * - **элита 13 кандидатом не становится вовсе** (D271): её журнал мутаций несёт `resist_enzymatic`
+ *   с ФАКТИЧЕСКОЙ дельтой ноль — дикий тип стойкости стоит на нижней границе, и шаг вниз сняло
+ *   клампом, — а её второй ген `speed` снимают ворота D234. Третьего настоящего кандидата у
+ *   фикстуры нет: тем же нулём кончились записи стойкостей у элит 4, 7 и 14;
+ * - значит третью карту добирает `consolidation` (D125, D227): лучший по `value` элит
+ *   НЕИСПОЛЬЗОВАННОЙ ниши — элита 10 (`value` 3437, ниша 2; элита упорядочена по убыванию оценки,
+ *   D31, а ниши 3 и 1 уже названы), — и в нём ген с максимальным `|v − d| / range` среди генов вне
+ *   `usedGene`: `speed`, у которого `|1329 − 1000| / 1400` = 235 ‰ при нуле у всех остальных
+ *   двадцати одного;
  * - `id` карты — `w{wave}-e{eliteIndex}` целевой волны `w + 1` = 2 (D26, D228).
  */
-const FIXTURE_CARD_IDS: readonly string[] = ['w2-e0', 'w2-e2', 'w2-e13'];
+const FIXTURE_CARD_IDS: readonly string[] = ['w2-e0', 'w2-e2', 'w2-e10'];
 
 /** Шаблоны тех же трёх карт: ген карты выбирает шаблон, а не атрибуция (C6 «Выбор шаблона»). */
-const FIXTURE_CARD_TEMPLATES: readonly string[] = ['T_ROUTE', 'T_HP', 'T_RESIST'];
+const FIXTURE_CARD_TEMPLATES: readonly string[] = ['T_ROUTE', 'T_HP', 'T_CONSOLIDATE'];
 
-/** Гены тех же трёх карт в том же порядке (§7.2: 6 — `path_preference`, 1 — `hp`, 4 — `resist_enzymatic`). */
-const FIXTURE_CARD_GENES: readonly GeneName[] = ['path_preference', 'hp', 'resist_enzymatic'];
+/** Гены тех же трёх карт в том же порядке (§7.2: 6 — `path_preference`, 1 — `hp`, 0 — `speed`). */
+const FIXTURE_CARD_GENES: readonly GeneName[] = ['path_preference', 'hp', 'speed'];
 
 /** Ниши тех же трёх карт: правило «≤ 1 карта на нишу» делает их попарно разными (§8.14). */
-const FIXTURE_CARD_NICHES: readonly number[] = [3, 1, 0];
+const FIXTURE_CARD_NICHES: readonly number[] = [3, 1, 2];
 
 /** Приспособленность лучшего элита синтетического входа; шаг между соседними слотами — 10. */
 const TOP_FITNESS = 1000,
@@ -2518,6 +2525,20 @@ const CONSOLIDATED_SLOT = 1;
  */
 function oneCandidateInput(): SyntheticInput {
   const input = syntheticInput([singleCandidate()]);
+  input.population.genomes.set(wildAtMax(GENE.resist_oxidative), CONSOLIDATED_SLOT * GENE_COUNT);
+  return input;
+}
+
+/**
+ * Тот же вход, но ген кандидата НЕ сдвинулся: `hp` потомка равен родительскому дикому типу.
+ *
+ * Строка журнала мутаций при этом на месте — так и пишет `mutateInto`, которому кламп границы и
+ * починка D203 возвращают ген уже после розыгрыша (D271). Отличие от `oneCandidateInput` ровно
+ * одно, и это значение гена: всё прочее — тот же кандидат, та же телеметрия, тот же элит.
+ */
+function unmovedCandidateInput(): SyntheticInput {
+  const wild = wildTypeGenome(testContent);
+  const input = syntheticInput([{ ...singleCandidate(), storage: wild[GENE.hp] }]);
   input.population.genomes.set(wildAtMax(GENE.resist_oxidative), CONSOLIDATED_SLOT * GENE_COUNT);
   return input;
 }
@@ -2990,7 +3011,7 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     expect(cards.map((card) => card.niche)).toEqual(FIXTURE_CARD_NICHES);
     // `eliteIndex` — место в элите, а не слот популяции: `composeWave` находит геном карты по нему
     // без поиска (D26).
-    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 2, 13]);
+    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 2, 10]);
     // Поколение карты — `generation + 1`: карта объясняет переход и показывается в `build` волны 2
     // (§8.2, §8.4).
     expect(cards.map((card) => card.gen)).toEqual([2, 2, 2]);
@@ -3036,6 +3057,27 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     expect(cards.map((card) => card.delta)).toEqual([RAISED_HP - toStorage(hpData.default, hpData.scale), 0, 0]);
     // Плейсхолдеры закрепления — ровно три (§8.14): поколение, имя линии и имя гена.
     expect(sortedKeys(cards[1].params)).toEqual(expectedParams('T_CONSOLIDATE'));
+  });
+
+  it('Карты детерминированы из телеметрии: ген с нулевой дельтой кандидатом не становится (D271)', () => {
+    // Журнал мутаций пишет РОЗЫГРЫШ, а не его последствие: у стойкостей, чей дикий тип стоит на
+    // нижней границе гена, шаг вниз снимает кламп, и ген остаётся в журнале со сдвигом ноль.
+    // Такой кандидат печатался игроку строкой «теперь получают на 0 % меньше урона (+0 п. п.)» —
+    // картой, которая не сообщает ничего, — и его место теперь уходит закреплению.
+    const unmoved = explainSynthetic(unmovedCandidateInput());
+
+    expect(unmoved.map((card) => card.template)).toEqual(['T_CONSOLIDATE', 'T_CONSOLIDATE', 'T_CONSOLIDATE']);
+    // И ни одна из трёх ничего не обещает: дельта всех трёх — ноль, то есть строки «изменилось на
+    // ноль» не осталось. Ген `hp` при этом у одной из карт есть: закрепление берёт argmax
+    // `|v − d| / range`, а у дикого типа правило вырождается в меньший индекс среди свободных.
+    expect(unmoved.map((card) => card.delta)).toEqual([0, 0, 0]);
+
+    // Вторая половина обязательна: без неё проверка зелена и на функции, которая не выдаёт карт
+    // вовсе. Тот же вход, где ген ДЕЙСТВИТЕЛЬНО сдвинулся, карту даёт — и это единственное
+    // отличие двух входов.
+    const moved = explainSynthetic(oneCandidateInput());
+    expect(moved[0].template).toBe('T_HP');
+    expect(moved[0].delta).not.toBe(0);
   });
 
   it('Карты детерминированы из телеметрии: ниш и элит не осталось — explain падает явной ошибкой', () => {

@@ -82,8 +82,14 @@ const COUNTER_NAME_PREFIX = 'counter_name';
  * - `ui.panel.selected` и `ui.shop.item` — две строки панели строительства, которые несут
  *   подстановку (D252, T-0.5.7): «ВЫБРАНО: {tower_name} ({x},{y})» и «{tower_name} {price}»
  *   вайрфрейма §14.2. Их наполняет панель, а не `buildParams`, и `{tower_name}` в них печатается
- *   именительным — форма, не названная таблицей D247. Остальные одиннадцать ключей `ui.*` фазы 0
- *   подстановки не ведут вовсе и идут умолчанием.
+ *   именительным — форма, не названная таблицей D247.
+ * - `ui.hud.atp`, `ui.hud.wave`, `ui.hud.generation`, `ui.hud.core` и `ui.hud.seed` — верхняя
+ *   полоса HUD (D252, T-0.6.5): «АТФ 118», «Волна 7/20», «Поколение 7», «Ядро 1000» и сид
+ *   «#3A7F19C2». Значение стоит В САМОЙ подписи, поэтому у них шаблон, а не голое слово: §14.6
+ *   запрещает дописывать число к подписи в коде. Наполняет их `renderHud` из снимка забега,
+ *   `tuning.run.waves` и остатка АТФ из стора интерфейса.
+ *
+ * Прочие ключи `ui.*` фазы 0 подстановки не ведут вовсе и идут умолчанием.
  *
  * Умолчание для всех прочих ключей — ПУСТОЙ набор: имя собственное (`tower.*`, `gene.*`,
  * `damage.*`, `niche.*`, `landmark.*`) и причина недоступности (`counter.locked`, `counter.placed`)
@@ -97,6 +103,13 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'behavior.choke_pause.hint': [],
   'ui.panel.selected': ['tower_name', 'x', 'y'],
   'ui.shop.item': ['tower_name', 'price'],
+  'ui.hud.atp': ['atp'],
+  'ui.hud.wave': ['wave', 'waves'],
+  'ui.hud.generation': ['generation'],
+  'ui.hud.core': ['hp'],
+  'ui.hud.seed': ['seed'],
+  'ui.hud.defeat': ['wave', 'waves'],
+  'ui.hud.victory': ['waves'],
 };
 
 /** Ключ строки шаблона по его id из `TEMPLATE_IDS`. */

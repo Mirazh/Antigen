@@ -9,6 +9,13 @@ import { defineConfig } from 'vite';
  */
 export default defineConfig({
   plugins: [react()],
+  // Формат Worker закрепляется явно (T-0.6.2). Vite 6 расходится сам с собой: в `dev` воркер
+  // всегда отдаётся модулем, а `build` по умолчанию собирает его одним IIFE-файлом, инлайня весь
+  // граф импортов, — то есть `@antigen/core` уехал бы во вторую копию, а `{ type: 'module' }` в
+  // `createWorkers()` остался бы ложью. Тогда e2e T-0.6.6 проверял бы не то, что видит разработчик.
+  worker: {
+    format: 'es',
+  },
   build: {
     rollupOptions: {
       // Две точки входа: игра и страница сверки «кадр в кадр» (T-0.5.8). Без явного `input` Rollup

@@ -27,6 +27,17 @@
  * Третье, что живёт только здесь, — пара «язык + словарь» (§14.6). Её задаёт одна строка
  * `setLocale('ru', ruBundle)`, а разъезжаются половины независимо: словарь виден в разметке панели,
  * язык — только в записи числа, и проверяются обе.
+ *
+ * Четвёртое пришло с днём 6 (T-0.6.5): проводка HUD и сид забега. `hud.test.tsx` монтирует HUD сам
+ * и про `bootstrap` не знает ничего, поэтому без проверки здесь зелёными остаются обе крайности
+ * разом — HUD, не поднятый вовсе, и подписка, печатающая снимок забега только в одной фазе. Сид
+ * тем более: он приходит из адреса страницы (`?seed=`), а увидеть его можно только в HUD.
+ *
+ * Пятое — проводка оснастки T-0.6.6: окно счётчика кадров и выбранная среда ядра. Оба поля читает
+ * спек полного забега, и оба он сверить не может — ненулевая сводка кадров получается при ЛЮБОЙ
+ * проводке флага (перепутанное окно, инвертированное, открытое на весь забег), а `mode` спек
+ * сравнивает с литералом, то есть с самим собой. Проверяется здесь именно ПРОВОДКА: что `bootstrap`
+ * подаёт счётчику `run.evolving` снимка, а хуку — `run.mode` снимка, оба неизменными.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,14 +53,51 @@ import { describe, expect, it, vi } from 'vitest';
 import { t } from '../src/i18n/index';
 import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
+import type { RunModel } from '../src/state/run';
 import type { BootstrapWiring } from '../src/main';
-import { availableField, bootstrap, fetchContent, pickBiome } from '../src/main';
+import { availableField, bootstrap, fetchContent, pickBiome, resolveSeed, watchCoreErrors } from '../src/main';
+
+import { createFakeClient } from './fake-client';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const gameRoot = join(here, '..');
 const stylesheet = readFileSync(join(gameRoot, 'src', 'ui', 'layout.css'), 'utf8');
 const markup = readFileSync(join(gameRoot, 'index.html'), 'utf8');
 const contentData = join(gameRoot, '..', '..', 'packages', 'content', 'data');
+
+/**
+ * Тикер Pixi для стуба приложения (T-0.6.6).
+ *
+ * `bootstrap` вешает на него счётчик кадров окна эволюции (§17.8), а настоящий `Application` под
+ * jsdom не поднимается вовсе. Подписка никого не зовёт: кадров в тесте нет, и считать нечего —
+ * поведение самого счётчика проверяет `frame-stats.test.ts` на своём стубе.
+ */
+function tickerStub(): RenderApp['app'] {
+  return { ticker: { add: (): void => {} } } as unknown as RenderApp['app'];
+}
+
+/**
+ * Тот же тикер, но кадры ему подаёт сам тест (T-0.6.6).
+ *
+ * Нужен там, где проверяется ПРОВОДКА счётчика: считать ему нечего, пока кадра нет, а `Application`
+ * под jsdom не поднимается и настоящих кадров не даёт ни одного. Длина кадра приходит числом, а не
+ * от часов, — иначе тест мерил бы машину.
+ */
+function drivenTicker(): { app: RenderApp['app']; frame(deltaMS: number): void } {
+  const callbacks: ((ticker: { deltaMS: number }) => void)[] = [];
+  return {
+    app: {
+      ticker: {
+        add(fn: (ticker: { deltaMS: number }) => void): void {
+          callbacks.push(fn);
+        },
+      },
+    } as unknown as RenderApp['app'],
+    frame(deltaMS: number): void {
+      for (const fn of callbacks) fn({ deltaMS });
+    },
+  };
+}
 
 /** Словарь RU — тот же файл, что грузит страница: строки в тест вторым экземпляром не выписываются. */
 const ru = ruJson as Record<string, string>;
@@ -84,6 +132,15 @@ function element(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector);
   expect(found, `в документе теста нет ${selector}`).not.toBeNull();
   return found as HTMLElement;
+}
+
+/**
+ * Текст одного значения HUD (§14.2).
+ *
+ * @param name имя значения в атрибуте `data-hud`
+ */
+function hudText(name: string): string {
+  return element(`#hud [data-hud="${name}"]`).textContent ?? '';
 }
 
 /**
@@ -278,6 +335,7 @@ describe('точка входа', () => {
           seenCanvas = canvas;
           seenBiome = biome;
           return Promise.resolve({
+            app: tickerStub(),
             field,
             resize: (availW: number, availH: number): void => {
               resizes.push([availW, availH]);
@@ -329,7 +387,11 @@ describe('точка входа', () => {
     await act(async () => {
       await bootstrap({
         createRender: (): Promise<RenderApp> =>
-          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
       });
     });
 
@@ -373,7 +435,11 @@ describe('точка входа', () => {
         // Стуб той же формы, что и в проверке раскладки выше: `resize` объявлен с параметрами, иначе
         // приведение к `RenderApp` не проходит по арности.
         createRender: (): Promise<RenderApp> =>
-          Promise.resolve({ field, resize: (_availW: number, _availH: number): void => {} } as RenderApp),
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -476,6 +542,458 @@ describe('точка входа', () => {
     expect(store.get().selectedTower, 'выбор дороже нового остатка снят').toBeNull();
 
     vi.unstubAllGlobals();
+  });
+
+  it('тост отказа гаснет через полторы секунды §14.2, и новый отказ берёт свой срок', async () => {
+    // На плейтесте «Путь перекрыт» провисел двенадцать волн: снимало отказ только успешное
+    // действие или выбор башни в магазине, а §14.2 даёт ему полторы секунды. День 6 положил над
+    // той же точкой экрана заголовки «МАГАЗИН» и «ПРЕВЬЮ МУТАЦИЙ», и чёрный текст лёг прямо на них.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const content = diskContent();
+    const biome = pickBiome(content.biomes);
+    let wiring: BootstrapWiring | undefined;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        await bootstrap({
+          createRender: (): Promise<RenderApp> =>
+            Promise.resolve({
+              app: tickerStub(),
+              field: new Container(),
+              resize: (): void => {},
+            } as unknown as RenderApp),
+          onWired: (w: BootstrapWiring): void => {
+            wiring = w;
+          },
+        });
+      });
+      const { store, dispatch } = wiring as BootstrapWiring;
+      const wall = firstWallCell(biome);
+      // Число взято из §14.2 («отказ — красная подсветка разорванного пути 1,5 с и тост «Путь
+      // перекрыт»»), а НЕ импортировано из `main.ts`: общая константа двигалась бы вместе с кодом,
+      // и подсадка «срок в ноль» осталась бы зелёной.
+      const REFUSAL_MS = 1500;
+
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+      });
+      expect(store.get().refusal, 'отказ показан').toBe('ui.build.path_blocked');
+
+      // За миг до срока тост ещё стоит: без этой половины проверка зелена и на таймере в ноль
+      // миллисекунд, то есть на тосте, которого игрок не успевает прочитать.
+      await act(async () => {
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+      });
+      expect(store.get().refusal, 'до срока §14.2 тост стоит').toBe('ui.build.path_blocked');
+
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(store.get().refusal, 'на сроке §14.2 тост снят').toBeNull();
+
+      // Второй отказ берёт СВОЙ срок, а не доживает чужой: таймер перезаводится, иначе два
+      // одинаковых отказа подряд гасли бы по часам первого.
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell: wall });
+        vi.advanceTimersByTime(REFUSAL_MS - 1);
+      });
+      expect(store.get().refusal, 'новый отказ отсчитывает полторы секунды заново').toBe('ui.build.path_blocked');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('вне фазы строительства расстановка заморожена: отказ тостом, остаток цел, магазин заперт', async () => {
+    // «Готов» замораживает расстановку — столп P-A и контракт T-0.6.4. Без охраны расстановка
+    // расходится НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией, поэтому построенная
+    // во время волны башня в бой не попадает, а в сообщение `evolve` уезжает ЖИВОЙ `layout` — и
+    // эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const content = diskContent();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store, dispatch, layout, run } = wiring as BootstrapWiring;
+    const [cell, otherCell] = buildableCells(pickBiome(content.biomes), 2);
+    const atpBefore = store.get().atp;
+    const towersBefore = layout.towers.length;
+
+    // Все четыре фазы, кроме `build`: волна, отчёт и оба конечных состояния. Поражение здесь не
+    // формальность — именно в нём магазин оставался рабочим и АТФ списывался у мёртвого забега.
+    for (const state of ['wave', 'report', 'victory', 'defeat'] as const) {
+      await act(async () => {
+        store.set({ run: { ...run.model, state }, refusal: null });
+      });
+
+      await act(async () => {
+        dispatch({ type: 'build', tower: 'tower:macrophage', cell });
+      });
+
+      expect(store.get().refusal, `фаза ${state}: отказ назван ключом словаря`).toBe('ui.toast.build_phase_only');
+      expect(layout.towers, `фаза ${state}: расстановка не тронута`).toHaveLength(towersBefore);
+      expect(store.get().atp, `фаза ${state}: остаток цел`).toBe(atpBefore);
+
+      const shop = [...document.querySelectorAll<HTMLButtonElement>('#panel .build-panel__tower')];
+      expect(shop.length, `фаза ${state}: магазин на месте`).toBeGreaterThan(0);
+      expect(
+        shop.every((button) => button.disabled),
+        `фаза ${state}: все кнопки магазина заперты`,
+      ).toBe(true);
+    }
+
+    // И обратно: в фазе строительства всё работает, иначе охрана заперла бы игру целиком.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build' }, refusal: null });
+    });
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:macrophage', cell: otherCell });
+    });
+    expect(store.get().refusal, 'в фазе строительства отказа нет').toBeNull();
+    expect(layout.towers, 'башня встала').toHaveLength(towersBefore + 1);
+  });
+
+  it('сид забега приходит из адреса страницы, а негодная запись заменяется выбранным', () => {
+    // §12.6: сид записывается восемью hex — той же записью, что челлендж `antigen://seed/<hex>`,
+    // и `?seed=` дня 6 повторяет её знак в знак. Разбор идёт в Int32 (§17.3): старший бит
+    // поднимается на каждом втором сиде, и `parseInt` без приведения отдал бы число за пределами
+    // диапазона — сид, которого ядро не примет.
+    expect(resolveSeed('?seed=0A7F19C2')).toBe(0x0a7f19c2);
+    expect(resolveSeed('?seed=ffffffff'), 'регистр записи любой, результат — Int32').toBe(-1);
+
+    // Негодная запись равна её отсутствию: сид, который игрок не повторит, забегу не годится.
+    // Выбор при этом идёт ВНЕ ядра — `Math.random` и `Date` §17.2 запрещает всему `packages/core`.
+    const chosen = 0xdeadbeef;
+    vi.stubGlobal('crypto', {
+      getRandomValues: (words: Uint32Array): Uint32Array => {
+        words[0] = chosen;
+        return words;
+      },
+    });
+
+    // Список закрыт с ОБЕИХ сторон: записи короче восьми знаков ловят потерянный `^`-якорь,
+    // длиннее — потерянный `$`. Без последних `?seed=0A7F19C2FF` проходил бы разбор, а
+    // `parseInt(…) | 0` молча срезал бы старшие разряды: забег шёл бы на другом сиде, HUD печатал
+    // бы усечённый, и челлендж-ссылка воспроизводила бы не тот забег (§12.6).
+    for (const search of [
+      '',
+      '?record=1',
+      '?seed=',
+      '?seed=xyz',
+      '?seed=0A7F19',
+      '?seed=0A7F19C2FF',
+      '?seed=zz0A7F19C2',
+    ]) {
+      expect(resolveSeed(search), `негодный адрес «${search}» — сид выбирается при загрузке`).toBe(chosen | 0);
+    }
+
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstrap поднимает HUD и печатает в нём каждый снимок забега', async () => {
+    // Без этой проверки проводка HUD не держится ничем: `hud.test.tsx` монтирует его сам и про
+    // точку входа не знает, поэтому и непоставленный `mountHud`, и подписка, печатающая снимок
+    // только в фазе `build`, остаются зелёными на всём наборе.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    // Сид задаётся адресом страницы — тем самым способом, которым его задаёт спек T-0.6.6.
+    const search = window.location.search;
+    window.history.replaceState(null, '', '?seed=0A7F19C2');
+
+    const content = diskContent();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    // Полосы §14.2 подняты целиком: недостающий узел означает значение, которого игрок не увидит
+    // никогда, а найти его больше негде — разметку HUD собирает только `mountHud`.
+    for (const name of ['atp', 'wave', 'generation', 'core', 'seed', 'strain', 'next']) {
+      expect(document.querySelector(`#hud [data-hud="${name}"]`), `в слое #hud нет узла ${name}`).not.toBeNull();
+    }
+
+    // Снимок забега доехал до полосы: номер волны — первый, число волн — из ручек (§18.5), остаток
+    // АТФ — стартовый капитал (D9), сид — тот, что стоял в адресе.
+    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: 1, waves: content.tuning.run.waves }));
+    expect(hudText('core')).toBe(t('ui.hud.core', { hp: content.tuning.run.coreHp }));
+    expect(hudText('atp')).toBe(t('ui.hud.atp', { atp: content.tuning.economy.startAtp }));
+    expect(hudText('seed'), 'сид забега — из `?seed=` адреса страницы').toBe(t('ui.hud.seed', { seed: '0A7F19C2' }));
+
+    const { store, run, dispatch } = wiring as BootstrapWiring;
+    expect(run.model.masterSeed, 'тот же сид лежит в снимке забега').toBe(0x0a7f19c2);
+    expect(store.get().run, 'снимок забега уехал в стор').not.toBeNull();
+
+    // Остаток АТФ на полосе — ЖИВОЕ значение из стора, а не стартовый капитал из ручек. На старте
+    // эти два источника совпадают, поэтому сверка выше одна зелена и у подписки, печатающей
+    // `tuning.economy.startAtp`: «АТФ 118» вайрфрейма §14.2 при таком дефекте застывает и не
+    // меняется ни от покупки, ни от отказа. Тратится настоящей проводкой (D253), а не `set` в
+    // стор: платит за башню именно `dispatch`.
+    const tower = 'tower:macrophage';
+    const [cell] = buildableCells(pickBiome(content.biomes), 1);
+    await act(async () => {
+      dispatch({ type: 'build', tower, cell });
+    });
+    const left = store.get().atp;
+    expect(left, 'покупка изменила остаток — иначе источники по-прежнему неразличимы').not.toBe(
+      content.tuning.economy.startAtp,
+    );
+    expect(hudText('atp'), 'остаток АТФ на полосе — из стора').toBe(t('ui.hud.atp', { atp: left }));
+
+    // Отчёт: строка «⟳ Штамм готовится…» и запертая «Дальше» — то, ради чего карточка и заведена.
+    // Подписка, печатающая только фазу `build`, не покажет их игроку ни разу.
+    const report: RunModel = { ...run.model, state: 'report', evolving: true };
+    await act(async () => {
+      store.set({ run: report });
+    });
+    expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
+    // «Дальше» заперта в обеих фазах: действия у неё нет, и живой она не бывает никогда.
+    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+    // А «Готов» — наоборот: в отчёте заперта, в строительстве живая.
+    expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в отчёте «Готов» заперт').toBe(true);
+
+    // И обратно в `build`: строка гаснет, «Готов» отпирается.
+    await act(async () => {
+      store.set({ run: { ...report, state: 'build', evolving: false } });
+    });
+    expect(hudText('strain')).toBe('');
+    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в строительстве «Готов» живой').toBe(
+      false,
+    );
+
+    window.history.replaceState(null, '', search === '' ? '/' : search);
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstrap подаёт счётчику кадров окно фоновой эволюции, а не соседнее', async () => {
+    // Счётчик сам по себе проверен (`frame-stats.test.ts`), но его ПРОВОДКА — нет, и спек полного
+    // забега её не видит: свидетельство (4) критерия T-0.6.6 читает «кадров больше нуля», а
+    // ненулевая сводка получается при любом окне — при перепутанном, при инвертированном
+    // (`markEvolving(!evolving)`) и при открытом на весь забег. Здесь окно проверяется с обеих
+    // сторон: кадры фазы `build` в сводку не идут, кадры отчёта идут, после прихода поколения счёт
+    // снова стоит.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const ticker = drivenTicker();
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: ticker.app,
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const stats = window.__antigen?.frameStats;
+    expect(stats, 'точка входа публикует сводку счётчика кадров').toBeDefined();
+    const { store, run } = wiring as BootstrapWiring;
+
+    // Забег начинается фазой `build` (§4.2): окно закрыто, и кадры игрока счётчику не принадлежат.
+    expect(store.get().run?.evolving, 'на старте фоновой эволюции нет').toBe(false);
+    ticker.frame(20);
+    ticker.frame(50);
+    expect(stats?.frames, 'кадры вне окна эволюции не считаются').toBe(0);
+
+    // Отчёт поднимает флаг (§4.4) — и ровно это значение обязано доехать до счётчика.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'report', evolving: true } });
+    });
+    ticker.frame(20);
+    ticker.frame(10);
+    expect(stats?.frames, 'кадры окна фоновой эволюции посчитаны').toBe(2);
+    expect(stats?.worstMs, 'самый долгий кадр окна измерен').toBe(20);
+
+    // Промах дедлайна выпускает забег в `build` с ПОДНЯТЫМ флагом (§8.12) — и это единственный
+    // случай, который отличает окно от состояния `report`. Без него подсадка «мерить по состоянию»
+    // проходит весь пакет зелёной: во всех прочих снимках флаг и состояние совпадают, а кадры,
+    // которые эволюция делит с игроком, — как раз те, ради которых счётчик и заведён.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build', evolving: true } });
+    });
+    ticker.frame(30);
+    expect(stats?.frames, 'счёт идёт по флагу, а не по состоянию отчёта').toBe(3);
+    expect(stats?.worstMs, 'и худший кадр обновился в том же окне').toBe(30);
+
+    // Поколение пришло, окно закрылось: накопленное цело, новые кадры в сводку не идут.
+    await act(async () => {
+      store.set({ run: { ...run.model, state: 'build', evolving: false } });
+    });
+    ticker.frame(50);
+    expect(stats?.frames, 'после окна счёт стоит').toBe(3);
+    expect(stats?.worstMs, 'кадр вне окна в сводку не попал').toBe(30);
+
+    // Свидетельство (3) критерия дня: хук печатает число ПОСЧИТАННЫХ поколений, а не номер
+    // текущего. Сдвиг на единицу сделал бы зелёной сборку, где эволюция не считала ни разу.
+    await act(async () => {
+      store.set({ run: { ...run.model, generation: 7 } });
+    });
+    expect(window.__antigen?.run?.generations, 'поколений посчитано на одно меньше номера').toBe(6);
+    await act(async () => {
+      store.set({ run: { ...run.model, generation: 1 } });
+    });
+    expect(window.__antigen?.run?.generations, 'у стартовой популяции посчитано ноль').toBe(0);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstrap доносит выбранную среду ядра до хука неизменной', async () => {
+    // Свидетельство (2) критерия T-0.6.6 («`run.mode` равен `worker`») в спеке самоподтверждающееся:
+    // он сравнивает поле хука с литералом, а не с наблюдаемой величиной. Проводку держит эта
+    // проверка: хук обязан печатать `mode` СНИМКА забега, а не своё решение о среде. Под jsdom
+    // глобала `Worker` нет вовсе, поэтому `createCoreClients()` выбирает `fallback` — это и есть
+    // независимая величина, с которой сверяется хук.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (_availW: number, _availH: number): void => {},
+          } as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store, run } = wiring as BootstrapWiring;
+    expect(typeof Worker, 'под jsdom глобала Worker нет — забег считает срезами главного потока').toBe('undefined');
+    expect(store.get().run?.mode, 'выбор среды сделал createCoreClients').toBe('fallback');
+    expect(window.__antigen?.run?.mode, 'хук печатает mode снимка забега, а не свой литерал').toBe(
+      store.get().run?.mode,
+    );
+
+    // Второе значение приезжает снимком: подмена, всегда печатающая `fallback`, краснеет здесь.
+    await act(async () => {
+      store.set({ run: { ...run.model, mode: 'worker' } });
+    });
+    expect(window.__antigen?.run?.mode, 'снимок со средой worker доехал до хука неизменным').toBe('worker');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('сообщение error обоих клиентов доезжает до списка сбоев неизменным', () => {
+    // Свидетельство «ошибок протокола §17.7 за забег нет» самоподтверждающееся: спек сравнивает
+    // пустой список с пустым, и одинаково зелен при рабочей записи и при наблюдателе, который не
+    // пишет ничего. Проводку держит эта проверка.
+    //
+    // Слушается САМО сообщение, а не отказ промиси: `acceptError` роняет только то, что сейчас в
+    // полёте, поэтому `error`, пришедший, когда в полёте нет ничего, отказом не наблюдается вовсе —
+    // а «Грабли» карточки требуют проверять именно сообщение, потому что консоль страницы слепа ко
+    // всему, что случилось внутри воркера.
+    const evo = createFakeClient();
+    const sim = createFakeClient();
+    const seen: string[] = [];
+    const clients = watchCoreErrors({ evo, sim, mode: 'fallback' }, (message) => seen.push(message));
+
+    expect(clients.evo, 'наблюдатель не подменяет клиента — он только подписывается').toBe(evo);
+    expect(clients.sim).toBe(sim);
+    expect(clients.mode, 'выбор среды сквозь наблюдателя проходит неизменным').toBe('fallback');
+
+    // Оба клиента пары, а не только `evo`: сбой лок-степа теряется так же тихо.
+    evo.fireError('evolve: конвейер упал');
+    sim.fireError('stepWave: волна не начата');
+    expect(seen, 'оба сообщения записаны дословно и в порядке прихода').toEqual([
+      'evolve: конвейер упал',
+      'stepWave: волна не начата',
+    ]);
+  });
+
+  it('нажатие «Готов» в HUD доходит до забега — провод целиком, а не половина', async () => {
+    // Единственное, ради чего кнопка и заведена. Половина провода — «`mountHud` зовёт `onReady`» —
+    // проверена в hud.test.tsx со своим спаем; вторая, «`onReady` точки входа зовёт `run.ready()`»,
+    // не проверялась ничем: пустое тело обработчика проходило и `typecheck`, и весь набор, и спек
+    // полного забега (он заказывает волны хуком, а по узлу кнопки не кликает ни разу).
+    //
+    // Ждать волну не нужно: `ready()` применяет переход СИНХРОННО, до первого `await`, — значит
+    // состояние `wave` в сторе и есть доказательство того, что нажатие дошло.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    sizeOf(element('#app'), 1280, 720);
+    sizeOf(element('#panel'), 480, 720);
+    stubContentFetch();
+
+    const field = new Container();
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field,
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+
+    const { store } = wiring as BootstrapWiring;
+    const button = element('#hud [data-hud="ready"]') as HTMLButtonElement;
+    expect(store.get().run?.state, 'забег ждёт игрока в фазе строительства').toBe('build');
+    expect(button.disabled, 'и кнопка живая').toBe(false);
+
+    act(() => {
+      button.click();
+    });
+
+    expect(store.get().run?.state, 'нажатие дошло до забега: волна началась').toBe('wave');
   });
 
   it('импорт точки входа не запускает bootstrap', async () => {
