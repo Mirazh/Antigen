@@ -267,6 +267,13 @@ class PortClient implements CoreClient {
   startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {
     this.chunks = [];
     this.waving = deferred<WaveResult>();
+    // Промись итога волны рождается ЗДЕСЬ, а забирает её `finish()` — и только в конце волны.
+    // Между этими двумя точками её не держит никто, поэтому сбой ядра посреди волны роняет её в
+    // отказ, которого никто не ждёт: среда объявляет `unhandledrejection` и валит прогон, хотя сам
+    // сбой обработан — `onError` его объявил, а шаг отклонён своим отказом. Пустой обработчик
+    // вешается на ту же промись и только снимает этот ярлык: `finish()` отдаёт ИСХОДНУЮ промись,
+    // и её отказ вызывающий по-прежнему видит.
+    this.waving.promise.catch(() => undefined);
     this.send({ type: 'startWave', layout, waveSpec: spec, seed, coreHp });
   }
 
