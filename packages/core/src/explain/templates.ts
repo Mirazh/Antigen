@@ -76,34 +76,29 @@ export const TEMPLATE_IDS: readonly string[] = [
  * принадлежат самой строке шаблона. Один плейсхолдер на два id был бы и конкатенацией, запрещённой
  * §14.6, и парой id в одном значении, запрещённой D128.
  *
- * `T_CHAMPION` — единственная строка без `{gen}`: «Чемпион штамма: …» начинается не с поколения.
- * Инвариант «у каждого шаблона есть gen» ложен, и заводить его нельзя.
+ * **`{gen}` и `{niche_name}` в этой таблице не стоят ни у одного шаблона** (D279). Их печатает
+ * ЗАГОЛОВОК карты — `card.header`, «Поколение {gen} · линия „{niche_name}“», — и до D279 четырнадцать
+ * шаблонов начинались с «Поколение {gen}: », а два несли ещё и имя линии, то есть каждая карта
+ * печатала поколение дважды. `params` при этом обоих имён не лишается: их кладёт `buildParams` как
+ * плейсхолдеры заголовка (`CARD_HEADER_PLACEHOLDERS`, D244), и сверка «ключи `params` против этой
+ * таблицы» обязана считать их законными, а не лишними.
  */
 export const TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
-  T_RESIST: [
-    'gen',
-    'gene_name',
-    'value_pct',
-    'damage_type_ru',
-    'delta_signed',
-    'death_share',
-    'tower_name',
-    'landmark',
-  ],
-  T_RESIST_SIGNAL: ['gen', 'delta_signed', 'tower_name', 'sec'],
-  T_SPEED: ['gen', 'delta_signed', 'tower_name', 'landmark', 'sec'],
-  T_HP: ['gen', 'delta_signed', 'survive_share', 'tower_name'],
-  T_STAT: ['gen', 'gene_name', 'delta_signed', 'attribution'],
-  T_ROUTE: ['gen', 'route_name', 'leak_share'],
-  T_FEAR: ['gen', 'tower_name', 'delta_pct'],
-  T_CHOKE: ['gen', 'choke_name', 'sec'],
-  T_BEHAVIOR_NEW: ['gen', 'behavior_name', 'behavior_hint'],
-  T_BEHAVIOR_MORE: ['gen', 'behavior_name', 'param_before', 'param_after', 'attribution'],
-  T_ARMOR: ['gen', 'delta_signed', 'tower_name', 'delta_pct'],
-  T_GROUP: ['gen', 'n', 'tower_name', 'retargets'],
-  T_DECOY: ['gen', 'share', 'waste_pct'],
-  T_CONSOLIDATE: ['gen', 'niche_name', 'gene_name'],
-  T_CHAMPION: ['niche_name', 'top_gene_1', 'top_gene_2', 'cost_mult'],
+  T_RESIST: ['gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark'],
+  T_RESIST_SIGNAL: ['delta_signed', 'tower_name', 'sec'],
+  T_SPEED: ['delta_signed', 'tower_name', 'landmark', 'sec'],
+  T_HP: ['delta_signed', 'survive_share', 'tower_name'],
+  T_STAT: ['gene_name', 'delta_signed', 'attribution'],
+  T_ROUTE: ['route_name', 'leak_share'],
+  T_FEAR: ['tower_name', 'delta_pct'],
+  T_CHOKE: ['choke_name', 'sec'],
+  T_BEHAVIOR_NEW: ['behavior_name', 'behavior_hint'],
+  T_BEHAVIOR_MORE: ['behavior_name', 'param_before', 'param_after', 'attribution'],
+  T_ARMOR: ['delta_signed', 'tower_name', 'delta_pct'],
+  T_GROUP: ['n', 'tower_name', 'retargets'],
+  T_DECOY: ['share', 'waste_pct'],
+  T_CONSOLIDATE: ['gene_name'],
+  T_CHAMPION: ['top_gene_1', 'top_gene_2', 'cost_mult'],
 };
 
 /**

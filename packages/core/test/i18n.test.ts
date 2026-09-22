@@ -216,16 +216,14 @@ describe('T-0.4.5 · локализация RU/EN', () => {
     const victim = cardKey('T_ROUTE');
     const broken: Bundle = { ...ru, [victim]: `${ru[victim]} {counter}` };
     expect(templateErrors(broken)).toEqual([
-      `у строки «${victim}» плейсхолдеры «counter,gen,leak_share,route_name» против таблицы «gen,leak_share,route_name»`,
+      `у строки «${victim}» плейсхолдеры «counter,leak_share,route_name» против таблицы «leak_share,route_name»`,
     ]);
   });
 
   it('плейсхолдеры card.T_ совпадают с таблицей: пропущенный плейсхолдер в ru.json роняет сверку', () => {
     const victim = cardKey('T_CONSOLIDATE');
     const broken: Bundle = { ...ru, [victim]: ru[victim].replace('{gene_name}', 'ген') };
-    expect(templateErrors(broken)).toEqual([
-      `у строки «${victim}» плейсхолдеры «gen,niche_name» против таблицы «gen,gene_name,niche_name»`,
-    ]);
+    expect(templateErrors(broken)).toEqual([`у строки «${victim}» плейсхолдеры «» против таблицы «gene_name»`]);
   });
 
   it('плейсхолдеры card.T_ совпадают с таблицей: шестнадцатый ключ card.T_* роняет сверку', () => {

@@ -471,7 +471,7 @@ describe('T-0.4.5 · локализация RU/EN', () => {
     const victim = 'card.T_ROUTE';
     const broken: Bundle = { ...en, [victim]: en[victim].replace('{leak_share}', 'more') };
     expect(parityErrors(ru, broken)).toEqual([
-      `у ключа «${victim}» плейсхолдеры «gen,leak_share,route_name» против «gen,route_name»`,
+      `у ключа «${victim}» плейсхолдеры «leak_share,route_name» против «route_name»`,
     ]);
   });
 

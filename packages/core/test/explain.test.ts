@@ -1051,32 +1051,31 @@ describe('T-0.4.2 · оснастка: фикстура входа карт', ()
  * (D239), — наборов плейсхолдеров эти решения не меняли. Набор изменило одно: D242 разложил зону
  * `T_SPEED` на `{tower_name}` и `{landmark}`.
  *
- * `T_CHAMPION` — единственный шаблон без `{gen}`: «Чемпион штамма: …» начинается не с поколения.
- * Инвариант «у всех есть gen» ложен, и это записано здесь, чтобы его не завели.
+ * **Ни у одной строки нет `{gen}` и `{niche_name}`** (D279): их печатает заголовок карты, и до D279
+ * четырнадцать шаблонов начинались с «Поколение {gen}: », а два несли ещё и имя линии — то есть
+ * каждая карта печатала поколение дважды. В `params` оба имени остаются: их кладёт `buildParams`
+ * плейсхолдерами заголовка (D244), и проверяются они отдельным списком ниже.
  */
 const TEMPLATE_TABLE: readonly (readonly [string, readonly string[]])[] = [
-  [
-    'T_RESIST',
-    ['gen', 'gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark'],
-  ],
-  ['T_RESIST_SIGNAL', ['gen', 'delta_signed', 'tower_name', 'sec']],
+  ['T_RESIST', ['gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark']],
+  ['T_RESIST_SIGNAL', ['delta_signed', 'tower_name', 'sec']],
   // Зону называют ДВА плейсхолдера, а слова «зону … у …» принадлежат самой строке (D242):
   // «линия проходила зону {tower_name} у {landmark} на {sec} с быстрее». Плейсхолдера
   // `{zone_name}` не существует — он был бы конкатенацией (§14.6) и парой id в одном значении
   // (D128).
-  ['T_SPEED', ['gen', 'delta_signed', 'tower_name', 'landmark', 'sec']],
-  ['T_HP', ['gen', 'delta_signed', 'survive_share', 'tower_name']],
-  ['T_STAT', ['gen', 'gene_name', 'delta_signed', 'attribution']],
-  ['T_ROUTE', ['gen', 'route_name', 'leak_share']],
-  ['T_FEAR', ['gen', 'tower_name', 'delta_pct']],
-  ['T_CHOKE', ['gen', 'choke_name', 'sec']],
-  ['T_BEHAVIOR_NEW', ['gen', 'behavior_name', 'behavior_hint']],
-  ['T_BEHAVIOR_MORE', ['gen', 'behavior_name', 'param_before', 'param_after', 'attribution']],
-  ['T_ARMOR', ['gen', 'delta_signed', 'tower_name', 'delta_pct']],
-  ['T_GROUP', ['gen', 'n', 'tower_name', 'retargets']],
-  ['T_DECOY', ['gen', 'share', 'waste_pct']],
-  ['T_CONSOLIDATE', ['gen', 'niche_name', 'gene_name']],
-  ['T_CHAMPION', ['niche_name', 'top_gene_1', 'top_gene_2', 'cost_mult']],
+  ['T_SPEED', ['delta_signed', 'tower_name', 'landmark', 'sec']],
+  ['T_HP', ['delta_signed', 'survive_share', 'tower_name']],
+  ['T_STAT', ['gene_name', 'delta_signed', 'attribution']],
+  ['T_ROUTE', ['route_name', 'leak_share']],
+  ['T_FEAR', ['tower_name', 'delta_pct']],
+  ['T_CHOKE', ['choke_name', 'sec']],
+  ['T_BEHAVIOR_NEW', ['behavior_name', 'behavior_hint']],
+  ['T_BEHAVIOR_MORE', ['behavior_name', 'param_before', 'param_after', 'attribution']],
+  ['T_ARMOR', ['delta_signed', 'tower_name', 'delta_pct']],
+  ['T_GROUP', ['n', 'tower_name', 'retargets']],
+  ['T_DECOY', ['share', 'waste_pct']],
+  ['T_CONSOLIDATE', ['gene_name']],
+  ['T_CHAMPION', ['top_gene_1', 'top_gene_2', 'cost_mult']],
 ];
 
 /**
