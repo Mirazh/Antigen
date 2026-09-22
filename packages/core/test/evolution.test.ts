@@ -2405,7 +2405,6 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
     const pop = concentratedPopulation();
     const fitness = fitnessList(descendingValues(pop.size));
     const budget = testBudget();
-    const layout = testLayout();
     const short = Int16Array.from([0, 1, 2]);
     expect(() => evolve(testContent, pop, fitness, short, budget, testLimits(), evoRng(), emptyDiversity())).toThrow(
       /элит/,

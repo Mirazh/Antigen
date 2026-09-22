@@ -86,7 +86,6 @@ import type {
   TowerJson,
   TuningJson,
   WaveResult,
-  WaveSpec,
 } from '@antigen/core';
 import {
   GENE_COUNT,

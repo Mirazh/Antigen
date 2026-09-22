@@ -28,7 +28,6 @@
 import { hashWaveEnd } from '../hash/fnv';
 import type { Sfc32 } from '../rng/sfc32';
 import { seedStream } from '../rng/sfc32';
-import type { BiomeData } from '../content/biome';
 import type { ContentIndex } from '../content/index';
 import type { Action } from './actions';
 import { EVENT_STRIDE, EventType, pushEvent } from './events';

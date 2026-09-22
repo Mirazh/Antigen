@@ -48,7 +48,6 @@ import type {
 import {
   GENE_COUNT,
   PROTO_TOWER_IDS,
-  biomass,
   biomassDiff,
   budgetFromTuning,
   composeWave,
@@ -464,7 +463,6 @@ class Run implements RunMachine {
     if (started !== 'build') return;
     this.apply({ type: 'ready', arsenal: this.arsenal() });
 
-    const { deps } = this;
     const wave = this.current.wave;
     let result: WaveResult;
     try {

@@ -82,7 +82,6 @@ class FakeClient implements FakeCoreClient {
 
   /** Наблюдатель сообщения `error`; `null`, пока никто не подписался. */
   private errorCb: ((message: string) => void) | null = null;
-  private progressCb: ProgressHandler | null = null;
   private eventsCb: EventsHandler | null = null;
 
   get evolving(): boolean {
@@ -98,7 +97,6 @@ class FakeClient implements FakeCoreClient {
       throw new Error('FakeCoreClient.evolve: поколение уже считается — так же отвечает настоящий клиент');
     }
     this.requests.push(req);
-    this.progressCb = onProgress;
     const pending = deferred<EvolvedResult>();
     this.pendingEvolve = pending;
     return pending.promise;
@@ -148,7 +146,6 @@ class FakeClient implements FakeCoreClient {
   settleEvolve(result: EvolvedResult): void {
     const pending = this.pendingEvolve;
     this.pendingEvolve = null;
-    this.progressCb = null;
     if (pending === null) throw new Error('FakeCoreClient.settleEvolve: поколения никто не заказывал');
     pending.resolve(result);
   }
@@ -156,7 +153,6 @@ class FakeClient implements FakeCoreClient {
   failEvolve(message: string): void {
     const pending = this.pendingEvolve;
     this.pendingEvolve = null;
-    this.progressCb = null;
     if (pending === null) throw new Error('FakeCoreClient.failEvolve: поколения никто не заказывал');
     pending.reject(new Error(message));
   }
