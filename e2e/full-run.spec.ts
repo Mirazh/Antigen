@@ -128,6 +128,8 @@ interface RunView {
   errors: string[];
   /** Наибольшее число видов патогенов на слое `creatures` за забег — след представления. */
   peakViews: number;
+  /** Наименьшее HP ядра, показанное HUD за забег: живое число существует только в разгар волны. */
+  minCoreHp: number;
 }
 
 /** Сводка счётчика кадров окна эволюции (T-0.6.6, §17.8). */
@@ -149,7 +151,7 @@ interface HookGlobal {
   __antigen?: {
     frameStats?: FrameView;
     run?: Omit<RunView, 'peakViews'> & {
-      render: { peakViews: number };
+      render: { peakViews: number; minCoreHp: number };
       build(action: BuildAction): string | null;
       ready(): Promise<void>;
     };
@@ -199,6 +201,7 @@ test('Полный забег доигрывается до конечного �
   // забег решает, что волна была последней (§18.5). Оттуда же цены башен — ими сверяется постройка.
   const content = loadContentFromDisk();
   const waves = content.tuning.run.waves;
+  const coreHpMax = content.tuning.run.coreHp;
   const fixture = readFixture();
   // Фикстура обязана что-то строить: пустой сценарий сделал бы свидетельство постройки немым.
   expect(priceOf(actionsFor(fixture, 1), content.towers), 'фикстура тратит капитал на первой волне').toBeGreaterThan(0);
@@ -240,6 +243,7 @@ test('Полный забег доигрывается до конечного �
         mode: run.mode,
         errors: run.errors,
         peakViews: run.render.peakViews,
+        minCoreHp: run.render.minCoreHp,
       };
     });
 
@@ -322,8 +326,16 @@ test('Полный забег доигрывается до конечного �
     // Свидетельство 5 снимается на ПЕРВОЙ же волне, а не в конце забега: волна, на которой
     // представление не завело ни одного вида, нарисована не была, и ждать ради этого ещё
     // одиннадцать волн незачем.
+    //
+    // Тем же снимком берётся и свидетельство 7 (D280): HP ядра, показанное игроку, за первую же
+    // волну обязано ОПУСТИТЬСЯ ниже стартового. Спрашивать его после волны бесполезно —
+    // `coreHpRestore` возвращает полное (D22), — поэтому страница копит минимум сама, как и число
+    // видов. Сборка, в которой живое HP не доехало до HUD, оставляет здесь стартовое значение и
+    // доигрывает забег как ни в чём не бывало: ровно то, что игрок описал как «ядро не бьётся».
     if (played === 1) {
-      expect((await runView()).peakViews, 'видов патогенов на слое creatures за первую волну').toBeGreaterThan(0);
+      const afterFirst = await runView();
+      expect(afterFirst.peakViews, 'видов патогенов на слое creatures за первую волну').toBeGreaterThan(0);
+      expect(afterFirst.minCoreHp, 'HP ядра на экране падало по ходу первой волны').toBeLessThan(coreHpMax);
     }
 
     // Выход из отчёта — `evolved` или дедлайн (C2, §4.2): ждём по состоянию, а не по часам.
@@ -376,6 +388,13 @@ test('Полный забег доигрывается до конечного �
     );
     expect(final.generations, 'поколений не больше, чем отчётов').toBeLessThanOrEqual(reports);
     expect(final.generations, 'эволюция считала').toBeGreaterThan(0);
+  }
+
+  // Свидетельство 7, вторая половина (D280): у проигранного забега живой канал обязан был показать
+  // НОЛЬ. Модель и журнал — два независимых источника одного числа, и сходятся они только если
+  // читатель журнала берёт то самое поле записи `LEAK`: сдвиг на слово даст не ноль, а чужое число.
+  if (final.state === 'defeat') {
+    expect(final.minCoreHp, 'поражение видно и живым числом HUD, а не только моделью').toBe(0);
   }
 
   // Свидетельство 4, вторая половина: окно замера открывалось и кадры в нём были. Вместе с нулём

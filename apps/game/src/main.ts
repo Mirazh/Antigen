@@ -385,7 +385,11 @@ function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace, st
     // виден. Снимок ставится только на утечках: между ними HP ядра не меняется по построению.
     const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp, (events, count) => {
       const hp = coreHpFromJournal(events, count);
-      if (hp !== null) store.set({ coreHpLive: hp });
+      if (hp === null) return;
+      store.set({ coreHpLive: hp });
+      // След для оснастки, по тому же правилу, что и `peakViews`: живое число существует только в
+      // разгар волны, а спек спрашивает состояние после неё, когда HP уже восстановлено (D22).
+      if (hp < trace.minCoreHp) trace.minCoreHp = hp;
     });
     // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
     // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
@@ -601,7 +605,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
 
   // Следы представления: их копит кадр волны, а читает оснастка (`window.__antigen.run.render`).
   // Объект заводится до забега и живёт весь забег — волн в нём много, а слой существ один.
-  const renderTrace: RunRenderTrace = { peakViews: 0 };
+  const renderTrace: RunRenderTrace = { peakViews: 0, minCoreHp: content.tuning.run.coreHp };
 
   // Забег страницы: сид, пара клиентов ядра и автомат T-0.6.4. Заводится ПОСЛЕ подписки — свой
   // первый снимок он кладёт в стор прямо из конструктора, и подписка, поставленная следом, его бы
