@@ -400,6 +400,7 @@ function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunO
     selectedTower: null,
     hoverCell: -1,
     refusal: null,
+    coreHpLive: null,
     atp: index.tuning.economy.startAtp,
     run: null,
   });

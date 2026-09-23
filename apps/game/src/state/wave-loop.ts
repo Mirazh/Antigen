@@ -32,6 +32,16 @@ import type { Layout, WaveSpec } from '@antigen/core';
 import { MS_PER_TICK } from '@antigen/core';
 
 import type { Playback } from '../render/playback';
+
+/**
+ * Наблюдатель журнала волны: тот же срез, что уходит в воспроизведение, для тех, кому нужно ЧИСЛО,
+ * а не кадр (D280). Первый такой — живое HP ядра: его несёт пятое поле записи `LEAK` (§17.5), и
+ * другого канала у него нет, потому что `SimState` за Worker-ом главному потоку не виден.
+ *
+ * Читать срез обязательно СИНХРОННО: буфер приходит видом на чужую память и уезжает обратно
+ * сообщением `eventsReturn` сразу после обработчика (D266, D118).
+ */
+export type JournalWatcher = (events: Int32Array, count: number) => void;
 import { applyEvents, interpolate } from '../render/playback';
 import type { CoreClient } from '../worker/client';
 
@@ -119,11 +129,18 @@ class ClientWaveLoop implements WaveLoop {
     seed: number,
     private readonly pb: Playback,
     coreHp?: number,
+    watch?: JournalWatcher,
   ) {
     // Журнал идёт в воспроизведение прямо из обработчика: буфер приходит видом на чужую память и
     // сейчас же уедет обратно `eventsReturn`-ом (D266), поэтому читать его надо здесь и сразу.
+    //
+    // Второй читатель — наблюдатель журнала (D280), и он читает ТОТ ЖЕ срез в том же обработчике:
+    // `CoreClient.onEvents` держит ровно одного подписчика, а заводить второго значило бы решать,
+    // кто из двух опоздает к отсоединению буфера. Порядок: сперва представление, потом наблюдатель
+    // — у представления есть право на кадр, у наблюдателя только на число.
     client.onEvents((events, count) => {
       applyEvents(this.pb, events, count);
+      watch?.(events, count);
     });
     client.startWave(layout, spec, seed, coreHp);
     this.result = client.finish().then((wave) => ({
@@ -201,8 +218,9 @@ export function createWaveLoop(
   seed: number,
   pb: Playback,
   coreHp?: number,
+  watch?: JournalWatcher,
 ): WaveLoop {
-  return new ClientWaveLoop(client, layout, spec, seed, pb, coreHp);
+  return new ClientWaveLoop(client, layout, spec, seed, pb, coreHp, watch);
 }
 
 /**

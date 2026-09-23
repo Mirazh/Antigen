@@ -44,6 +44,7 @@ import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
 import { drawField, drawTowers } from './render/field';
 import type { FrameStats, FrameTicker } from './render/frame-stats';
+import { coreHpFromJournal } from './state/core-hp';
 import { startFrameStats } from './render/frame-stats';
 import { fpsRequested, mountFpsOverlay } from './render/fps-overlay';
 import type { Palette } from './render/palette';
@@ -376,10 +377,16 @@ export interface FrameLayers {
  * @param pal палитра направления
  * @param trace следы представления для оснастки (T-0.6.6)
  */
-function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace): PlayWave {
+function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace, store: Store<UiState>): PlayWave {
   return async (client, waveLayout, spec, seed, coreHp) => {
     const pb = createPlayback({ spec, layers, pal });
-    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp);
+    // Живое HP ядра (D280): запись `LEAK` журнала несёт остаток после утечки, и это единственный
+    // канал, по которому число вообще доходит до главного потока — `SimState` за Worker-ом ему не
+    // виден. Снимок ставится только на утечках: между ними HP ядра не меняется по построению.
+    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp, (events, count) => {
+      const hp = coreHpFromJournal(events, count);
+      if (hp !== null) store.set({ coreHpLive: hp });
+    });
     // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
     // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
     //
@@ -388,8 +395,15 @@ function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace): P
     // Второй `finish()` после конца волны падает «волна не начата» — первый же забег на настоящем
     // Worker-е умирал на первой волне. Обе промиси ждутся вместе, чтобы отказ волны не остался
     // непойманным у второй.
-    const [, result] = await Promise.all([advanceOnFrames(layers.app.ticker, loop, layers, trace), client.finish()]);
-    return result;
+    try {
+      const [, result] = await Promise.all([advanceOnFrames(layers.app.ticker, loop, layers, trace), client.finish()]);
+      return result;
+    } finally {
+      // Волна кончилась — живого числа больше нет, и HUD возвращается к модели забега. В `finally`,
+      // а не после `await`: волна вправе кончиться отказом (D269), и оставленное число показывало бы
+      // HP посреди боя, которого уже нет.
+      store.set({ coreHpLive: null });
+    }
   };
 }
 
@@ -526,6 +540,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     hoverCell: -1,
     refusal: null,
     atp: content.tuning.economy.startAtp,
+    coreHpLive: null,
     // Снимок забега кладёт сюда автомат T-0.6.4 — он заводится ниже, когда есть куда писать.
     run: null,
   });
@@ -548,6 +563,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // посреди синхронного блока, в котором `run` присваивается.
   mountHud(hud, {
     waves: content.tuning.run.waves,
+    coreHpMax: content.tuning.run.coreHp,
     onReady: (): void => {
       // Сообщение о сбое уже объявил `onError` пары клиентов, и второй обработчик превратил бы
       // одно сообщение в два. Но промись, отпущенную в `void`, отказ D269 роняет без единого
@@ -560,7 +576,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // `report`, остаток АТФ меняется в `build`, HP ядра — после волны. Отбор по состоянию оставил бы
   // игроку «⟳ Штамм готовится…» до конца забега.
   store.subscribe((state) => {
-    if (state.run !== null) renderHud(state.run, state.atp);
+    if (state.run !== null) renderHud(state.run, state.atp, state.coreHpLive);
   });
 
   // Счётчик кадров §17.8 на тикере Pixi. Окно замера — флаг `evolving` снимка забега: он поднят
@@ -600,7 +616,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     difficulty: RUN_DIFFICULTY,
     // Волну играет лок-степ дня 5 на настоящем воспроизведении, шагом на КАДР тикера Pixi (§17.8,
     // D109): волна идёт по часам игрока, а не так быстро, как ядро успевает считать.
-    playWave: playWaveWith(render, pal, renderTrace),
+    playWave: playWaveWith(render, pal, renderTrace, store),
   });
 
   // Срок жизни тоста §14.2 держится здесь, в воронке, а не в самом тосте: ключ отказа кладёт в стор

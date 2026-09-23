@@ -108,7 +108,14 @@ function element(selector: string): HTMLElement {
 
 /** Состояние UI фазы 0 на старте: капитал — `tuning.economy.startAtp` (D9, D253). */
 function freshState(): UiState {
-  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp, run: null };
+  return {
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: content.tuning.economy.startAtp,
+    coreHpLive: null,
+    run: null,
+  };
 }
 
 /** Пустая расстановка игрока в биоме забега. */

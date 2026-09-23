@@ -289,7 +289,14 @@ function layersStub(): RenderApp {
 
 /** Состояние UI со снимком забега: остальные поля — стартовые (D9, D253). */
 function uiState(run: RunModel | null): UiState {
-  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp, run };
+  return {
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: content.tuning.economy.startAtp,
+    coreHpLive: null,
+    run,
+  };
 }
 
 /** Поднятые слои теста: снимаются после каждой проверки. */
@@ -310,7 +317,7 @@ let unmounts: (() => void)[] = [];
  */
 function mount(waves: number = content.tuning.run.waves, onReady: () => void = () => readyClicks++): void {
   act(() => {
-    unmounts.push(mountHud(element('#hud'), { waves, onReady }));
+    unmounts.push(mountHud(element('#hud'), { waves, coreHpMax: content.tuning.run.coreHp, onReady }));
   });
 }
 
@@ -386,6 +393,9 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
       'atp',
       'wave',
       'generation',
+      // Полоса ядра стоит ПЕРЕД числом, как в вайрфрейме: «Ядро [##########] 1000» (D280).
+      'core-bar',
+      'core-bar-fill',
       'core',
       'seed',
       'ready',
@@ -493,6 +503,31 @@ describe('T-0.6.5 · HUD, карты и минимальный report', () => {
     // говорят игроку разное, и одна строка на обе врала бы в самом частом случае фазы 0.
     expect(text('c-locked'), 'недоступная — причиной, и без цены').toBe(t('counter.locked'));
     expect(text('c-locked')).not.toContain(String(price));
+  });
+
+  it('HP ядра во время волны печатается живым числом, а полоса — долей от стартового (D280)', () => {
+    // До D280 число менялось дважды за волну, а при `coreHpRestore` вход в каждый `build` возвращал
+    // полное: на экране стояло «Ядро 667» весь забег, и это читалось как «ядро неуязвимо» — ложная
+    // обратная связь, а не её отсутствие.
+    mount();
+    const model = runModel({ state: 'wave' });
+    const max = content.tuning.run.coreHp;
+    const half = Math.trunc(max / 2);
+
+    // Вне боя живого числа нет: печатается модель, полоса полная.
+    renderHud(model, SAMPLE_ATP, null);
+    expect(hudText('core'), 'без живого числа печатается модель').toBe(t('ui.hud.core', { hp: model.coreHp }));
+    expect(element('[data-hud="core-bar-fill"]').style.width, 'целое ядро — полная полоса').toBe('100%');
+
+    // Живое число во время волны вытесняет модель, и полоса едет вместе с ним.
+    renderHud(model, SAMPLE_ATP, half);
+    expect(hudText('core'), 'живое число во время волны').toBe(t('ui.hud.core', { hp: half }));
+    expect(element('[data-hud="core-bar-fill"]').style.width, 'половина ядра — половина полосы').toBe('50%');
+
+    // Ноль — законное значение (D97: волна доигрывается и при нулевом HP), и полоса пуста.
+    renderHud(model, SAMPLE_ATP, 0);
+    expect(hudText('core')).toBe(t('ui.hud.core', { hp: 0 }));
+    expect(element('[data-hud="core-bar-fill"]').style.width).toBe('0%');
   });
 
   it('Готов зовёт забег и живёт ровно в фазе строительства', () => {

@@ -122,6 +122,24 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Полоса HP ядра §14.2 («Ядро [##########] 1000»). Цвета здесь нет по тому же правилу, что и у
+ * панели: палитра живёт файлом контента, второго экземпляра HEX в CSS не заводится. Полоса рисуется
+ * рамкой и заливкой `currentColor` — она наследует цвет текста полосы HUD и остаётся видимой в любой
+ * теме, ничего не называя своим цветом. Ширину заливки пишет `renderHud` процентами (D280). */
+.hud__corebar {
+  display: inline-block;
+  width: 6rem;
+  height: 0.6rem;
+  border: 1px solid currentColor;
+  margin-right: -0.5rem;
+}
+
+.hud__corebar-fill {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+
 .hud__seed {
   font-family: var(--font-mono);
   white-space: nowrap;
