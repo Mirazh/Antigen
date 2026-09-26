@@ -312,7 +312,8 @@ function frame(tk: Ticker): void {
         lobe.position.set(deathX - G.a, walker.y);
         lobe.alpha = 1 - f.fade;
       }
-      // осколок: от передней доли, разгон ×1,0 → ×1,3 за 1,2 с (C5), размер 0,7 проявляется
+      // осколок: от передней доли, разгон ×1,0 → ×1,3 за 1,2 с (C5), размер 0,7 проявляется.
+      // ОТСТУПЛЕНИЕ: Q17 — облик осколка — по гену (круглый), а не по фактической скорости ×1,3.
       const ramp = (u: number): number => 1 + 0.3 * smooth01(u / 1.2);
       let dist = 0;
       for (let u = 0; u < ts; u += 0.02) dist += SPEED * ramp(u) * Math.min(0.02, ts - u);

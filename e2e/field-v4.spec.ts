@@ -9,7 +9,7 @@
  *    различаются (тела живые);
  * 3. без скачков: за кадр 1/60 с нарисованное тело уходит от своего хода меньше чем на 0,8 px поля
  *    (метрика исследования v4), на ×1;
- * 4. вспышки одного источника — не чаще 2 Гц на ×3 (C18.4, D290);
+ * 4. вспышки одного источника — выстрел, попадание, прорыв — не чаще 2 Гц на ×1 и ×3 (C18.4, D290);
  * 5. остаток гибели живёт 1,2 с реального времени и на ×1, и на ×3 (D290).
  *
  * DOM страницы читается строками `evaluate`, как в `ui-v3.spec.ts`: корневой проект собирается без DOM.
@@ -29,7 +29,12 @@ interface HookGlobal {
       advance(frames: number, dtMs: number): Promise<void>;
       snapshot(): Promise<string>;
       poses(): { id: number; px: number; py: number; sx: number; sy: number }[];
-      worldStats(): { flashes: [string, number][]; residues: [number, number][]; tissueK: number } | null;
+      worldStats(): {
+        flashes: [string, number][];
+        residues: [number, number][];
+        tissueK: number;
+        tissueTarget: number;
+      } | null;
     };
   };
 }
@@ -52,9 +57,12 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 async function startWave(page: Page, extra = '', speed = 1): Promise<void> {
   await page.goto(`/?seed=${SEED}&frames=manual${extra}`);
   await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.ui !== undefined);
-  // Ткань из Worker-а — окончательной плотности: иначе снимок зависел бы от того, успел ли растр.
-  await page.waitForFunction(() => ((globalThis as HookGlobal).__antigen?.ui?.worldStats()?.tissueK ?? 0) >= 1);
-  await page.waitForTimeout(2500);
+  // Ткань из Worker-а — той плотности, которую она догоняет при нынешнем масштабе поля: иначе снимок
+  // зависел бы от того, успел ли чёткий растр прийти после растра 1×.
+  await page.waitForFunction(() => {
+    const st = (globalThis as HookGlobal).__antigen?.ui?.worldStats();
+    return st !== null && st !== undefined && st.tissueK > 0 && st.tissueK >= st.tissueTarget;
+  });
   await page.evaluate(() => {
     const run = (globalThis as HookGlobal).__antigen?.run;
     run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
@@ -105,7 +113,8 @@ test('«меньше движения»: тела идут ровно по св�
   browser,
 }) => {
   test.setTimeout(120_000);
-  // Наибольший отход нарисованного тела от места симуляции за 3 с волны, px поля.
+  // Наибольший отход нарисованного тела от места симуляции за 15 с волны — тела успевают дойти до
+  // узких мест и изломов пути, px поля.
   const drift = async (extra: string): Promise<{ off: number; pausedSame: boolean }> => {
     const page = await browser.newPage();
     await startWave(page, extra);
@@ -113,7 +122,7 @@ test('«меньше движения»: тела идут ровно по св�
       const ui = (globalThis as HookGlobal).__antigen?.ui;
       if (ui === undefined) return -1;
       let worst = 0;
-      for (let f = 0; f < 180; f++) {
+      for (let f = 0; f < 900; f++) {
         await ui.advance(1, dt);
         for (const p of ui.poses()) worst = Math.max(worst, Math.hypot(p.px - p.sx, p.py - p.sy));
       }
@@ -132,6 +141,8 @@ test('«меньше движения»: тела идут ровно по св�
   const live = await drift('&reduced=0');
   expect(reduced.off, 'в режиме «меньше движения» тело стоит на своём ходу').toBeLessThan(1e-6);
   expect(live.off, 'без режима тело блуждает поперёк хода (D291)').toBeGreaterThan(0.5);
+  // …и недалеко: до 3 px поперёк и до 2,2 px продольного хода (D291), а не на толщину тела у стенки.
+  expect(live.off, 'наибольший отход нарисованного тела от хода ядра, px поля').toBeLessThan(4);
   expect(reduced.pausedSame && live.pausedSame, 'на паузе кадр не меняется в обоих режимах').toBe(true);
 });
 
@@ -140,9 +151,14 @@ test('без скачков на ×1: за кадр тело уходит от �
   await startWave(page);
   const jump = await page.evaluate(async (dt) => {
     const ui = (globalThis as HookGlobal).__antigen?.ui;
-    if (ui === undefined) return -1;
+    if (ui === undefined) return { worst: Infinity, pairs: 0, bends: 0 };
     let prev = new Map<number, { px: number; py: number; sx: number; sy: number }>();
+    // Курс хода по ядру у каждого тела и накопленный поворот: больше 60° — тело прошло излом пути.
+    const course = new Map<number, number>();
+    const turned = new Map<number, number>();
     let worst = 0;
+    let pairs = 0;
+    let bends = 0;
     for (let f = 0; f < 900; f++) {
       await ui.advance(1, dt);
       const cur = new Map(ui.poses().map((p) => [p.id, p]));
@@ -152,14 +168,27 @@ test('без скачков на ×1: за кадр тело уходит от �
         const drawn = Math.hypot(a.px - b.px, a.py - b.py);
         const sim = Math.hypot(a.sx - b.sx, a.sy - b.sy);
         worst = Math.max(worst, drawn - sim);
+        pairs++;
+        if (sim > 1e-6) {
+          const h = Math.atan2(a.sy - b.sy, a.sx - b.sx);
+          const was = course.get(id);
+          if (was !== undefined) {
+            const sum = (turned.get(id) ?? 0) + Math.abs(Math.atan2(Math.sin(h - was), Math.cos(h - was)));
+            turned.set(id, sum);
+          }
+          course.set(id, h);
+        }
       }
       prev = cur;
       if ((globalThis as HookGlobal).__antigen?.run?.state !== 'wave' && f > 10) break;
     }
-    return worst;
+    for (const sum of turned.values()) if (sum > Math.PI / 3) bends++;
+    return { worst, pairs, bends };
   }, FRAME_MS);
-  expect(jump, 'наибольший скачок сверх своего хода, px поля').toBeGreaterThanOrEqual(0);
-  expect(jump).toBeLessThan(0.8);
+  // Проверка не пустая: тел в кадрах много, и изломы пути среди пройденного есть.
+  expect(jump.pairs, 'пар кадров одного тела').toBeGreaterThan(1000);
+  expect(jump.bends, 'тел, прошедших излом пути').toBeGreaterThan(0);
+  expect(jump.worst, 'наибольший скачок сверх своего хода, px поля').toBeLessThan(0.8);
 });
 
 for (const speed of [1, 3]) {
@@ -174,8 +203,13 @@ for (const speed of [1, 3]) {
     let gap = Infinity;
     for (const times of bySource.values())
       for (let i = 1; i < times.length; i++) gap = Math.min(gap, times[i] - times[i - 1]);
-    // Проверка не пустая: башни стреляли, и хотя бы один источник вспыхнул дважды.
+    // Проверка не пустая: башни стреляли и попадали, и хотя бы один источник вспыхнул дважды.
     expect(st?.flashes.length ?? 0, 'вспышек показано').toBeGreaterThan(3);
+    expect(
+      [...bySource.keys()].some((k) => k.startsWith('hit:')),
+      'попадания показаны',
+    ).toBe(true);
+    expect(gap, 'хотя бы один источник вспыхнул дважды').toBeLessThan(Infinity);
     expect(gap, 'наименьший промежуток вспышек одного источника, с').toBeGreaterThanOrEqual(0.5 - 1e-6);
     const lives = (st?.residues ?? []).map(([a, b]) => b - a);
     expect(lives.length, 'остатков гибели дожило до угасания').toBeGreaterThan(0);

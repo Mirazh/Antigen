@@ -86,6 +86,12 @@ const RESIDUE = 1.2;
 /** За сколько секунд после появления блуждание входит в полную силу (D291). */
 const WANDER_FADE_IN = 0.5;
 
+/** Наибольшее блуждание поперёк хода, px (D291). */
+const WANDER_MAX = 3;
+
+/** Доля хода псевдоподии, на которой она касается цели и оставляет вмятину (ART, раздел 4.5). */
+const MAC_TOUCH = 0.45;
+
 /** Сколько записей держит статистика проверок: хватает на минуту боя, дальше старые уходят. */
 const STATS_CAP = 512;
 
@@ -100,8 +106,6 @@ export interface WorldStats {
 const DYING = 0.9;
 /** Окно прорыва: тело гаснет у ворот, с. */
 const LEAKING = 0.45;
-/** Радиус взрыва нейтрофила вокруг цели, клетки (C4). */
-const SPLASH = 0.75;
 /** Длительности выстрелов по кадру, с: псевдоподия, взрыв, полёт капли (ART, раздел 4.5). */
 const MAC_LEN = 0.5;
 const BURST_LEN = 0.6;
@@ -176,6 +180,12 @@ interface Shot {
   /** Где была цель при выстреле (взрыв нейтрофила остаётся на месте). */
   at: { x: number; y: number };
   t0: number;
+  /** Слот башни — источник вспышки (D290). */
+  slot: number;
+  /** Площадь удара вокруг цели, клетки. */
+  splash: number;
+  /** Псевдоподия уже коснулась цели и оставила вмятину. */
+  touched: boolean;
 }
 
 /** Гибель и прорыв после записи журнала. */
@@ -207,6 +217,8 @@ export class StainWorld {
   private cache: TexCache;
   // слои
   private readonly tissue: Sprite;
+  /** Дрожь ткани (смещение по карте дрейфа): снимается в режиме «меньше движения». */
+  private readonly tissueDrift: DisplacementFilter;
   private readonly drift: Sprite;
   private readonly overlay = new Graphics();
   private overlayKey = '';
@@ -239,8 +251,17 @@ export class StainWorld {
   private readonly breaches: { a: number; t0: number }[] = [];
   private readonly foci = new Map<number, { sa: number; n: number; dmg: number }>();
   private readonly gate = makeGate(0.5);
-  private towers: { x: number; y: number; type: string; kind: string; slot: number; radius: number; dmg: string }[] =
-    [];
+  private towers: {
+    x: number;
+    y: number;
+    type: string;
+    kind: string;
+    slot: number;
+    radius: number;
+    /** Площадь удара вокруг цели, клетки: эффект `aoe_radius` башни (C4), 0 — удар по одной цели. */
+    splash: number;
+    dmg: string;
+  }[] = [];
   private readonly blood: {
     sp: Sprite;
     path: number;
@@ -280,9 +301,9 @@ export class StainWorld {
     this.drift.width = deps.biome.width * CELL + 160;
     this.drift.height = deps.biome.height * CELL + 160;
     f.addChild(this.drift);
-    const filter = new DisplacementFilter({ sprite: this.drift, scale: 2.5 });
-    filter.resolution = 'inherit';
-    this.tissue.filters = deps.flags.reduced ? [] : [filter];
+    this.tissueDrift = new DisplacementFilter({ sprite: this.drift, scale: 2.5 });
+    this.tissueDrift.resolution = 'inherit';
+    this.tissue.filters = deps.flags.reduced ? [] : [this.tissueDrift];
     f.addChild(this.overlay, this.bloodLayer, this.inlets, this.plinths, this.under, this.towerLayer, this.ghostLayer);
     this.organSprite = new Sprite();
     this.organSprite.anchor.set(0.5);
@@ -296,7 +317,6 @@ export class StainWorld {
     deps.registry.radiusOf = (g): number => bodyGeom(bodySpec(g, quantizeForVisual(g))).r;
     deps.registry.listen({
       shot: (slot, target, type) => this.onShot(slot, target, type),
-      hit: (id, slot, _dmg, type) => this.onHit(id, slot, type),
       death: (c) => this.onDeath(c),
       leak: (c, dmg) => this.onLeak(c, dmg),
       waveStart: () => this.onWaveStart(),
@@ -540,6 +560,17 @@ export class StainWorld {
   }
 
   /**
+   * Режим «меньше движения» сменился во время игры — системной настройкой (C18.4: уважается по
+   * умолчанию). Косметика читает флаг каждый кадр; дрожь ткани — фильтр, его снимают здесь.
+   *
+   * @param reduced режим включён
+   */
+  setReduced(reduced: boolean): void {
+    this.d.flags.reduced = reduced;
+    this.tissue.filters = reduced ? [] : [this.tissueDrift];
+  }
+
+  /**
    * Новая плотность растра текстур (масштаб поля × плотность экрана, шаг 0,5, до ×5): кэш своей
    * плотности, хранятся два последних (D288).
    *
@@ -558,6 +589,9 @@ export class StainWorld {
         : this.tex('rbc', () => rbc(this.d.pal, K));
     this.organKey = '';
     this.redrawTowers();
+    // Тела гибели и прорыва ставят текстуру один раз: без замены вытесненный кэш уничтожил бы то, что
+    // ещё на экране. Доли дробящегося рисуются заново каждый кадр.
+    for (const g of this.dead) if (g.sp !== null && g.kind !== 'lobe') g.sp.texture = this.bodyTex(g.spec, g.key);
     while (this.caches.size > 2) {
       const first = this.caches.keys().next();
       if (first.done === true) break;
@@ -596,7 +630,8 @@ export class StainWorld {
       sp.position.set(x, y);
       this.towerLayer.addChild(sp);
       const data = content.towers[t.type];
-      return { x, y, type: t.type, kind, slot, radius: data?.radius ?? 0, dmg: data?.damageType ?? '' };
+      const splash = data?.effects.find((e) => e.kind === 'aoe_radius')?.value ?? 0;
+      return { x, y, type: t.type, kind, slot, radius: data?.radius ?? 0, splash, dmg: data?.damageType ?? '' };
     });
     const ff = this.flow(this.layoutRef);
     this.flowDir = ff.dir;
@@ -705,15 +740,16 @@ export class StainWorld {
             ? 'drop'
             : null;
     if (kind === null) return;
-    this.shots.push({ kind, tower: { x: t.x, y: t.y }, target: targetId, at, t0: this.tr });
-  }
-
-  private onHit(id: number, slot: number, typeCode: number): void {
-    if (DAMAGE_TYPES[typeCode] !== 'damage:kinetic') return;
-    const v = this.views.get(id);
-    const t = this.towerAt(slot);
-    if (v === undefined || t === undefined) return;
-    v.hit = { t: this.tr, th: Math.atan2(t.y - v.py, t.x - v.px) };
+    this.shots.push({
+      kind,
+      tower: { x: t.x, y: t.y },
+      target: targetId,
+      at,
+      t0: this.tr,
+      slot,
+      splash: t.splash,
+      touched: false,
+    });
   }
 
   private onDeath(c: CreatureInfo): void {
@@ -865,7 +901,7 @@ export class StainWorld {
     }
 
     // выстрелы
-    const inBurst: { x: number; y: number; b: number }[] = [];
+    const inBurst: { x: number; y: number; b: number; R: number }[] = [];
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
       const k = tr - s.t0;
@@ -882,10 +918,17 @@ export class StainWorld {
         const rc = target ? halfWidth(target.spec) : 10;
         const [px, py] = tipAim(s.tower, tx, ty, rc, 0.85);
         pseudopod(F, s.tower, px, py, Math.sin(Math.PI * ph) * 0.85, living.cell.fill, living.cell.edge);
-        if (ph > 0.45 && ph < 0.75) hitTicks(F, tx, ty, rc, s.tower, pal.kinetic, iface.surface);
+        // Вмятина — от показанной псевдоподии в момент касания, а не от каждой записи `HIT`: попадание
+        // вспыхивает не чаще своего выстрела, то есть не чаще 2 Гц на башню (D290), как в демо.
+        if (!s.touched && ph >= MAC_TOUCH && target !== undefined) {
+          s.touched = true;
+          target.hit = { t: tr, th: Math.atan2(s.tower.y - target.py, s.tower.x - target.px) };
+          this.note(this.stats.flashes, [`hit:${s.slot}`, tr]);
+        }
+        if (ph > MAC_TOUCH && ph < 0.75) hitTicks(F, tx, ty, rc, s.tower, pal.kinetic, iface.surface);
       } else if (s.kind === 'burst') {
         const b = k / BURST_LEN;
-        const R0 = SPLASH * CELL;
+        const R0 = s.splash * CELL;
         const R = reduced ? R0 : R0 * (0.45 + 0.55 * b);
         U.circle(s.at.x, s.at.y, R).fill({ color: pal.oxidative, alpha: reduced ? 0.16 : 0.24 * (1 - b) });
         F.circle(s.at.x, s.at.y, R).stroke({ width: 3.6, color: iface.surface, alpha: reduced ? 0.5 : 0.6 * (1 - b) });
@@ -906,7 +949,7 @@ export class StainWorld {
             .stroke({ width: 4, color: iface.surface, alpha: 0.8 * kk, cap: 'round' });
           F.moveTo(x0, y0).lineTo(x1, y1).stroke({ width: 2, color: pal.oxidative, alpha: kk, cap: 'round' });
         }
-        inBurst.push({ x: s.at.x, y: s.at.y, b });
+        inBurst.push({ x: s.at.x, y: s.at.y, b, R: s.splash });
       } else {
         if (k < DROP_LEN) droplet(F, s.tower, tx, ty, k / DROP_LEN, pal.enzymatic, living.effect.dropletEdge);
         else if (target) pores(F, tx, ty, halfWidth(target.spec), pal.enzymatic, iface.surface, 0.9);
@@ -928,7 +971,7 @@ export class StainWorld {
       // огонь под взрывом: искры у стойкого, подпалины у прочих
       for (const s of inBurst) {
         const r = bodyGeom(v.spec).r;
-        if (Math.hypot(v.px - s.x, v.py - s.y) <= (SPLASH + 0.25 * (v.spec.size - 1)) * CELL) {
+        if (Math.hypot(v.px - s.x, v.py - s.y) <= (s.R + 0.25 * (v.spec.size - 1)) * CELL) {
           const a = reduced ? 0.8 : 1 - s.b;
           if (v.spec.resist[1] >= 2) sparks(F, v.px, v.py, r, s, pal.oxidative, a);
           else scorch(F, v.px, v.py, r, pal.oxidative, a);
@@ -1000,8 +1043,9 @@ export class StainWorld {
       const w1 = TAU * 0.23;
       const w2 = TAU * 0.51;
       let sw = fade * (2 * Math.sin(w1 * t + v.ph[0]) + Math.sin(w2 * t + v.ph[1]));
-      // блуждание — в пределах просвета: чем ближе стенка, тем меньше
-      const room = this.clearance(v.sx, v.sy) - rc;
+      // блуждание — в пределах просвета: чем ближе стенка, тем меньше; тело, которое ход ядра уже
+      // прижал к стенке, не блуждает вовсе. Отрицательный запас сдвигал бы тело вбок на всю толщину.
+      const room = this.wanderRoom(v.sx, v.sy, rc);
       sw = Math.max(-room, Math.min(room, sw));
       let surge: number;
       if (G.kind === 'long') surge = 1.1 * Math.sin(TAU * 0.9 * t + v.ph[2]);
@@ -1058,14 +1102,20 @@ export class StainWorld {
     }
   }
 
-  /** Расстояние от точки до стенки просвета, px (по логической границе); до растра ткани — 3 px. */
-  private clearance(x: number, y: number): number {
+  /**
+   * Запас блуждания поперёк хода, px: от края тела до стенки просвета (по логической границе), не
+   * меньше нуля; до растра ткани стенки не знают, и запас — полные 3 px блуждания (D291).
+   *
+   * @param x место тела по ходу ядра
+   * @param y место тела по ходу ядра
+   * @param rc полутолщина тела поперёк хода
+   */
+  private wanderRoom(x: number, y: number, rc: number): number {
     const f = this.fields;
-    if (f === null) return 3;
+    if (f === null) return WANDER_MAX;
     const xi = Math.max(0, Math.min(f.W - 1, Math.round(x)));
     const yi = Math.max(0, Math.min(f.H - 1, Math.round(y)));
-    const d = -f.sdL0[yi * f.W + xi];
-    return d > 0 ? d : 0;
+    return Math.max(0, -f.sdL0[yi * f.W + xi] - rc);
   }
 
   private dynTex(v: { dyn?: StainView['dyn'] }, paint: (cv: HTMLCanvasElement) => BodyTexture): Texture {
@@ -1215,7 +1265,16 @@ export class StainWorld {
     const O = living.organ;
     const OT = this.organTop;
     const C = this.organAt;
-    const buckets = [...this.foci.values()].map((b) => ({ a: b.sa / b.n, dmg: b.dmg })).sort((p, q) => p.a - q.a);
+    // Очаги — урон, который орган несёт СЕЙЧАС: восстановленное между волнами HP (`coreHpRestore`)
+    // убирает их, иначе «здоровый» орган носил бы очаги всего забега (D286: ровная паренхима).
+    const missing = Math.max(0, this.coreHpStart - Math.trunc((this.coreHpStart * ui.hpPermille) / 1000));
+    if (missing === 0) this.foci.clear();
+    let total = 0;
+    for (const b of this.foci.values()) total += b.dmg;
+    const carried = total > missing ? missing / total : 1;
+    const buckets = [...this.foci.values()]
+      .map((b) => ({ a: b.sa / b.n, dmg: b.dmg * carried }))
+      .sort((p, q) => p.a - q.a);
     for (const b of buckets) {
       const f = Math.min(1, b.dmg / this.coreHpStart / 0.3);
       const la = b.a + (Math.sin(b.a) < 0 ? 1 : -1) * ((55 * Math.PI) / 180);

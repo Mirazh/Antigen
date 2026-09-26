@@ -215,7 +215,7 @@ export function attachInput(deps: InputDeps): AttachedInput {
   target.on('pointerleave', onLeave);
 
   const onKey = (e: KeyboardEvent): void => {
-    // Пробел и Enter на кнопке в фокусе нажимают её — как везде. ОТСТУПЛЕНИЕ (Q23): поведение
+    // Пробел и Enter на кнопке в фокусе нажимают её — как везде. ОТСТУПЛЕНИЕ: Q23 — поведение
     // исследования v3; вопрос о Пробеле на кнопке в фокусе открыт.
     if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -229,7 +229,7 @@ export function attachInput(deps: InputDeps): AttachedInput {
     } else if (k === 'Enter') {
       if (s.run !== null && s.run.state === 'build') deps.ready();
     } else if (k >= '1' && k <= '4') {
-      // ОТСТУПЛЕНИЕ (Q25): 1–4 — башни магазина, B — «Где строить», как в исследовании v3; спор с
+      // ОТСТУПЛЕНИЕ: Q25 — 1–4 — башни магазина, B — «Где строить», как в исследовании v3; спор с
       // клавишами C18.3 (биопсия на B) открыт.
       const tw = shopTowers(deps.content)[Number(k) - 1];
       if (tw !== undefined) store.set(selectTower(s, tw.id));
@@ -238,6 +238,7 @@ export function attachInput(deps: InputDeps): AttachedInput {
     } else if (k === 'b' || k === 'B' || k === 'и' || k === 'И') {
       store.set(toggleBuild(s));
     } else if (k === 'Escape') {
+      // ОТСТУПЛЕНИЕ: Q28 — Esc снимает выбранное (D288), паузу не ставит (C18.4: Space/Esc/кнопка).
       escapeKey(store, deps.hud);
     }
   };

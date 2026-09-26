@@ -330,8 +330,11 @@ describe('точка входа', () => {
       `${L.panel.h}px`,
     ]);
 
-    // …и пересчитывается дальше: без подписки канвас остаётся в старом масштабе навсегда.
-    window.dispatchEvent(new Event('resize'));
+    // …и пересчитывается дальше: без подписки канвас остаётся в старом масштабе навсегда. `act` —
+    // потому что новая раскладка уходит в стор, и HUD с панелью перерисовываются.
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
     expect(resizes).toEqual([placed, placed]);
 
     vi.unstubAllGlobals();

@@ -55,6 +55,9 @@ export function cardCount(
   let n = 0;
   for (const c of registry.live()) if (c.groupIndex === g && c.placed) n++;
   if (n > 0) return { kind: 'on_field', n };
+  // Группа выходит по очереди (`intervalTicks`): первый погиб, а остальные ещё впереди — это «ещё не
+  // вышли», а не «погибли», и «Найти» не запирается (D289).
+  if (count.spawned < count.total) return { kind: 'not_out', n: 0 };
   if (count.died > 0 && count.leaked > 0) return { kind: 'gone', n: 0 };
   if (count.leaked > 0) return { kind: 'leaked', n: 0 };
   if (count.died > 0) return { kind: 'died', n: 0 };

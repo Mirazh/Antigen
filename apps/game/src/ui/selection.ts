@@ -136,7 +136,7 @@ export function toggleDetail(s: Sel, cardId: string): Partial<UiState> {
  * @param cardId `MutationCard.id`
  */
 export function toggleFind(s: Sel, cardId: string): Partial<UiState> {
-  // ОТСТУПЛЕНИЕ (Q22): показанная башня при смене угрозы остаётся, как в исследовании v3; вопрос открыт.
+  // ОТСТУПЛЕНИЕ: Q22 — показанная башня при смене угрозы остаётся, как в исследовании v3; вопрос открыт.
   const next = s.find === cardId ? null : cardId;
   const stack = drop(s.stack, 'creature');
   return { find: next, creature: null, stack: next === null ? drop(stack, 'find') : push(stack, 'find') };

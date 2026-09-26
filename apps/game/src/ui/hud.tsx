@@ -697,7 +697,7 @@ function BottomBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }
         >
           {t(s.paused ? 'ui.button.play' : 'ui.button.pause')}
         </button>
-        {/* ОТСТУПЛЕНИЕ от C1 («×3 после победы»): мета-прогресса в фазе 0 нет, и ×3 доступен сразу. */}
+        {/* ОТСТУПЛЕНИЕ: Q26 — C1 открывает ×3 после победы; мета-прогресса в фазе 0 нет, и ×3 доступен сразу. */}
         {[1, 2, 3].map((k) => (
           <button
             key={k}

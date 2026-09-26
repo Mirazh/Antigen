@@ -22,6 +22,7 @@ import {
 } from '../src/render/preparat/bodies';
 import { makeGate } from '../src/render/preparat/effects';
 import { PoseTrack } from '../src/render/preparat/motion';
+import { cardCount } from '../src/ui/threats';
 
 /** Спецификация тела дикого типа размера 1,0 с правками. */
 function spec(patch: Partial<BodySpec> = {}): BodySpec {
@@ -99,14 +100,12 @@ describe('тело по корзинам ядра (D283–D285)', () => {
 });
 
 describe('курс тела — только по прошлому (D130, D291)', () => {
-  it('хорда по истории: поворот на изломе — после излома, будущие позиции курс не меняют', () => {
+  it('хорда по истории: поворот на изломе начинается только после излома (D130)', () => {
     const track = new PoseTrack();
     for (let x = 0; x <= 100; x += 5) track.push(x, 50);
-    // тело на прямой вправо: курс 0
-    expect(track.chord(100, 50, 20)).toBeCloseTo(0, 9);
-    const before = track.chord(100, 50, 20);
-    // «будущее» в историю не попадает, пока его не прислал тик: курс тот же
-    expect(track.chord(100, 50, 20)).toBe(before);
+    // Тело стоит в самом изломе, следующий тик уведёт его вниз, но курс знает только прошлое: ровно 0.
+    // Курс по пути вперёд (как `bodyPose` демо) здесь уже повернул бы к π/2.
+    expect(track.chord(100, 50, 20)).toBe(0);
     // излом вниз: пока хорда захватывает горизонтальный участок, курс между 0 и π/2
     track.push(100, 55);
     const mid = track.chord(100, 55, 20);
@@ -190,6 +189,24 @@ describe('носители карт (D289)', () => {
       ['w2-e0', 0],
       ['w2-e5', 1],
     ]);
+  });
+});
+
+describe('счётчик носителей карты (D289)', () => {
+  it('первый из группы погиб, остальные ещё не вышли — «ещё не вышли», а не «погибли»', () => {
+    const reg = new CreatureRegistry();
+    reg.begin(waveSpec(2));
+    const cards = [card('w2-e0', 'T_RESIST'), card('w2-e1', 'T_SPEED')];
+    const feed = (words: number[]): void => reg.apply(new Int32Array(words), words.length / EVENT_STRIDE);
+    feed([
+      ...rec(1, EventType.WAVE_START, 2, 0, 2, 0),
+      ...rec(1, EventType.SPAWN, 10, 0, 0, 0),
+      ...rec(2, EventType.DEATH, 10, 0, 0, 0),
+    ]);
+    expect(cardCount(cards[0], cards, false, null, reg).kind).toBe('not_out');
+    // Вышел и погиб второй — теперь вся группа погибла.
+    feed([...rec(9, EventType.SPAWN, 11, 0, 0, 0), ...rec(10, EventType.DEATH, 11, 0, 0, 0)]);
+    expect(cardCount(cards[0], cards, false, null, reg).kind).toBe('died');
   });
 });
 

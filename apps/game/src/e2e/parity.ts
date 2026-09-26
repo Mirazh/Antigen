@@ -253,7 +253,12 @@ export interface AntigenUiHook {
   /** Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля. */
   poses(): { id: number; px: number; py: number; sx: number; sy: number }[];
   /** Следы мира «Препарата»: вспышки и остатки гибели (D290); `null` у `infographic`. */
-  worldStats(): { flashes: [string, number][]; residues: [number, number][]; tissueK: number } | null;
+  worldStats(): {
+    flashes: [string, number][];
+    residues: [number, number][];
+    tissueK: number;
+    tissueTarget: number;
+  } | null;
 }
 
 declare global {

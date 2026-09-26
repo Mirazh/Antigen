@@ -68,7 +68,7 @@ export function mountFpsOverlay(app: TickerHost, root: HTMLElement): FpsOverlay 
   node.dataset.fps = '';
   node.style.cssText =
     'position:absolute;top:0;right:0;z-index:100;padding:2px 6px;' +
-    'font:12px/1.4 ui-monospace,monospace;background:#000;color:#0f0;pointer-events:none';
+    'font:14px/1.4 ui-monospace,monospace;background:var(--c-ink);color:var(--c-surface);pointer-events:none';
   root.appendChild(node);
 
   let frames = 0;

@@ -54,7 +54,7 @@ import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import type { Playback } from './render/playback';
 import { createPlayback } from './render/playback';
-import { startTissue, textureDensity } from './render/preparat/tissue-client';
+import { startTissue, textureDensity, tissueDensity } from './render/preparat/tissue-client';
 import { StainWorld } from './render/preparat/world';
 import type { WorldUi } from './render/preparat/world';
 import type { PlayWave, RunMachine, RunModel } from './state/run';
@@ -643,7 +643,13 @@ function publishHook(deps: {
     worldStats: () =>
       deps.world === null
         ? null
-        : { flashes: deps.world.stats.flashes, residues: deps.world.stats.residues, tissueK: deps.world.tissueK },
+        : {
+            flashes: deps.world.stats.flashes,
+            residues: deps.world.stats.residues,
+            tissueK: deps.world.tissueK,
+            // Плотность, которую ткань догоняет при нынешнем масштабе поля: снимок сравним, когда она пришла.
+            tissueTarget: tissueDensity(deps.pixi.app.stage.scale.x, globalThis.devicePixelRatio || 1),
+          },
   };
   let manualNow = deps.pixi.app.ticker.lastTime > 0 ? deps.pixi.app.ticker.lastTime : 0;
   window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook, ui };
@@ -674,10 +680,8 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // `infographic`. Проверка — наличием `OffscreenCanvas`: она молчит, а пробный `getContext` под jsdom
   // пишет в консоль «Not implemented».
   const look = typeof OffscreenCanvas === 'undefined' ? 'infographic' : resolveLook(location.search);
-  const flags = resolveFlags(
-    location.search,
-    globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
-  );
+  const reducedQuery = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const flags = resolveFlags(location.search, reducedQuery?.matches ?? false);
   const pal = loadPalette(await readJson(look === 'stain' ? paletteStainUrl : paletteUrl));
   // Числа представления вне хэша контента (D286, D159): пороги состояний органа-ядра.
   const presentation = (await readJson(presentationUrl)) as {
@@ -741,6 +745,11 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // ДО отрисовки Pixi (она стоит на `LOW`): иначе кадр показывал бы позы прошлого.
     render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW + 1);
     refitTissue = startTissue(world, render);
+    // Системная настройка «меньше движения» сменилась во время игры — поле следует ей, если адрес
+    // не задал режим явно (`?reduced=`).
+    if (!new URLSearchParams(location.search).has('reduced')) {
+      reducedQuery?.addEventListener('change', (e) => world.setReduced(e.matches));
+    }
   }
 
   // Статика поля перерисовывается, когда меняется то, что на ней нарисовано, а не на каждый снимок
