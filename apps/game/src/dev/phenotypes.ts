@@ -8,7 +8,8 @@
  * передней доли по кругу раз в 6 с.
  *
  * Подписи — id генов и значения: это страница разработчика, id контента не переводятся (§14.6).
- * Адрес: `?t=<с>` — время косметики стоит; `?shell=layers|rigid` — проба оболочки (Q16);
+ * Адрес: `?t=<с>` — время косметики стоит; оболочка по умолчанию — «Слои» (D298), `?shell=rigid` —
+ * «Слои» и отладочная «Жёсткость», `?shell=plain` — прежний вид без слоёв (для сравнения);
  * `?reduced=1` — «меньше движения».
  */
 import biomesJson from '@antigen/content/data/biomes.json';
@@ -52,7 +53,8 @@ const microbe = living.microbe;
 
 const q = new URLSearchParams(location.search);
 const frozen = q.has('t') ? Number(q.get('t')) : null;
-const layers = q.get('shell') === 'layers';
+// «Слои» — вид по умолчанию (D298); без них — только для сравнения
+const layers = q.get('shell') !== 'plain';
 const rigid = q.get('shell') === 'rigid';
 const reduced = q.get('reduced') === '1';
 
@@ -77,6 +79,9 @@ const ITEMS: [string, Partial<Record<keyof typeof GENE, number>>][] = [
   ['armor_shell 25', { armor_shell: 25 }],
   ['split_on_death 1', { split_on_death: 1 }],
   ['split 1 + armor 12', { split_on_death: 1, armor_shell: 12 }],
+  // дробящийся быстрее дикого: доли плюс жгутики с хвоста задней доли (D305)
+  ['split 1 + speed 1.5', { split_on_death: 1, speed: 1500 }],
+  ['split 1 + speed 2.0', { split_on_death: 1, speed: 2000 }],
   ['speed 1.5 + resist_ox 0.5', { speed: 1500, resist_oxidative: 500 }],
   [
     'armor 18 · hp 2.2 · size 1.4 · res_k 0.45 · speed 0.8',
@@ -95,9 +100,9 @@ function genomeOf(patch: Partial<Record<keyof typeof GENE, number>>): Genome {
   return g;
 }
 
-const W = 768;
+const W = 880;
 const H = 512;
-const COLS = 7;
+const COLS = 8;
 
 const app = new Application();
 const canvas = document.getElementById('field') as HTMLCanvasElement;
@@ -245,7 +250,7 @@ function fit(): void {
 }
 
 /**
- * Образец на кадре: сетка, движение, жгутики.
+ * Образец на кадре: сетка, движение, жгутики (у вытянутого и у дробящегося быстрее дикого — D283, D305).
  *
  * @param c образец
  * @param t время косметики
@@ -255,14 +260,15 @@ function drawCell(c: Cell, t: number, h: number): void {
   const G = bodyGeom(c.spec);
   const live = !reduced;
   const anim = animateBody(c, G, c.spec, c.tex, t, c.ph, live, rigid, false);
-  anim.mesh.rotation = (rotates(c.spec) ? h : 0) + anim.wig;
+  const ha = (rotates(c.spec) ? h : 0) + anim.wig;
+  anim.mesh.rotation = ha;
   c.ct.position.set(c.x, c.y);
-  if (G.kind === 'long')
+  if (G.n > 0)
     drawFlagella(
       flag,
-      c.x,
-      c.y,
-      h + anim.wig,
+      c.x + Math.cos(ha) * anim.tail,
+      c.y + Math.sin(ha) * anim.tail,
+      ha,
       flagellaPoints(c.spec, live ? t : 0, 1.3),
       microbe.capsule,
       microbe.flag,
@@ -312,8 +318,8 @@ function frame(tk: Ticker): void {
         lobe.position.set(deathX - G.a, walker.y);
         lobe.alpha = 1 - f.fade;
       }
-      // осколок: от передней доли, разгон ×1,0 → ×1,3 за 1,2 с (C5), размер 0,7 проявляется.
-      // ОТСТУПЛЕНИЕ: Q17 — облик осколка — по гену (круглый), а не по фактической скорости ×1,3.
+      // осколок: от передней доли, разгон ×1,0 → ×1,3 за 1,2 с (C5), размер 0,7 проявляется. Облик —
+      // по своему гену скорости, как у родителя: ускорение ×1,3 его не меняет (D304).
       const ramp = (u: number): number => 1 + 0.3 * smooth01(u / 1.2);
       let dist = 0;
       for (let u = 0; u < ts; u += 0.02) dist += SPEED * ramp(u) * Math.min(0.02, ts - u);

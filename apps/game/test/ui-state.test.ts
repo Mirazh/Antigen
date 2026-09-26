@@ -17,12 +17,11 @@ import { setLocale, t } from '../src/i18n/index';
 import type { UiState } from '../src/state/store';
 import { UI_DEFAULTS } from '../src/state/store';
 import { lowerMode } from '../src/ui/build-panel';
-import { computeLayout, MIN_H, MIN_W } from '../src/ui/layout';
+import { computeLayout, isShrunk, MIN_H, MIN_W, SHRUNK_SCALE, uiScale } from '../src/ui/layout';
 import {
   closeDetail,
   detailTop,
   dropStale,
-  escape,
   selectCreature,
   selectTower,
   showTower,
@@ -30,6 +29,7 @@ import {
   toggleDetail,
   toggleFind,
   toggleRoutes,
+  unwind,
 } from '../src/ui/selection';
 import { changeText, dangerText, geneLines, lookText } from '../src/ui/threats';
 
@@ -117,18 +117,57 @@ describe('раскладка окна (D288)', () => {
     expect(Math.abs(right - L.field.x)).toBeLessThanOrEqual(1);
   });
 
-  it('2560×1440: поле растёт без потолка 1,0, панель упирается в 380', () => {
-    const L = computeLayout(2560, 1440, 24, 16);
-    expect(L.field.s).toBe(2.5);
-    expect(L.panel.w).toBe(380);
-    expect(L.field.x).toBe(120);
+  it('масштаб интерфейса по высоте окна: 1 до 1080, линейно до 1,25 к 1440, дальше 1,25 (D303)', () => {
+    expect(uiScale(720)).toBe(1);
+    expect(uiScale(1080)).toBe(1);
+    expect(uiScale(1260)).toBe(1.125);
+    expect(uiScale(1440)).toBe(1.25);
+    expect(uiScale(1600)).toBe(1.25);
+    // Full HD и ноутбуки не меняются: раскладка 1920×1080 — прежняя, в масштабе 1.
+    expect(computeLayout(1920, 1080, 24, 16).ui).toBe(1);
   });
 
-  it('окно меньше 960×540 не ужимает раскладку: страница прокручивается (§14.7)', () => {
-    const L = computeLayout(640, 400, 24, 16);
-    // 960×540 — минимум §14.7 (D42), а не 900×520 исследования v3.
-    expect([L.W, L.H]).toEqual([960, 540]);
+  it('2560×1440: интерфейс в 1,25 (D303) — полосы 70, панель 475, поле берёт оставшееся', () => {
+    const L = computeLayout(2560, 1440, 24, 16);
+    expect([L.ui, L.big, L.shrunk]).toEqual([1.25, true, false]);
+    // Полосы 56·1,25 = 70, отступ 20, зазор 10: поле — (1440 − 2·20 − 70 − 70 − 2·10) / 512 = 1240 / 512.
+    expect(L.field).toEqual({ x: 100, y: 100, w: 1860, h: 1240, s: 2.421875 });
+    // Панель упирается в 380 пикселей раскладки — 475 на экране, промежуток 20·1,25 = 25.
+    expect(L.panel).toEqual({ x: 1985, y: 100, w: 475, h: 1320 });
+    expect(L.top).toEqual({ x: 100, y: 20, w: 2360, h: 70 });
+    expect(L.bottom).toEqual({ x: 100, y: 1350, w: 1860, h: 70 });
+    // Без масштаба поле было бы 2,5 и панель 380: интерфейс вырос, поле уступило ему место.
+    expect([L.W, L.H]).toEqual([2560, 1440]);
+  });
+
+  it('окно 800×500 меньше минимума: всё в 0,75 под полосой предупреждения (§14.7, D302)', () => {
     expect([MIN_W, MIN_H]).toEqual([960, 540]);
+    expect([isShrunk(800, 500), isShrunk(960, 540), isShrunk(1280, 539)]).toEqual([true, false, true]);
+    const L = computeLayout(800, 500, 24, 16, 28);
+    expect([L.ui, L.shrunk, L.big]).toEqual([SHRUNK_SCALE, true, false]);
+    expect(SHRUNK_SCALE).toBe(0.75);
+    // Раскладка малого окна для 1066⅔×629⅓ пикселей раскладки под полосой 28 px, показанная в 0,75:
+    // полосы 36 и 37,5, отступ 6, промежуток 12, панель 296·0,75 = 222; поле упёрлось в ширину —
+    // (800 − 2·6 − 12 − 222) / 768.
+    expect(L.panel).toEqual({ x: 572, y: 79, w: 222, h: 411 });
+    expect(L.top).toEqual({ x: 6, y: 38, w: 788, h: 36 });
+    expect(L.field.x).toBe(6);
+    expect(L.field.y).toBe(79);
+    expect(L.field.w).toBe(554);
+    expect(L.field.s).toBeCloseTo(554 / 768, 12);
+    expect(L.bottom.y).toBe(453);
+    expect(L.bottom.h).toBe(37.5);
+    // Страница — ровно окно: прокрутки нет.
+    expect([L.W, L.H]).toEqual([800, 500]);
+  });
+
+  it('окно меньше 720×405 — раскладка 960×540 в 0,75, дальше страница прокручивается (D302)', () => {
+    const L = computeLayout(640, 400, 24, 16);
+    expect(L.ui).toBe(0.75);
+    // 960×540 — минимум §14.7 (D42), а не 900×520 исследования v3; в 0,75 — 720×405.
+    expect([L.W, L.H]).toEqual([720, 405]);
+    // С полосой предупреждения страница выше на её высоту.
+    expect(computeLayout(640, 400, 24, 16, 28).H).toBe(433);
   });
 
   it('нижняя зона: магазин целиком, полоса значков или подробности на месте полосы', () => {
@@ -143,11 +182,11 @@ describe('раскладка окна (D288)', () => {
   });
 });
 
-describe('выбор и Escape (D288, исследование v3-5)', () => {
-  it('Escape снимает выбранное в обратном порядке включения', () => {
+describe('выбор и шаг «назад» (D288, D293, исследование v3-5)', () => {
+  it('правая кнопка снимает выбранное в обратном порядке включения (D293: прежде это делал Escape)', () => {
     let s = sel();
     s = apply(s, toggleRoutes(s));
-    s = apply(s, toggleFind(s, 'w2-e0'));
+    s = apply(s, toggleFind(s, 'w2-e0', null));
     s = apply(s, toggleDetail(s, 'w2-e1'));
     s = apply(s, selectTower(s, 'tower:neutrophil'));
     s = apply(s, selectCreature(s, 7));
@@ -156,7 +195,7 @@ describe('выбор и Escape (D288, исследование v3-5)', () => {
     const order: string[] = [];
     for (;;) {
       const top = s.stack[s.stack.length - 1];
-      const patch = escape(s);
+      const patch = unwind(s);
       if (patch === null) break;
       order.push(top);
       s = apply(s, patch);
@@ -190,7 +229,7 @@ describe('выбор и Escape (D288, исследование v3-5)', () => {
   it('«Найти» снимает выбранного врага, выбор башни снимает прошлый отказ', () => {
     let s = sel({ refusal: 'ui.build.path_blocked' });
     s = apply(s, selectCreature(s, 3));
-    s = apply(s, toggleFind(s, 'w2-e1'));
+    s = apply(s, toggleFind(s, 'w2-e1', null));
     expect(s.creature).toBeNull();
     expect(s.stack).toEqual(['find']);
     s = apply(s, selectTower(s, 'tower:macrophage'));
@@ -198,6 +237,47 @@ describe('выбор и Escape (D288, исследование v3-5)', () => {
     s = apply(s, toggleBuild(s));
     expect(s.buildLayer).toBe(true);
     expect(s.stack[s.stack.length - 1]).toBe('build');
+  });
+
+  it('«Найти» другой угрозы оставляет показанную башню, только если она — ответ новой угрозы (D296)', () => {
+    // Показана башня-ответ первой угрозы; вторая угроза отвечается ТОЙ ЖЕ башней — показ остаётся.
+    let s = sel();
+    s = apply(s, selectTower(s, 'tower:complement'));
+    s = apply(s, toggleFind(s, 'w2-e0', 'tower:complement'));
+    s = apply(s, toggleFind(s, 'w2-e1', 'tower:complement'));
+    expect(s.find).toBe('w2-e1');
+    expect(s.selectedTower).toBe('tower:complement');
+    expect(s.stack).toEqual(['tower', 'find']);
+
+    // Третья угроза отвечается другой башней — показ снимается вместе со своим местом в стеке.
+    s = apply(s, toggleFind(s, 'w2-e2', 'tower:neutrophil'));
+    expect(s.find).toBe('w2-e2');
+    expect(s.selectedTower).toBeNull();
+    expect(s.stack).toEqual(['find']);
+
+    // Угроза без ответа — тоже снимает: обводка чужого ответа при ней сбивает.
+    s = apply(s, selectTower(s, 'tower:macrophage'));
+    s = apply(s, toggleFind(s, 'w2-e0', null));
+    expect([s.find, s.selectedTower]).toEqual(['w2-e0', null]);
+  });
+
+  it('первое «Найти», когда угроза не выбрана, — не переход: башня из магазина остаётся (D296)', () => {
+    let s = sel();
+    s = apply(s, selectTower(s, 'tower:macrophage'));
+    s = apply(s, toggleFind(s, 'w2-e0', 'tower:complement'));
+    expect([s.find, s.selectedTower]).toEqual(['w2-e0', 'tower:macrophage']);
+    expect(s.stack).toEqual(['tower', 'find']);
+  });
+
+  it('снятие «Найти» той же карточки — не переход: показанная башня остаётся (D296)', () => {
+    let s = sel();
+    s = apply(s, toggleFind(s, 'w2-e0', 'tower:complement'));
+    s = apply(s, selectTower(s, 'tower:macrophage'));
+    // Повторное «Найти» той же карточки снимает флажки; её ответ — другая башня, но это не переход.
+    s = apply(s, toggleFind(s, 'w2-e0', 'tower:complement'));
+    expect(s.find).toBeNull();
+    expect(s.selectedTower).toBe('tower:macrophage');
+    expect(s.stack).toEqual(['tower']);
   });
 });
 
@@ -213,7 +293,7 @@ describe('строки карточек и карточки врага (D238, D2
     expect(lookText(card(GENE.hp, 800), wild, up)).toBe(ru['ui.detail.look.hp']);
     // 1,0 → 1,4 — та же корзина `hp`: картинка не меняется, и строка этого не обещает.
     expect(lookText(card(GENE.hp, 400), wild, within)).toBe(ru['ui.detail.look.hidden']);
-    // Замедление на теле не видно (Q19).
+    // Замедление на теле не видно (D297).
     const slow = Int32Array.from(wild);
     slow[GENE.speed] = 800;
     expect(lookText(card(GENE.speed, -200), wild, slow)).toBe(ru['ui.detail.look.hidden']);

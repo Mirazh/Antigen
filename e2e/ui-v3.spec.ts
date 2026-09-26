@@ -4,19 +4,29 @@
  * Сверка идёт с независимым источником, а не с тем значением, из которого строится интерфейс: поле —
  * по трансформации сцены Pixi (где оно нарисовано), панель и полосы — по прямоугольникам DOM, враги —
  * по нарисованным телам реестра. Окна — четыре из §7 промпта переноса: 960×540, 1280×720, 1920×1080 и
- * 2560×1440 при плотности 2.
+ * 2560×1440 при плотности 2, — и 800×500, меньше минимума: предупреждение и интерфейс в 0,75 (D302).
  *
  * Что проверяется:
  * 1. раскладка: поле 3:2 целиком в окне, панель рядом (16–24 px), группа по центру, полосы по краям
- *    группы и поля, прокрутки нет, кнопки в окне и не перекрыты;
+ *    группы и поля, прокрутки нет, кнопки в окне и не перекрыты; размеры интерфейса — в масштабе по
+ *    высоте окна (D303: 1 до 1080 px, 1,25 от 1440 px);
  * 2. текст не мельче 14 px и контраст не ниже 4,5:1 у всего видимого текста интерфейса;
  * 3. режим нижней зоны: при подробностях башни башню можно сменить — магазином или переключателем;
- * 4. Escape в обратном порядке включения и подсказка «i», которую Escape прячет первой;
+ * 4. правая кнопка мыши снимает выбранное в обратном порядке включения, начиная с подсказки «i», а Esc
+ *    и Пробел ставят паузу — и на кнопке в фокусе тоже (D293, D294);
  * 5. фокус: виден (обводка 3 px) и не теряется, когда кнопка в фокусе исчезает;
  * 6. выбор движущегося врага на ×3 щелчком через 150 мс после того, как его увидели.
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+
+/** Строки интерфейса: страница идёт по-русски, текст предупреждения сверяется с пакетом, а не с копией. */
+const RU = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../packages/content/i18n/ru.json', import.meta.url)), 'utf8'),
+) as Record<string, string>;
 
 /**
  * Хук страницы — копия формы `AntigenHook` (`apps/game/src/e2e/parity.ts`), как у спека полного
@@ -32,6 +42,8 @@ interface HookGlobal {
         selectedTower: string | null;
         routes: boolean;
         buildLayer: boolean;
+        paused: boolean;
+        speed: number;
         stack: readonly string[];
       };
       creatures(): { id: number; x: number; y: number }[];
@@ -47,12 +59,12 @@ const SEED = '3A7F19C2';
 const FIELD_W = 768;
 const FIELD_H = 512;
 
-/** Окна проверки. */
+/** Окна проверки и масштаб интерфейса в них (D303): выписан числами, а не посчитан формулой. */
 const WINDOWS = [
-  { w: 960, h: 540, dpr: 1 },
-  { w: 1280, h: 720, dpr: 1 },
-  { w: 1920, h: 1080, dpr: 1 },
-  { w: 2560, h: 1440, dpr: 2 },
+  { w: 960, h: 540, dpr: 1, ui: 1 },
+  { w: 1280, h: 720, dpr: 1, ui: 1 },
+  { w: 1920, h: 1080, dpr: 1, ui: 1 },
+  { w: 2560, h: 1440, dpr: 2, ui: 1.25 },
 ] as const;
 
 /**
@@ -89,10 +101,12 @@ async function geometry(page: Page): Promise<Geometry> {
       const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
       return !(hit !== null && (hit === e || e.contains(hit)));
     }).map((e) => e.getAttribute('aria-label') || e.textContent.trim());
+    const sc = (s) => { const m = /matrix\\(([^,]+),/u.exec(getComputedStyle(document.querySelector(s)).transform); return m === null ? 1 : Number(m[1]); };
     return {
       field: { x: f.x, y: f.y, w: ${FIELD_W} * f.s, h: ${FIELD_H} * f.s },
       panel: R('#panel'), top: R('[data-hud="top"]'), bottom: R('[data-hud="bottom"]'),
       scrollW: document.scrollingElement.scrollWidth, scrollH: document.scrollingElement.scrollHeight, covered,
+      ui: sc('#panel'), barUi: [sc('[data-hud="top"]'), sc('[data-hud="bottom"]')],
     };
   })()`);
 }
@@ -114,6 +128,10 @@ interface Geometry {
   scrollW: number;
   scrollH: number;
   covered: string[];
+  /** Масштаб панели по её `transform` в DOM (D303). */
+  ui: number;
+  /** Масштаб верхней и нижней полос по их `transform` — тот же, что у панели (D303). */
+  barUi: number[];
 }
 
 /**
@@ -168,6 +186,18 @@ async function focused(page: Page): Promise<{ tag: string; visible: boolean }> {
 }
 
 /**
+ * Точка поля в окне по доле его ширины и высоты — по сцене Pixi, где поле нарисовано.
+ *
+ * @param page страница
+ * @param fx доля ширины поля
+ * @param fy доля высоты поля
+ */
+async function fieldPoint(page: Page, fx: number, fy: number): Promise<{ x: number; y: number }> {
+  const f = await page.evaluate<{ x: number; y: number; s: number }>(`window.__antigen.ui.field()`);
+  return { x: f.x + FIELD_W * f.s * fx, y: f.y + FIELD_H * f.s * fy };
+}
+
+/**
  * Снимок выбора из хука.
  *
  * @param page страница
@@ -184,19 +214,23 @@ for (const win of WINDOWS) {
       await openRun(page);
       const g = await geometry(page);
       const F = g.field;
-      const big = win.w >= 1180 && win.h >= 680;
+      // Размеры интерфейса — в масштабе по высоте окна (D303); малое окно — по размеру в его пикселях.
+      const k = win.ui;
+      expect(g.ui, 'масштаб интерфейса по высоте окна').toBeCloseTo(k, 6);
+      for (const b of g.barUi) expect(b, 'полосы — в том же масштабе, что панель').toBeCloseTo(k, 6);
+      const big = win.w >= 1180 * k && win.h >= 680 * k;
       expect(g.scrollW, 'без прокрутки по ширине').toBeLessThanOrEqual(win.w);
       expect(g.scrollH, 'без прокрутки по высоте').toBeLessThanOrEqual(win.h);
       expect(F.x >= 0 && F.y >= 0 && F.x + F.w <= win.w && F.y + F.h <= win.h, 'поле целиком в окне').toBe(true);
       const gap = g.panel.left - (F.x + F.w);
-      expect(gap, 'промежуток поле–панель').toBeGreaterThanOrEqual(15.5);
-      expect(gap).toBeLessThanOrEqual(24);
+      expect(gap, 'промежуток поле–панель').toBeGreaterThanOrEqual(16 * k - 0.5);
+      expect(gap).toBeLessThanOrEqual(24 * k);
       if (big) {
-        expect(g.panel.width).toBeGreaterThanOrEqual(340);
-        expect(g.panel.width).toBeLessThanOrEqual(380);
+        expect(g.panel.width).toBeGreaterThanOrEqual(340 * k);
+        expect(g.panel.width).toBeLessThanOrEqual(380 * k);
       } else {
-        expect(g.panel.width).toBeGreaterThanOrEqual(296);
-        expect(g.panel.width).toBeLessThanOrEqual(330);
+        expect(g.panel.width).toBeGreaterThanOrEqual(296 * k);
+        expect(g.panel.width).toBeLessThanOrEqual(330 * k);
       }
       expect(Math.abs(F.x - (win.w - g.panel.right)), 'группа по центру').toBeLessThanOrEqual(1.5);
       expect(Math.abs(g.top.left - F.x), 'верхняя полоса от края поля').toBeLessThanOrEqual(1);
@@ -212,7 +246,7 @@ for (const win of WINDOWS) {
       // Открыто всё, что несёт текст: подробности башни, слои с подписями, строка состояния.
       await page.locator('#panel .shop__item').nth(2).click();
       await page.keyboard.press('m');
-      await page.keyboard.press('b');
+      await page.keyboard.press('g');
       const audit = await textAudit(page);
       // Проверка не пустая: подписи полос, строка состояния, магазин, подробности, подписи слоёв.
       expect(audit.seen, 'проверено текстовых узлов').toBeGreaterThan(25);
@@ -238,6 +272,45 @@ for (const win of WINDOWS) {
     });
   });
 }
+
+test.describe('окно 800×500 — меньше минимума 960×540 (D302)', () => {
+  test.use({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 1 });
+
+  test('предупреждение сверху, интерфейс в 0,75, без прокрутки; кегль и контраст', async ({ page }) => {
+    await openRun(page);
+    const note = page.locator('#toast [data-hud="window-small"]');
+    await expect(note, 'полоса предупреждения видна').toBeVisible();
+    await expect(note).toHaveText(RU['ui.window.small']);
+
+    const g = await geometry(page);
+    const F = g.field;
+    expect(g.ui, 'интерфейс в 0,75').toBeCloseTo(0.75, 6);
+    for (const b of g.barUi) expect(b, 'полосы тоже в 0,75').toBeCloseTo(0.75, 6);
+    expect(g.scrollW, 'без прокрутки по ширине').toBeLessThanOrEqual(800);
+    expect(g.scrollH, 'без прокрутки по высоте').toBeLessThanOrEqual(500);
+    expect(F.x >= 0 && F.y >= 0 && F.x + F.w <= 800 && F.y + F.h <= 500, 'поле целиком в окне').toBe(true);
+    expect(g.panel.left - (F.x + F.w), 'промежуток поле–панель в 0,75').toBeGreaterThanOrEqual(16 * 0.75 - 0.5);
+    expect(g.covered, 'кнопки в окне и не перекрыты').toEqual([]);
+
+    // Полоса — вне масштаба: на экране её текст 14 px, и раскладка встаёт под неё, а не под неё прячется.
+    const n = await page.evaluate<{ bottom: number; font: string; scaleY: number }>(`(() => {
+      const e = document.querySelector('#toast [data-hud="window-small"]');
+      const r = e.getBoundingClientRect();
+      return { bottom: r.bottom, font: getComputedStyle(e).fontSize, scaleY: r.height / e.offsetHeight };
+    })()`);
+    expect([n.font, n.scaleY], 'текст предупреждения 14 px на экране').toEqual(['14px', 1]);
+    expect(g.top.top, 'верхняя полоса под предупреждением').toBeGreaterThanOrEqual(n.bottom - 0.5);
+
+    await page.locator('#panel .shop__item').nth(2).click();
+    await page.keyboard.press('m');
+    await page.keyboard.press('g');
+    const audit = await textAudit(page);
+    expect(audit.seen, 'проверено текстовых узлов').toBeGreaterThan(25);
+    // Кегль — в пикселях раскладки: на экране интерфейс в 0,75 по D42 и D302, полоса выше говорит об этом.
+    expect(audit.small, 'текст мельче 14 px в пикселях раскладки').toEqual([]);
+    expect(audit.low, 'контраст ниже 4,5:1').toEqual([]);
+  });
+});
 
 test.describe('ввод и фокус, 1280×720', () => {
   test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
@@ -276,34 +349,86 @@ test.describe('ввод и фокус, 1280×720', () => {
     expect(small, 'малое окно — полоса значков или подробности на её месте').not.toBe('stack');
   });
 
-  test('Escape снимает выбранное в обратном порядке, а сначала прячет подсказку «i»', async ({ page }) => {
+  test('правая кнопка снимает выбранное в обратном порядке, а сначала прячет подсказку «i»; Esc — пауза (D293)', async ({
+    page,
+  }) => {
     await openRun(page);
-    await page.keyboard.press('b');
+    await page.keyboard.press('g');
     await page.keyboard.press('m');
     await page.locator('#panel .shop__item').first().click();
     expect((await uiState(page))?.stack).toEqual(['build', 'routes', 'tower']);
 
-    // «i» по наведению: Escape прячет подсказку и выбора не трогает.
-    await page.hover('[data-hud="info"]');
-    await expect(page.locator('#hud-info')).toBeVisible();
+    // Esc ставит и снимает паузу, выбора не трогает (D293).
     await page.keyboard.press('Escape');
+    let s = await uiState(page);
+    expect([s?.paused, s?.stack], 'Esc — пауза, выбор цел').toEqual([true, ['build', 'routes', 'tower']]);
+    await page.keyboard.press('Escape');
+    expect((await uiState(page))?.paused).toBe(false);
+
+    // «i» открыта нажатием: правая кнопка по полю прячет подсказку и выбора не трогает.
+    const center = await fieldPoint(page, 0.5, 0.5);
+    await page.click('[data-hud="info"]');
+    await expect(page.locator('#hud-info')).toBeVisible();
+    await page.mouse.click(center.x, center.y, { button: 'right' });
     await expect(page.locator('#hud-info')).toBeHidden();
     expect((await uiState(page))?.stack, 'выбор цел').toEqual(['build', 'routes', 'tower']);
     // И по фокусу — так же.
-    await page.mouse.move(5, 300);
     await page.focus('[data-hud="info"]');
     await expect(page.locator('#hud-info')).toBeVisible();
-    await page.keyboard.press('Escape');
+    await page.mouse.click(center.x, center.y, { button: 'right' });
     await expect(page.locator('#hud-info')).toBeHidden();
-    await page.locator('[data-hud="play"]').focus();
+    expect((await uiState(page))?.stack, 'выбор цел').toEqual(['build', 'routes', 'tower']);
 
     const order: string[] = [];
     for (let k = 0; k < 3; k++) {
-      await page.keyboard.press('Escape');
-      const s = await uiState(page);
+      await page.mouse.click(center.x, center.y, { button: 'right' });
+      s = await uiState(page);
       order.push(`${s?.selectedTower ?? '-'},${s?.routes},${s?.buildLayer}`);
     }
     expect(order).toEqual(['-,true,true', '-,false,true', '-,false,false']);
+    expect((await uiState(page))?.paused, 'правая кнопка паузу не ставит').toBe(false);
+  });
+
+  test('Пробел и Esc — пауза и на кнопке в фокусе, кнопку нажимает Enter (D293, D294); G, F, B свободна (D295)', async ({
+    page,
+  }) => {
+    await openRun(page);
+    const item = page.locator('#panel .shop__item').nth(1);
+    const id = await item.getAttribute('data-tower');
+    const focusedTower = (): Promise<string | null> =>
+      page.evaluate<string | null>(`document.activeElement.getAttribute('data-tower')`);
+    await item.focus();
+    await page.keyboard.press('Space');
+    let s = await uiState(page);
+    expect([s?.paused, s?.selectedTower], 'Пробел: пауза, а кнопка в фокусе не нажата').toEqual([true, null]);
+    // Esc на той же кнопке — тоже пауза (снимает её) и кнопку не нажимает (D293).
+    await page.keyboard.press('Escape');
+    s = await uiState(page);
+    expect([s?.paused, s?.selectedTower], 'Esc: пауза снята, кнопка не нажата').toEqual([false, null]);
+    await page.keyboard.press('Escape');
+    expect((await uiState(page))?.paused, 'Esc ставит паузу').toBe(true);
+    await page.keyboard.press('Space');
+    s = await uiState(page);
+    expect([s?.paused, s?.selectedTower], 'Пробел снял паузу, кнопка не нажата').toEqual([false, null]);
+    expect(await focusedTower(), 'всё это время фокус на кнопке').toBe(id);
+    await page.keyboard.press('Enter');
+    expect((await uiState(page))?.selectedTower, 'Enter нажимает кнопку в фокусе').toBe(id);
+    // B свободна — отдана биопсии, в фазе 0 на ней ничего нет; «Где строить» — G и п (D295).
+    await page.keyboard.press('b');
+    s = await uiState(page);
+    expect([s?.buildLayer, s?.stack], 'B ничего не делает').toEqual([false, ['tower']]);
+    await page.keyboard.press('g');
+    expect((await uiState(page))?.buildLayer, 'G включает «Где строить»').toBe(true);
+    // Клавиш раскладки ЙЦУКЕН Playwright не знает («Unknown key»): нажатие приходит окну событием.
+    await page.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'п' }))`);
+    expect((await uiState(page))?.buildLayer, 'п (ЙЦУКЕН) выключает его').toBe(false);
+    // F — ×1 → ×2 → ×3 → ×1; ×3 — с первой волны (D292).
+    const speeds: (number | undefined)[] = [];
+    for (let k = 0; k < 3; k++) {
+      await page.keyboard.press('f');
+      speeds.push((await uiState(page))?.speed);
+    }
+    expect(speeds).toEqual([2, 3, 1]);
   });
 
   test('фокус виден и не теряется, когда его кнопка закрывается', async ({ page }) => {
@@ -368,12 +493,15 @@ test.describe('ввод и фокус, 1280×720', () => {
     await page.click('[data-hud="play"]');
     const tower = await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.towers()[0]);
     expect(tower).toBeDefined();
-    await page.keyboard.press('Escape');
+    // Выбранный враг снимается правой кнопкой (D293): Esc теперь снял бы паузу.
+    await page.mouse.click(tower?.x ?? 0, tower?.y ?? 0, { button: 'right' });
     await page.mouse.click(tower?.x ?? 0, tower?.y ?? 0);
     expect((await uiState(page))?.selectedTower).toBe(tower?.type);
   });
 
-  test('справка «Где строить» и размещение не перехватывают клик по врагу; Escape гасит слой', async ({ page }) => {
+  test('справка «Где строить» и размещение не перехватывают клик по врагу; правая кнопка гасит слой', async ({
+    page,
+  }) => {
     test.setTimeout(60_000);
     await openRun(page);
     await page.click('[data-hud="ready"]');
@@ -383,7 +511,7 @@ test.describe('ввод и фокус, 1280×720', () => {
       { timeout: 30_000 },
     );
     await page.click('[data-hud="play"]');
-    await page.keyboard.press('b');
+    await page.keyboard.press('g');
     // Башня выбрана — в бою размещения нет, но выбор есть: клик по врагу всё равно выбирает врага.
     await page.locator('#panel .shop__item').first().click();
     const target = await page.evaluate(
@@ -391,12 +519,11 @@ test.describe('ввод и фокус, 1280×720', () => {
     );
     await page.mouse.click(target.x, target.y);
     expect((await uiState(page))?.creature, 'при справке и выбранной башне клик выбирает врага').toBe(target.id);
-    // Escape снимает врага, башню, затем справку — слой «Где строить» гаснет.
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
+    // Правая кнопка снимает врага, башню, затем справку — слой «Где строить» гаснет (D293).
+    for (let k = 0; k < 3; k++) await page.mouse.click(target.x, target.y, { button: 'right' });
     const s = await uiState(page);
     expect([s?.creature, s?.selectedTower, s?.buildLayer]).toEqual([null, null, false]);
+    expect(s?.paused, 'пауза стоит: правая кнопка её не трогает').toBe(true);
     await expect(page.locator('[data-hud="chips"]')).toHaveCount(0);
   });
 

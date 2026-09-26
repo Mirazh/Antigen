@@ -41,7 +41,7 @@ import { Container, Graphics, UPDATE_PRIORITY } from 'pixi.js';
 // сцену Pixi, и второй прогон волны. `import type` стирается компилятором целиком
 // (`verbatimModuleSyntax`), поэтому в графе модулей страницы его нет вовсе.
 import type { AntigenRunHook, AntigenUiHook, RunRenderTrace } from './e2e/parity';
-import { setLocale } from './i18n/index';
+import { setLocale, t } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { CELL_PX, createRenderApp } from './render/app';
 import { CreatureRegistry } from './render/creatures';
@@ -69,7 +69,7 @@ import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-pan
 import { mountHud, placingTower } from './ui/hud';
 import { panelPainters } from './ui/icons';
 import { attachInput } from './ui/input';
-import { computeLayout } from './ui/layout';
+import { computeLayout, isShrunk } from './ui/layout';
 import { applyPaletteVars } from './ui/palette-css';
 import { detailTop, dropStale, selectTower } from './ui/selection';
 import { vsTower } from './ui/threats';
@@ -161,8 +161,8 @@ export function resolveLook(search: string): 'stain' | 'infographic' {
 }
 
 /**
- * Флаги поля «Препарата»: проба оболочки (Q16, только отладка), режим «меньше движения» (D291) и
- * ручной ход кадров для снимков и замеров (`?frames=manual`: тикер стоит, кадры даёт оснастка).
+ * Флаги поля «Препарата»: строение оболочки (D298), режим «меньше движения» (D291) и ручной ход кадров
+ * для снимков и замеров (`?frames=manual`: тикер стоит, кадры даёт оснастка).
  */
 export interface FieldFlags {
   layers: boolean;
@@ -172,8 +172,9 @@ export interface FieldFlags {
 }
 
 /**
- * Флаги поля из адреса и системной настройки: `?shell=layers|rigid` — строение оболочки (Q16),
- * `?reduced=1|0` — режим «меньше движения» поверх `prefers-reduced-motion`.
+ * Флаги поля из адреса и системной настройки. Оболочка по умолчанию — «Слои» (D298); `?shell=plain` —
+ * прежний вид без слоёв, для сравнения; `?shell=rigid` — отладочная «Жёсткость» (стенка не уступает
+ * удару) поверх слоёв. `?reduced=1|0` — режим «меньше движения» поверх `prefers-reduced-motion`.
  *
  * @param search строка запроса страницы
  * @param prefersReduced системная настройка «меньше движения»
@@ -182,7 +183,7 @@ export function resolveFlags(search: string, prefersReduced: boolean): FieldFlag
   const q = new URLSearchParams(search);
   const shell = q.get('shell');
   const reduced = q.has('reduced') ? q.get('reduced') === '1' : prefersReduced;
-  return { layers: shell === 'layers', rigid: shell === 'rigid', reduced, manual: q.get('frames') === 'manual' };
+  return { layers: shell !== 'plain', rigid: shell === 'rigid', reduced, manual: q.get('frames') === 'manual' };
 }
 
 /** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
@@ -941,7 +942,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     content,
     registry,
     layout,
-    painters: panelPainters(pal),
+    painters: panelPainters(pal, flags.layers),
   });
 
   const input = attachInput({
@@ -979,25 +980,46 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     UPDATE_PRIORITY.LOW - 1,
   );
 
-  // Раскладка окна (D288): поле и панель одной группой по центру, канвас — во всё окно.
+  // Полоса предупреждения малого окна (D302): в слое тостов, вне масштаба интерфейса — её текст и в
+  // окне 0,75 не мельче 14 px. Раскладка встаёт под неё, поэтому её высоту меряют до раскладки.
+  const winNote = document.createElement('p');
+  winNote.className = 'winnote';
+  winNote.dataset.hud = 'window-small';
+  winNote.setAttribute('role', 'status');
+  winNote.textContent = t('ui.window.small');
+  winNote.hidden = true;
+  toast.append(winNote);
+
+  // Раскладка окна (D288): поле и панель одной группой по центру, канвас — во всё окно. Коробки
+  // интерфейса масштабируются в `ui` раз (D302, D303): размер — в пикселях раскладки, место — в окне.
   const fit = (): void => {
-    const L = computeLayout(globalThis.innerWidth, globalThis.innerHeight, biome.width, biome.height);
+    const winW = globalThis.innerWidth;
+    const winH = globalThis.innerHeight;
+    const shrunk = isShrunk(winW, winH);
+    winNote.hidden = !shrunk;
+    const L = computeLayout(winW, winH, biome.width, biome.height, shrunk ? winNote.offsetHeight : 0);
     render.resize({ W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s });
     Object.assign(panel.style, {
       left: `${L.panel.x}px`,
       top: `${L.panel.y}px`,
-      width: `${L.panel.w}px`,
-      height: `${L.panel.h}px`,
+      width: `${L.panel.w / L.ui}px`,
+      height: `${L.panel.h / L.ui}px`,
+      transform: `scale(${L.ui})`,
     });
+    // Страница меньше 720×405 с полосой предупреждения прокручивается, а не ужимается (D302).
+    Object.assign(app.style, { minWidth: L.shrunk ? `${L.W}px` : '', minHeight: L.shrunk ? `${L.H}px` : '' });
     const root = document.documentElement;
     root.classList.toggle('small', !L.big);
-    root.classList.toggle('roomy', L.panel.h >= ROOMY_PANEL_H);
+    root.classList.toggle('roomy', L.panel.h / L.ui >= ROOMY_PANEL_H);
     store.set({ layout: L });
     world?.setDensity(textureDensity(L.field.s, globalThis.devicePixelRatio || 1));
     refitTissue();
   };
   fit();
   window.addEventListener('resize', fit);
+  // Полоса предупреждения меряется до раскладки, а шрифт интерфейса приходит позже (`font-display:
+  // swap`) и может перенести её текст на вторую строку — раскладка пересчитывается и тогда (D302).
+  void document.fonts?.ready.then(fit);
   // Плотность экрана меняется и без смены размера окна: окно перенесли на другой монитор.
   const watchDpr = (): void => {
     const mq = globalThis.matchMedia?.(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
@@ -1016,7 +1038,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
 /** Сколько мс следа тела держит реестр: упреждение выбора 0,18 с с запасом на дрожь кадров. */
 const PICK_TRAIL_MS = 300;
 
-/** Панель выше этого — просторная: в строке магазина видна роль башни (D288). */
+/** Панель выше этого в пикселях раскладки — просторная: в строке магазина видна роль башни (D288). */
 const ROOMY_PANEL_H = 760;
 
 /**

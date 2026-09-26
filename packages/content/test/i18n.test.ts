@@ -273,6 +273,8 @@ const UI_KEYS: readonly string[] = [
   'ui.creature.leaking',
   'ui.toast.selected_leaked',
   'ui.toast.selected_died',
+  // §14.7 (D302): окно меньше 960×540 — полоса предупреждения над интерфейсом, уменьшенным до 0,75.
+  'ui.window.small',
 ];
 
 /** Падежные поля ключа по D239 и §14.6: `.name` именительный, остальные — формы, которых требуют шаблоны. */

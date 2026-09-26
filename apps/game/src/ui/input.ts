@@ -8,9 +8,13 @@
  * нему. Дальше по порядку: размещение башни (постройка через `dispatch`), клик по башне (её
  * подробности), справка по клетке, снятие выбора.
  *
- * **Клавиши.** Пробел — пауза (на кнопке в фокусе нажимает её), Enter — «Готов», 1–4 — башня
- * магазина, M — кратчайшие пути, B — где строить, Escape — сначала подсказка «i», затем выбранное в
- * обратном порядке. Раскладка ЙЦУКЕН читается теми же клавишами.
+ * **Клавиши.** Пробел и Esc — пауза всегда, и на кнопке в фокусе тоже: кнопку Пробел не нажимает
+ * (D293, D294). Enter — кнопка в фокусе, без неё в строительстве — «Готов». F — скорость по кругу
+ * ×1 → ×2 → ×3, 1–4 — башня магазина, M — кратчайшие пути, G — где строить (D295); B свободна — она
+ * отдана биопсии. Раскладка ЙЦУКЕН читается теми же клавишами.
+ *
+ * **Правая кнопка мыши по полю** — шаг «назад» (D293): сначала подсказка «i», затем выбранное в
+ * обратном порядке включения.
  */
 import type { BiomeData, BuildAction, ContentIndex, Layout } from '@antigen/core';
 import { CellType, applyLayout, canPlace, makeGrid } from '@antigen/core';
@@ -23,7 +27,7 @@ import type { CreatureRegistry } from '../render/creatures';
 import type { Store, UiState } from '../state/store';
 import { shopTowers } from './build-panel';
 import type { MountedHud } from './hud';
-import { escapeKey, placingTower, rememberPoint } from './hud';
+import { placingTower, rememberPoint, unwindSelection } from './hud';
 import { selectCreature, selectTower, showTower, toggleBuild, toggleRoutes } from './selection';
 
 /** Поправка выбора на движение врага: человек жмёт туда, где видел его мгновение назад (v3-5), с. */
@@ -31,6 +35,9 @@ export const PICK_LEAD_S = 0.18;
 
 /** Через сколько миллисекунд под курсором враг показывает свою карточку (D288). */
 const PEEK_MS = 300;
+
+/** Скоростей волны три: ×1, ×2, ×3 (D288, C1); F идёт по ним по кругу (D295). */
+const SPEEDS = 3;
 
 /** Что сказать о клетке справкой «Где строить» по её типу (C3): ткань и вход — путь врага. */
 const CELL_KEYS: Record<number, string> = {
@@ -118,12 +125,10 @@ export function attachInput(deps: InputDeps): AttachedInput {
   };
 
   const onDown = (e: FederatedPointerEvent): void => {
-    // Правая кнопка — то же, что Escape (§14.4: «ПКМ или Esc»).
-    if (e.button === 2) {
-      escapeKey(store, deps.hud);
-      return;
-    }
-    if (e.button !== 0) return;
+    // Правая кнопка и Ctrl+клик — шаг «назад» (D293), его ловит окно ниже, а не сцена: иначе над
+    // панелью и полосами он не работал бы. Поле такие нажатия не принимает — иначе Ctrl+клик ставил бы
+    // башню.
+    if (e.button !== 0 || e.ctrlKey) return;
     const p = local(e);
     const cell = cellOf(p);
     if (cell < 0) return;
@@ -215,38 +220,51 @@ export function attachInput(deps: InputDeps): AttachedInput {
   target.on('pointerleave', onLeave);
 
   const onKey = (e: KeyboardEvent): void => {
-    // Пробел и Enter на кнопке в фокусе нажимают её — как везде. ОТСТУПЛЕНИЕ: Q23 — поведение
-    // исследования v3; вопрос о Пробеле на кнопке в фокусе открыт.
-    if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
+    // Enter на кнопке в фокусе нажимает её — как везде (D294).
+    if (e.target instanceof HTMLButtonElement && e.key === 'Enter') return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    // Пробел — пауза и на кнопке в фокусе: браузер кнопку не нажимает и страницу не листает (D294).
+    // Отменяется и автоповтор — он тоже нажал бы кнопку.
+    if (k === ' ') e.preventDefault();
     // Удержание клавиши не щёлкает переключателем много раз.
     if (e.repeat) return;
-    const k = e.key;
     const s = store.get();
-    if (k === ' ' || k === 'p' || k === 'P' || k === 'з' || k === 'З') {
-      e.preventDefault();
+    if (k === ' ' || k === 'Escape' || k === 'p' || k === 'P' || k === 'з' || k === 'З') {
+      // Esc — пауза всегда, как Пробел и кнопка паузы (D293).
       store.set({ paused: !s.paused });
     } else if (k === 'Enter') {
       if (s.run !== null && s.run.state === 'build') deps.ready();
+    } else if (k === 'f' || k === 'F' || k === 'а' || k === 'А') {
+      // Скорость по кругу ×1 → ×2 → ×3 → ×1 (D295); ×3 — с первой волны (D292).
+      store.set({ speed: (s.speed % SPEEDS) + 1 });
     } else if (k >= '1' && k <= '4') {
-      // ОТСТУПЛЕНИЕ: Q25 — 1–4 — башни магазина, B — «Где строить», как в исследовании v3; спор с
-      // клавишами C18.3 (биопсия на B) открыт.
+      // 1–4 — башни магазина по порядку арсенала (D295).
       const tw = shopTowers(deps.content)[Number(k) - 1];
       if (tw !== undefined) store.set(selectTower(s, tw.id));
     } else if (k === 'm' || k === 'M' || k === 'ь' || k === 'Ь') {
       store.set(toggleRoutes(s));
-    } else if (k === 'b' || k === 'B' || k === 'и' || k === 'И') {
+    } else if (k === 'g' || k === 'G' || k === 'п' || k === 'П') {
+      // «Где строить» — G (D295): B отдана биопсии, в фазе 0 на ней ничего нет.
       store.set(toggleBuild(s));
-    } else if (k === 'Escape') {
-      // ОТСТУПЛЕНИЕ: Q28 — Esc снимает выбранное (D288), паузу не ставит (C18.4: Space/Esc/кнопка).
-      escapeKey(store, deps.hud);
     }
   };
+  // Кнопку браузер нажимает Пробелом на его отпускании: отмена нажатия гасит и эту половину (D294).
+  const onKeyUp = (e: KeyboardEvent): void => {
+    if (e.key === ' ' && !(e.metaKey || e.ctrlKey || e.altKey)) e.preventDefault();
+  };
   window.addEventListener('keydown', onKey);
-  // Контекстное меню браузера над полем не открывается: правая кнопка снимает выбор.
-  const canvas = (app.app as { canvas?: HTMLCanvasElement } | undefined)?.canvas;
-  const noMenu = (e: Event): void => e.preventDefault();
-  canvas?.addEventListener?.('contextmenu', noMenu);
+  window.addEventListener('keyup', onKeyUp);
+  // Правая кнопка — шаг «назад» по всей странице игры, над полем и над панелью (D293). Ловится нажатие,
+  // в фазе перехвата: оно приходит раньше, чем браузер переносит фокус, — а уход фокуса с «i» прячет
+  // подсказку сам, и шаг «назад» тогда снял бы уже выбранное. Ctrl+клик — та же правая кнопка
+  // (однокнопочный трекпад macOS). Меню браузера `contextmenu` не открывает нигде на странице.
+  const onBack = (e: PointerEvent | MouseEvent): void => {
+    if (e.button === 2 || (e.button === 0 && e.ctrlKey)) unwindSelection(store, deps.hud);
+  };
+  const onMenu = (e: Event): void => e.preventDefault();
+  window.addEventListener('pointerdown', onBack, true);
+  window.addEventListener('contextmenu', onMenu);
 
   return {
     frame: (): void => {
@@ -259,7 +277,9 @@ export function attachInput(deps: InputDeps): AttachedInput {
       target.off('pointermove', onMove);
       target.off('pointerleave', onLeave);
       window.removeEventListener('keydown', onKey);
-      canvas?.removeEventListener?.('contextmenu', noMenu);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerdown', onBack, true);
+      window.removeEventListener('contextmenu', onMenu);
     },
   };
 }

@@ -1,5 +1,5 @@
 /**
- * Поле «Препарат» без Canvas2D: геометрия тел (D283–D285), курс по прошлому (D130, D291), ворота
+ * Поле «Препарат» без Canvas2D: геометрия тел (D283–D285, D305), курс по прошлому (D130, D291), ворота
  * вспышек (D290), состояния органа (D286), носители карт (D289) и реестр существ (D288).
  *
  * Рисование Canvas2D под jsdom не исполняется — здесь проверяется то, что решает, ЧТО рисовать.
@@ -96,6 +96,34 @@ describe('тело по корзинам ядра (D283–D285)', () => {
       expect(Math.abs(x1 - x0)).toBeGreaterThan(0.9 * flagLen(1.5));
     }
     expect(flagLen(1.3)).toBeCloseTo(12.24, 9);
+  });
+
+  it('дробящийся быстрее дикого: доли и пучок жгутиков с хвоста задней доли, число по корзине (D305)', () => {
+    // дикий дробящийся — доли без жгутиков
+    const wild = spec({ split: 1 });
+    expect(bodyGeom(wild).n).toBe(0);
+    expect(flagellaPoints(wild, 0.3)).toHaveLength(0);
+    const rows: [number, number, number][] = [
+      [1, 1.3, 2],
+      [2, 1.5, 3],
+      [3, 2, 4],
+    ];
+    for (const [bin, speed, n] of rows) {
+      const s = spec({ split: 1, speedBin: bin, speed });
+      const G = bodyGeom(s);
+      expect(G.kind, 'форму держат доли, а не вытянутость').toBe('split');
+      expect(G.n, `корзина ${bin}`).toBe(n);
+      const fl = flagellaPoints(s, 0.3, 1.1);
+      expect(fl).toHaveLength(n);
+      const tail = -(G.d / 2 + G.a);
+      for (const pts of fl) {
+        // основание — в задней доле, у её хвоста; кончик — позади тела
+        expect(pts[0][0]).toBeLessThan(-G.d / 2);
+        expect(pts[0][0]).toBeGreaterThanOrEqual(tail);
+        expect(pts[pts.length - 1][0]).toBeLessThan(tail);
+        expect(Math.abs(pts[pts.length - 1][0] - pts[0][0])).toBeGreaterThan(0.9 * flagLen(speed));
+      }
+    }
   });
 });
 

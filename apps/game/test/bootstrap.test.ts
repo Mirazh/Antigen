@@ -55,7 +55,7 @@ import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
 import type { RunModel } from '../src/state/run';
 import type { BootstrapWiring } from '../src/main';
-import { bootstrap, fetchContent, pickBiome, resolveSeed, watchCoreErrors } from '../src/main';
+import { bootstrap, fetchContent, pickBiome, resolveFlags, resolveSeed, watchCoreErrors } from '../src/main';
 import { computeLayout } from '../src/ui/layout';
 
 import { createFakeClient } from './fake-client';
@@ -321,14 +321,19 @@ describe('точка входа', () => {
     const L = computeLayout(window.innerWidth, window.innerHeight, 24, 16);
     const placed = { W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s };
     expect(resizes).toEqual([placed]);
-    // Панель стоит рядом с полем, там, где её поставила раскладка.
+    // Панель стоит рядом с полем, там, где её поставила раскладка. Окно jsdom — 1024×768: масштаб
+    // интерфейса 1 (D303), размер в пикселях раскладки совпадает с экранным.
+    expect(L.ui).toBe(1);
     const panel = element('#panel');
-    expect([panel.style.left, panel.style.top, panel.style.width, panel.style.height]).toEqual([
+    expect([panel.style.left, panel.style.top, panel.style.width, panel.style.height, panel.style.transform]).toEqual([
       `${L.panel.x}px`,
       `${L.panel.y}px`,
       `${L.panel.w}px`,
       `${L.panel.h}px`,
+      'scale(1)',
     ]);
+    const note = element('#toast [data-hud="window-small"]');
+    expect(note.hidden, 'окно от минимума — без предупреждения').toBe(true);
 
     // …и пересчитывается дальше: без подписки канвас остаётся в старом масштабе навсегда. `act` —
     // потому что новая раскладка уходит в стор, и HUD с панелью перерисовываются.
@@ -336,6 +341,21 @@ describe('точка входа', () => {
       window.dispatchEvent(new Event('resize'));
     });
     expect(resizes).toEqual([placed, placed]);
+
+    // Окно меньше 960×540 (D302): полоса предупреждения видна, интерфейс и поле — в 0,75. Высоту
+    // полосы jsdom не меряет (ноль), поэтому раскладка — та же, что без неё.
+    vi.stubGlobal('innerWidth', 800);
+    vi.stubGlobal('innerHeight', 500);
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    const S = computeLayout(800, 500, 24, 16);
+    expect(S.ui).toBe(0.75);
+    expect(resizes.at(-1)).toEqual({ W: 800, H: 500, x: S.field.x, y: S.field.y, s: S.field.s });
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe(ru['ui.window.small']);
+    expect([panel.style.width, panel.style.transform]).toEqual([`${S.panel.w / 0.75}px`, 'scale(0.75)']);
+    expect([element('#app').style.minWidth, element('#app').style.minHeight]).toEqual(['800px', '500px']);
 
     vi.unstubAllGlobals();
   });
@@ -644,6 +664,20 @@ describe('точка входа', () => {
     });
     expect(store.get().refusal, 'в фазе строительства отказа нет').toBeNull();
     expect(layout.towers, 'башня встала').toHaveLength(towersBefore + 1);
+  });
+
+  it('оболочка по умолчанию — «Слои» (D298); `?shell=plain` — без слоёв, `?shell=rigid` — отладка', () => {
+    const flags = (search: string): [boolean, boolean] => {
+      const f = resolveFlags(search, false);
+      return [f.layers, f.rigid];
+    };
+    expect(flags(''), 'без флага — «Слои»').toEqual([true, false]);
+    expect(flags('?shell=layers'), 'прежний флаг слоёв — то же умолчание').toEqual([true, false]);
+    expect(flags('?shell=plain'), 'прежний вид без слоёв — для сравнения').toEqual([false, false]);
+    expect(flags('?shell=rigid'), '«Жёсткость» — поверх слоёв').toEqual([true, true]);
+    // «Меньше движения»: адрес сильнее системной настройки.
+    expect(resolveFlags('?reduced=0', true).reduced).toBe(false);
+    expect(resolveFlags('', true).reduced).toBe(true);
   });
 
   it('сид забега приходит из адреса страницы, а негодная запись заменяется выбранным', () => {

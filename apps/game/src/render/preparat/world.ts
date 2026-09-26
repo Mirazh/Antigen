@@ -144,6 +144,10 @@ export interface StainWorldDeps {
   registry: CreatureRegistry;
   thresholds: { damagedBelowPermille: number; criticalAtOrBelowPermille: number };
   seed: number;
+  /**
+   * Строение оболочки и режим движения: `layers` — «Слои» (D298, вид по умолчанию; `false` — только
+   * `?shell=plain`), `rigid` — отладочная «Жёсткость», `reduced` — «меньше движения».
+   */
   flags: { layers: boolean; rigid: boolean; reduced: boolean };
   ui(): WorldUi;
 }
@@ -1087,12 +1091,15 @@ export class StainWorld {
     wig += weave;
     m.rotation = (rotates(v.spec) ? h : 0) + wig;
     const living = this.d.pal.living;
-    if (living !== undefined && G.kind === 'long') {
+    // Жгутики — у вытянутого и у дробящегося быстрее дикого (D283, D305); у дробящегося основание
+    // идёт за задней долей (`tail`). Гибнущая доля и остаток гибели рисуются без них.
+    if (living !== undefined && G.n > 0) {
+      const ha = h + wig;
       drawFlagella(
         this.flag,
-        x,
-        y,
-        h + wig,
+        x + Math.cos(ha) * anim.tail,
+        y + Math.sin(ha) * anim.tail,
+        ha,
         flagellaPoints(v.spec, live ? t : 0, v.id * 0.7),
         living.microbe.capsule,
         living.microbe.flag,

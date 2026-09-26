@@ -235,9 +235,10 @@ export interface BodyMeshes {
  * @param t время косметики, с
  * @param ph фазы существа
  * @param live движение включено (не режим «меньше движения»)
- * @param rigid отладочный флаг «Жёсткость» (Q16)
+ * @param rigid отладочный флаг «Жёсткость» (D298)
  * @param hitNow тело сейчас в кадровой вмятине — тычки молчат
- * @returns видимая сетка, покачивание оси и волна по телу (для оснований жгутиков)
+ * @returns видимая сетка, покачивание оси, волна по телу и сдвиг заднего полюса вдоль оси (для оснований
+ *   жгутиков: у дробящегося задняя доля ходит «гусеницей», и жгутики с её хвоста идут вместе с ней, D305)
  */
 export function animateBody(
   v: BodyMeshes,
@@ -249,7 +250,7 @@ export function animateBody(
   live: boolean,
   rigid: boolean,
   hitNow: boolean,
-): { mesh: MeshSimple; wig: number; und: ((u: number) => number) | null } {
+): { mesh: MeshSimple; wig: number; und: ((u: number) => number) | null; tail: number } {
   const strip = G.kind === 'long' || G.kind === 'split';
   let m: MeshSimple;
   if (strip) {
@@ -272,6 +273,7 @@ export function animateBody(
   const D = tex.width;
   let wig = 0;
   let und: ((u: number) => number) | null = null;
+  let tail = 0;
   if (G.kind === 'long') {
     wig = live ? 0.07 * Math.sin(TAU * 0.9 * t + ph[2] + 1.2) : 0;
     const L = G.L;
@@ -291,6 +293,8 @@ export function animateBody(
     const dw = 0.06 * amp * Math.sin(q);
     const dd = 0.8 * amp * Math.sin(q);
     const a = G.a;
+    // столбцы задней доли (wf = 0) сдвигаются на −dd: туда же уходит её хвост
+    tail = -dd;
     deformStrip(
       m,
       D,
@@ -335,5 +339,5 @@ export function animateBody(
       wob === 0 && !pk,
     );
   }
-  return { mesh: m, wig, und };
+  return { mesh: m, wig, und, tail };
 }

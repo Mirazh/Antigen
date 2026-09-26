@@ -5,6 +5,11 @@
  * Координаты полос и панели считает `computeLayout` (`ui/layout.ts`) и ставит им `left/top/width/
  * height`: группа «поле + панель» стоит по центру окна, и CSS grid этого не выражает.
  *
+ * Размеры ниже — в пикселях раскладки, при масштабе интерфейса 1. Масштаб (D302, D303) держит не
+ * `--ui-scale` с `rem`, как пишет §14.5, а `transform: scale()` коробок интерфейса — полос, панели,
+ * подписей и сообщений на поле: его ставит раскладка вместе с их местом, и прямоугольник на экране
+ * совпадает с посчитанным. `--ui-scale` остаётся 1.
+ *
  * Цветов здесь нет ни одного литерала: палитра приходит файлом контента, точка входа ставит её в
  * переменные `--c-*` (`ui/palette-css.ts`). Текст не мельче 14 px (D288, C18.6).
  */
@@ -62,8 +67,8 @@ body {
   background: var(--c-bg);
   overflow: hidden;
 }
-/* Меньше 960×540 окно не ужимается (§14.7, D42): страница прокручивается. ОТСТУПЛЕНИЕ: Q27 — по §14.7
- * ниже минимума предупреждение и масштаб 0,75. */
+/* Меньше 960×540 интерфейс и поле — в 0,75 с полосой предупреждения, а меньше 720×405 страница ещё и
+ * прокручивается (§14.7, D42, D302). */
 @media (max-width: 959px), (max-height: 539px) {
   body {
     overflow: auto;
@@ -75,9 +80,10 @@ body {
   position: relative;
   height: 100dvh;
 }
+/* Минимум 960×540 в масштабе 0,75 (D302); высоту полосы предупреждения добавляет раскладка. */
 #app {
-  min-width: 960px;
-  min-height: 540px;
+  min-width: 720px;
+  min-height: 405px;
 }
 
 /* Слой 0 — канвас поля во всё окно: сцену в прямоугольник поля ставит `RenderApp.resize` (D288).
@@ -116,6 +122,29 @@ body {
   z-index: 20;
   pointer-events: auto;
   box-sizing: border-box;
+}
+/* Коробки интерфейса растут от левого верхнего угла: там их место в раскладке (D303). */
+#panel,
+.bar,
+.chips,
+.ttag,
+.ctip,
+.note {
+  transform-origin: 0 0;
+}
+/* Полоса предупреждения малого окна (D302): вне масштаба, текст 14 px на экране. */
+.winnote {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  background: var(--c-ui);
+  color: var(--c-surface);
 }
 /* Слой 3 — полноэкранные экраны (`report`, `summary`, `lab`). */
 #screen {
@@ -319,7 +348,7 @@ button[aria-pressed='true'] .kbd {
 .info__seed {
   font-family: var(--font-mono);
 }
-/* подсказка видна по наведению, фокусу или нажатию; Escape прячет её и в первых двух случаях (WCAG 1.4.13) */
+/* подсказка видна по наведению, фокусу или нажатию; правая кнопка по полю прячет её (D293) */
 .info:hover .info__tip,
 .info:focus-within .info__tip,
 .info[data-open='true'] .info__tip {
@@ -327,6 +356,15 @@ button[aria-pressed='true'] .kbd {
 }
 .info[data-dismissed='true'] .info__tip {
   display: none;
+}
+/* Масштаб делает верхнюю полосу своим контекстом наложения (D303): пока подсказка видна, полоса
+ * поднимается над подписями и карточкой врага на поле, как подсказка стояла над ними и без масштаба. */
+.top:has(
+    .info:hover:not([data-dismissed='true']),
+    .info:focus-within:not([data-dismissed='true']),
+    .info[data-open='true']
+  ) {
+  z-index: 1;
 }
 .small .top {
   gap: 14px;
@@ -849,9 +887,10 @@ button[aria-pressed='true'] .kbd {
   background: var(--c-route-main);
   clip-path: polygon(0 40%, 60% 40%, 60% 5%, 100% 50%, 60% 95%, 60% 60%, 0 60%);
 }
+/* Подпись встаёт серединой низа над башней: `transform` — сдвиг и масштаб интерфейса вместе — ставит
+ * HUD (D303). */
 .ttag {
   position: absolute;
-  transform: translate(-50%, -100%);
   font-size: 14px;
   font-weight: 700;
   color: var(--c-surface);

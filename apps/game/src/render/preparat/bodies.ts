@@ -27,8 +27,9 @@ import { mix, mixc, rgb, rgba, rngFor, valueNoise } from './noise';
 const TAU = Math.PI * 2;
 
 /**
- * Облик по корзине скорости (D283): k — отношение полудлины к полуширине, n — жгутики.
- * ОТСТУПЛЕНИЕ: Q19 — скорость ниже дикой облика не имеет (корзина «< 0,9» C21.1 ушла), как в демо.
+ * Облик по корзине скорости (D283): k — отношение полудлины к полуширине, n — жгутики. Скорость ниже
+ * дикой облика не имеет (D297): корзины «< 0,9» у C21.1 больше нет. Дробящийся берёт отсюда только
+ * число жгутиков — форму у него держат доли (D305).
  */
 export const SPEED_LOOK: readonly { k: number; n: number }[] = [
   { k: 1, n: 0 },
@@ -38,15 +39,15 @@ export const SPEED_LOOK: readonly { k: number; n: number }[] = [
 ];
 
 /**
- * Радиус пятна живучести по корзине `hp`, доля радиуса тела (D284).
- * ОТСТУПЛЕНИЕ: Q21 — канал живучести — пятно D284, как в демо; другой канал ждёт теста на людях.
+ * Радиус пятна живучести по корзине `hp`, доля радиуса тела (D284). Канал живучести — это пятно до
+ * плейтеста №2 (D300).
  */
 export const HP_SPOT: readonly number[] = [0.3, 0.42, 0.66, 0.8];
 
 /**
  * Толщина оболочки по корзине `armor_shell`, px (C21.1). Тонкая — мембрана 1,5 px, как на стенде.
- * ОТСТУПЛЕНИЕ: Q16 — строение по умолчанию — полоса неровной толщины внутри контура, как на стенде;
- * «Слои» и «Жёсткость» — только отладочные флаги.
+ * Строение по умолчанию — «Слои» (D298): полоса неровной толщины внутри контура и прерывистые границы
+ * слоёв в её толще. «Жёсткость» — отладочный флаг `?shell=rigid`, полоса без слоёв — `?shell=plain`.
  */
 const ARMOR_W: readonly number[] = [1, 2, 3.5, 5];
 
@@ -123,9 +124,10 @@ export interface BodyGeom {
   half: number;
   /** Радиус для круглого и доли — рабочий радиус контура. */
   R: number;
-  /** Вытянутое: полуширина, длина и число жгутиков. */
+  /** Вытянутое: полуширина и длина. */
   W: number;
   L: number;
+  /** Жгутики: у вытянутого и у дробящегося быстрее дикого (D283, D305), у круглого — 0. */
   n: number;
   /** Дробящееся: радиус доли, расстояние между центрами, доля перемычки. */
   a: number;
@@ -143,10 +145,11 @@ export function bodyGeom(b: BodySpec): BodyGeom {
   const shell = Math.max(1.5, ARMOR_W[b.armorBin]);
   const base = { r, shell, R: r, W: 0, L: 0, n: 0, a: 0, d: 0, k: 0 };
   if (b.split > 0) {
-    // две доли, перекрытие 40 % (C21.1): центры на 1,2 радиуса доли.
-    // ОТСТУПЛЕНИЕ: Q20 — у дробящегося форму держат доли, и скорость выше дикой на нём не рисуется.
+    // две доли, перекрытие 40 % (C21.1): центры на 1,2 радиуса доли. Форму держат доли, а скорость
+    // выше дикой — жгутики с хвоста задней доли, по корзине, как у вытянутого (D305).
     const a = 7.2 * b.size;
-    return { ...base, kind: 'split', a, W: a, d: 1.2 * a, k: 0.12, half: 1.1 * a + 0.6 * a };
+    const n = SPEED_LOOK[b.speedBin].n;
+    return { ...base, kind: 'split', a, W: a, d: 1.2 * a, k: 0.12, n, half: 1.1 * a + 0.6 * a };
   }
   const look = SPEED_LOOK[b.speedBin];
   if (look.k > 1) {
@@ -406,7 +409,7 @@ const SECTORS: readonly { from: number; kind: 'hex' | 'ribs' | 'dots'; sem: 'kin
 
 const clk = (deg: number): number => ((deg - 90) * Math.PI) / 180;
 
-/** Пояс секторов вокруг круглого тела: от 1,6 до 5,2 px за контуром (исследование v2; ОТСТУПЛЕНИЕ: Q18). */
+/** Пояс секторов вокруг круглого тела: от 1,6 до 5,2 px за контуром, сектор — по часам поля (D299). */
 export const bandOf = (r: number): [number, number] => [r + 1.6, r + 5.2];
 
 /** Узор стойкости в секторе круглого тела. */
@@ -464,7 +467,7 @@ function sectorRing(
   }
 }
 
-/** Узор стойкостей вдоль контура вытянутого и дробящегося тела (сектор — по часам тела; ОТСТУПЛЕНИЕ: Q18). */
+/** Узор стойкостей вдоль контура вытянутого и дробящегося тела: сектор — по часам тела, поворачивается с ним (D299). */
 function sectorsOnLoops(ctx: CanvasRenderingContext2D, T: MicrobeTones, loops: Pt[][], b: BodySpec): void {
   SECTORS.forEach((sec, si) => {
     const frac = RESIST_FILL[b.resist[si]];
@@ -538,7 +541,7 @@ function sectorsOnLoops(ctx: CanvasRenderingContext2D, T: MicrobeTones, loops: P
 
 const DASH = [5, 1.4, 2.6, 1.1, 7.5, 1.8, 3.4, 1.3];
 
-/** Что рисуется поверх тела: события, флаги пробы оболочки, пятна. */
+/** Что рисуется поверх тела: события, строение оболочки, пятна. */
 interface PaintOpts extends RoundEvent {
   layers?: boolean;
   nuc: Nucleus[];
@@ -589,7 +592,7 @@ function paintBody(ctx: CanvasRenderingContext2D, T: MicrobeTones, G: BodyGeom, 
     ctx.fillStyle = rgba(thick ? M.granule : M.membrane);
     ctx.fill();
   }
-  // «Слои» (Q16, отладочный флаг): границы слоёв — тёмные прерывистые линии в толще оболочки
+  // «Слои» (D298, вид по умолчанию): границы слоёв — тёмные прерывистые линии в толще оболочки 3,5 и 5 px
   if (bands.length) {
     ctx.save();
     ctx.strokeStyle = rgba(M.membrane);
@@ -632,7 +635,7 @@ function paintBody(ctx: CanvasRenderingContext2D, T: MicrobeTones, G: BodyGeom, 
     }
   }
   if (o.arc && o.arc.a > 0.01) {
-    // «Жёсткость» (Q16, отладочный флаг): уплотнение стенки в месте удара — темнее, без блеска
+    // «Жёсткость» (D298, отладочный флаг): уплотнение стенки в месте удара — темнее, без блеска
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, G.R - G.shell / 2, o.arc.th - 0.5, o.arc.th + 0.5);
@@ -684,8 +687,9 @@ export interface BodyTexture {
   G: BodyGeom;
 }
 
-/** Опции текстуры тела: проба оболочки, место пятна у осколка, доля ореола. */
+/** Опции текстуры тела: строение оболочки, место пятна у осколка, доля ореола. */
 export interface BodyOpts {
+  /** «Слои» в толще оболочки (D298): по умолчанию есть, `false` — вид `?shell=plain` для сравнения. */
   layers?: boolean;
   nucOff?: { u: number; v: number; r?: number; seed?: number } | null;
   halo?: number;
@@ -698,7 +702,7 @@ export interface BodyOpts {
  * @param T тона тела
  * @param b спецификация тела
  * @param s плотность растра
- * @param opt проба оболочки, место пятна, ореол
+ * @param opt строение оболочки, место пятна, ореол
  */
 export function microbeTexture(T: MicrobeTones, b: BodySpec, s: number, opt: BodyOpts = {}): BodyTexture {
   const G = bodyGeom(b);
@@ -719,12 +723,13 @@ export function microbeTexture(T: MicrobeTones, b: BodySpec, s: number, opt: Bod
           );
         }
       : (outer: Pt[][]): void => sectorsOnLoops(ctx, T, outer, b);
-  paintBody(ctx, T, G, { layers: opt.layers, nuc: nucleiOf(G, b, opt.nucOff), under, halo: opt.halo });
+  paintBody(ctx, T, G, { layers: opt.layers ?? true, nuc: nucleiOf(G, b, opt.nucOff), under, halo: opt.halo });
   return { canvas: cv, r: G.r, half: G.half, G };
 }
 
 /** Кадровое событие на теле: вмятина, дробление перед гибелью, гибнущая доля. */
 export interface DynamicOpts extends RoundEvent {
+  /** «Слои» в толще оболочки (D298): по умолчанию есть. */
   layers?: boolean;
   arc?: { th: number; a: number } | null;
   /** Гибнущая доля дробящегося: пятно, бледность, смятие, ореол. */
@@ -788,7 +793,7 @@ export function paintDynamic(
     ? [{ ...o.lobe.nuc, e: 1.15, r: o.lobe.nuc.r * (1 - 0.4 * (o.lobe.pale / 0.8)), pyk: o.lobe.pale / 0.8 }]
     : nucleiOf(G, b);
   paintBody(ctx, T, G, {
-    layers: o.layers,
+    layers: o.layers ?? true,
     nuc,
     dent: o.dent,
     arc: o.arc,
@@ -801,7 +806,7 @@ export function paintDynamic(
 }
 
 /**
- * Удар по круглому телу: глубина вмятины и уплотнение («Жёсткость», Q16).
+ * Удар по круглому телу: глубина вмятины и уплотнение («Жёсткость», отладочный флаг D298).
  *
  * @param b спецификация тела
  * @param tau секунды от удара
@@ -825,7 +830,8 @@ export function hitShape(
 }
 
 /**
- * Жгутики вытянутого тела в системе тела: пучок с заднего полюса, почти общая волна (D283).
+ * Жгутики в системе тела: пучок с заднего полюса, почти общая волна (D283). Задний полюс вытянутого —
+ * его хвост, дробящегося — хвост задней доли (D305); у круглого тела жгутиков нет.
  *
  * @param b спецификация тела
  * @param t время косметики, с
@@ -833,8 +839,11 @@ export function hitShape(
  */
 export function flagellaPoints(b: BodySpec, t: number, phase = 0): [number, number][][] {
   const G = bodyGeom(b);
-  if (G.kind !== 'long') return [];
   const n = G.n;
+  if (n === 0 || (G.kind !== 'long' && G.kind !== 'split')) return [];
+  const width = G.kind === 'long' ? longW : splitW;
+  // полудлина тела по оси: основание жгутика ищется от заднего полюса внутрь, шагом 1/120 длины
+  const ext = G.kind === 'long' ? G.L / 2 : G.d / 2 + G.a;
   const len = flagLen(b.speed);
   const f = (n - 2) / 2;
   const amp = mix(1.5, 1.8, f) * 0.9;
@@ -845,8 +854,8 @@ export function flagellaPoints(b: BodySpec, t: number, phase = 0): [number, numb
     const fr = n === 1 ? 0 : (j / (n - 1)) * 2 - 1;
     const phi = fr * 0.14;
     const off = fr * G.W * 0.32;
-    let x = -G.L / 2;
-    for (let q = 0; q < 60 && longW(G, x, 0) < Math.abs(off) / 0.85 + 0.6; q++) x += G.L / 120;
+    let x = -ext;
+    for (let q = 0; q < 60 && width(G, x, 0) < Math.abs(off) / 0.85 + 0.6; q++) x += ext / 60;
     const dx = -Math.cos(phi);
     const dy = Math.sin(phi);
     const px = -dy;

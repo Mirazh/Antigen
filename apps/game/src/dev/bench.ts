@@ -214,7 +214,8 @@ async function main(): Promise<void> {
     registry,
     thresholds: presentation.coreStates,
     seed: 1,
-    flags: { layers: false, rigid: false, reduced },
+    // оболочка — как в игре по умолчанию: «Слои» (D298)
+    flags: { layers: true, rigid: false, reduced },
     ui: () => uiState,
   });
   world.redrawStatics(layout);

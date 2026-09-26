@@ -593,20 +593,70 @@ describe('T-0.5.7 · стор, строки, магазин и ввод поля
     expect(m.dispatched, 'ровно на цене башня ставится').toEqual([{ type: 'build', tower: cheapest, cell }]);
   });
 
-  it('клавиши: 1–4 — башня магазина, M и B — слои, Пробел — пауза, Enter — «Готов», Esc — по стеку', () => {
+  it('клавиши: 1–4 — башня магазина, M и G — слои, F — скорость, Пробел и Esc — пауза, Enter — «Готов» (D293–D295)', () => {
     const m = mountAll();
-    const key = (k: string, target: EventTarget = window): void => {
+    const key = (k: string, target: EventTarget = window, init: KeyboardEventInit = {}): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
       act(() => {
-        target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+        target.dispatchEvent(e);
       });
+      return e;
+    };
+    const ui = (): [boolean, boolean, readonly string[]] => {
+      const s = m.store.get();
+      return [s.routes, s.buildLayer, s.stack];
     };
     key('3');
     expect(m.store.get().selectedTower).toBe(PROTO_TOWER_IDS[2]);
     key('m');
-    key('и');
-    expect([m.store.get().routes, m.store.get().buildLayer]).toEqual([true, true]);
+    key('п');
+    expect(ui()).toEqual([true, true, ['tower', 'routes', 'build']]);
+    // B отдана биопсии (D295): в фазе 0 на ней ничего нет — ни в латинице, ни в ЙЦУКЕН.
+    key('b');
+    key('И');
+    expect(ui(), 'B ничего не переключает').toEqual([true, true, ['tower', 'routes', 'build']]);
+    // G — «Где строить» и в раскладке ЙЦУКЕН (п/П).
+    key('G');
+    expect(m.store.get().buildLayer).toBe(false);
+    key('П');
+    expect(m.store.get().buildLayer).toBe(true);
+
+    // F — скорость по кругу ×1 → ×2 → ×3 → ×1 (D295), ×3 — с первой волны (D292); а/А — то же.
+    const speeds: number[] = [];
+    for (const k of ['f', 'А', 'F', 'а']) {
+      key(k);
+      speeds.push(m.store.get().speed);
+    }
+    expect(speeds).toEqual([2, 3, 1, 2]);
+
+    // Пробел и Esc — пауза, всегда; выбранного Esc не трогает (D293).
     key(' ');
     expect(m.store.get().paused).toBe(true);
+    key('Escape');
+    expect(m.store.get().paused).toBe(false);
+    key('Escape');
+    expect(m.store.get().paused).toBe(true);
+    expect(ui(), 'Esc выбора не снимает').toEqual([true, true, ['tower', 'routes', 'build']]);
+    // С модификатором и на автоповторе клавиши молчат.
+    key(' ', window, { ctrlKey: true });
+    key('Escape', window, { repeat: true });
+    key('f', window, { repeat: true });
+    expect([m.store.get().paused, m.store.get().speed]).toEqual([true, 2]);
+
+    // Пробел на кнопке в фокусе — тоже пауза, а кнопку браузер не нажимает: отменены и нажатие, и
+    // отпускание, на котором браузер жмёт кнопку Пробелом (D294).
+    const onButton = key(' ', shopButton(PROTO_TOWER_IDS[0]));
+    expect(m.store.get().paused, 'Пробел на кнопке снимает паузу, как и без фокуса').toBe(false);
+    expect(onButton.defaultPrevented, 'нажатие Пробела отменено').toBe(true);
+    const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    act(() => {
+      shopButton(PROTO_TOWER_IDS[0]).dispatchEvent(up);
+    });
+    expect(up.defaultPrevented, 'отпускание Пробела отменено').toBe(true);
+    expect(m.store.get().selectedTower, 'башня магазина не нажата').toBe(PROTO_TOWER_IDS[2]);
+    // Автоповтор Пробела на кнопке тоже отменён: иначе его нажатие кнопку всё-таки нажало бы.
+    expect(key(' ', shopButton(PROTO_TOWER_IDS[0]), { repeat: true }).defaultPrevented).toBe(true);
+
     // Enter — «Готов» только в фазе строительства идущего забега.
     key('Enter');
     expect(m.readies, 'без забега Enter ничего не начинает').toBe(0);
@@ -625,15 +675,51 @@ describe('T-0.5.7 · стор, строки, магазин и ввод поля
     );
     key('Enter');
     expect(m.readies, 'Enter в строительстве — «Готов»').toBe(1);
-    // Пробел на кнопке в фокусе нажимает её, а не ставит паузу.
-    key(' ', shopButton(PROTO_TOWER_IDS[0]));
-    expect(m.store.get().paused, 'Пробел на кнопке паузу не трогает').toBe(true);
-    // Escape — в обратном порядке включения: справка, пути, башня.
-    key('Escape');
-    expect(m.store.get().buildLayer).toBe(false);
-    key('Escape');
-    expect(m.store.get().routes).toBe(false);
-    key('Escape');
-    expect(m.store.get().selectedTower).toBeNull();
+    // Enter на кнопке в фокусе нажимает её, а не «Готов»: ввод его не трогает и не отменяет.
+    const enter = key('Enter', shopButton(PROTO_TOWER_IDS[0]));
+    expect([m.readies, enter.defaultPrevented]).toEqual([1, false]);
+  });
+
+  it('правая кнопка снимает выбранное в обратном порядке включения — над полем и над панелью (D293)', () => {
+    const m = mountAll();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    });
+    act(() => shopButton(PROTO_TOWER_IDS[0]).click());
+    expect(m.store.get().stack).toEqual(['build', 'routes', 'tower']);
+    // Нажатие правой кнопки — где угодно на странице, Ctrl+клик — тоже; меню браузера не открывается.
+    const press = (on: EventTarget, init: MouseEventInit): void => {
+      act(() => {
+        on.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, ...init }));
+      });
+    };
+    const order: string[] = [];
+    const presses: [EventTarget, MouseEventInit][] = [
+      [document.body, { button: 2 }],
+      [shopButton(PROTO_TOWER_IDS[1]), { button: 2 }],
+      [document.body, { button: 0, ctrlKey: true }],
+    ];
+    for (const [on, init] of presses) {
+      press(on, init);
+      const s = m.store.get();
+      order.push(`${s.selectedTower ?? '-'},${s.routes},${s.buildLayer}`);
+    }
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    act(() => {
+      shopButton(PROTO_TOWER_IDS[1]).dispatchEvent(menu);
+    });
+    expect(menu.defaultPrevented, 'меню браузера не открывается').toBe(true);
+    expect(order).toEqual(['-,true,true', '-,false,true', '-,false,false']);
+    expect(m.store.get().paused, 'шаг «назад» паузу не ставит').toBe(false);
+    // Сцена поля правую кнопку и Ctrl+клик не принимает: не строит и выбор сама не снимает.
+    act(() => shopButton(PROTO_TOWER_IDS[0]).click());
+    const at = { x: CELL_PX / 2, y: CELL_PX / 2 };
+    act(() => m.field.emit('pointerdown', { global: at, button: 2 } as unknown as FederatedPointerEvent));
+    act(() =>
+      m.field.emit('pointerdown', { global: at, button: 0, ctrlKey: true } as unknown as FederatedPointerEvent),
+    );
+    expect(m.dispatched, 'ни правая кнопка, ни Ctrl+клик не строят').toEqual([]);
+    expect(m.store.get().selectedTower, 'и выбор не снимают').toBe(PROTO_TOWER_IDS[0]);
   });
 });

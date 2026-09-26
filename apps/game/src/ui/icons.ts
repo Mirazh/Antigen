@@ -41,8 +41,9 @@ export interface PanelPainters {
  * Рисовальщики панели под палитру; `null` — картинок не будет.
  *
  * @param pal палитра вида поля
+ * @param layers «Слои» оболочки (D298) — как у поля, чтобы значок врага не расходился с телом на поле
  */
-export function panelPainters(pal: Palette): PanelPainters | null {
+export function panelPainters(pal: Palette, layers = true): PanelPainters | null {
   if (pal.living === undefined || typeof OffscreenCanvas === 'undefined') return null;
   const living = pal.living;
   const tones = microbeTones(pal);
@@ -67,7 +68,7 @@ export function panelPainters(pal: Palette): PanelPainters | null {
     body(cv, g): void {
       const s = 2 * dpr();
       const spec = bodySpec(g, quantizeForVisual(g));
-      const tex = microbeTexture(tones, spec, s);
+      const tex = microbeTexture(tones, spec, s, { layers });
       const flags = flagellaPoints(spec, 0);
       let tail = 0;
       for (const line of flags) for (const [x] of line) tail = Math.max(tail, -x);

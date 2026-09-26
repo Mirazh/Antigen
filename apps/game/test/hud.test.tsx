@@ -39,6 +39,7 @@ import type { Store, UiState } from '../src/state/store';
 import { UI_DEFAULTS, createStore } from '../src/state/store';
 import { mountBuildPanel } from '../src/ui/build-panel';
 import { mountHud } from '../src/ui/hud';
+import { computeLayout } from '../src/ui/layout';
 
 const content = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -357,6 +358,41 @@ describe('D288 · HUD забега', () => {
     expect(store.get().speed).toBe(3);
     expect(element('#hud [data-hud="speed-3"]').getAttribute('aria-pressed')).toBe('true');
     expect(element('#hud [data-hud="speed-1"]').getAttribute('aria-pressed')).toBe('false');
+    // Клавиши кнопок (D293–D295): пауза — Пробел и Esc, скорость — F, «Где строить» — G, не B.
+    expect(element('#hud [data-hud="play"]').getAttribute('aria-keyshortcuts')).toBe('Space Escape');
+    for (const k of [1, 2, 3]) {
+      expect(element(`#hud [data-hud="speed-${k}"]`).getAttribute('aria-keyshortcuts')).toBe('F');
+    }
+    expect(element('#hud [data-hud="build"]').getAttribute('aria-keyshortcuts')).toBe('G');
+    expect(element('#hud [data-hud="build"]').textContent).toContain(ru['ui.layer.build_key']);
+  });
+
+  it('полосы, подписи и карточки растут в масштабе интерфейса и ложатся в прямоугольники раскладки (D303)', () => {
+    const { store } = mountAll(runModel(), { selectedTower: 'tower:macrophage', routes: true, stack: ['routes'] });
+    act(() => store.set({ layout: computeLayout(2560, 1440, 24, 16) }));
+    // Полоса стоит в окне на своём месте, а размер у неё — в пикселях раскладки: 2360 / 1,25 = 1888,
+    // 70 / 1,25 = 56. На экране `scale(1.25)` возвращает ей ровно 2360×70.
+    const top = element('#hud [data-hud="top"]').style;
+    expect([top.left, top.top, top.width, top.height, top.transform]).toEqual([
+      '100px',
+      '20px',
+      '1888px',
+      '56px',
+      'scale(1.25)',
+    ]);
+    const bottom = element('#hud [data-hud="bottom"]').style;
+    expect([bottom.left, bottom.top, bottom.width, bottom.height, bottom.transform]).toEqual([
+      '100px',
+      '1350px',
+      '1488px',
+      '56px',
+      'scale(1.25)',
+    ]);
+    // Подписи слоёв — у верхнего края поля, отступ 6 пикселей раскладки — 7,5 на экране.
+    const chips = element('#hud [data-hud="chips"]').style;
+    expect([chips.left, chips.width, chips.transform]).toEqual(['107.5px', '1476px', 'scale(1.25)']);
+    // Карточка врага и сообщения — тем же масштабом.
+    expect(element('#hud [data-hud="creature"]').style.transform).toBe('scale(1.25)');
   });
 });
 
@@ -421,6 +457,33 @@ describe('D288 · панель угроз и магазин', () => {
     // Подробности карты закрыты подробностями башни, но не сняты: карта больше не «открыта».
     expect(hp.dataset.open).toBe('false');
     expect(store.get().detail).toBe('w7-e0');
+  });
+
+  it('«Найти» другой угрозы снимает показанную башню, если та не её ответ; снятие «Найти» — не трогает (D296)', () => {
+    const { store } = mountAll(runModel({ state: 'wave', cards: sampleCards() }));
+    const [hp, fire] = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    // Проверяется проводка панели — ответ карточки доходит до `toggleFind`, — а не запор «Найти» без
+    // носителей на поле: кнопку отпирает сам тест.
+    const find = (card: HTMLElement): void => {
+      const b = card.querySelector('.card__r1 button') as HTMLButtonElement;
+      b.disabled = false;
+      act(() => b.click());
+    };
+    const show = (card: HTMLElement): void =>
+      act(() => (card.querySelector('.card__r3 button') as HTMLButtonElement).click());
+    show(hp);
+    expect(store.get().selectedTower).toBe('tower:complement');
+    // Ответ «живучести» — комплемент: показ остаётся.
+    find(hp);
+    expect([store.get().find, store.get().selectedTower]).toEqual(['w7-e0', 'tower:complement']);
+    // Ответ стойкости к огню — макрофаг: показ комплемента снимается.
+    find(fire);
+    expect([store.get().find, store.get().selectedTower]).toEqual(['w7-e1', null]);
+    expect(store.get().stack).not.toContain('tower');
+    // Снятие «Найти» той же карточки — не переход: показанная башня остаётся.
+    show(hp);
+    find(fire);
+    expect([store.get().find, store.get().selectedTower]).toEqual([null, 'tower:complement']);
   });
 
   it('магазин: имя, цена из контента и роль; дороже остатка — недоступен, но сведения открывает (D253)', () => {

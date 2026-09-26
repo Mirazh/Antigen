@@ -180,7 +180,7 @@ interface CountNodes {
  */
 export function mountBuildPanel(root: HTMLElement, deps: BuildPanelDeps): MountedPanel {
   const counts = new Map<string, CountNodes>();
-  // Клик мышью фокус в кнопке не держит: иначе следующий Пробел нажал бы её снова, а не поставил паузу.
+  // Клик мышью фокус в кнопке не держит: иначе следующий Enter нажал бы её снова, а не «Готов» (D294).
   const blur = (e: MouseEvent): void => {
     const b = (e.target as Element | null)?.closest('button');
     if (b !== null && b !== undefined && e.detail > 0) b.blur();
@@ -401,7 +401,7 @@ function ThreatCard(props: {
           ref={find}
           aria-pressed={s.find === card.id}
           aria-label={t('ui.card.find_aria', { niche_name: niche })}
-          onClick={(): void => deps.store.set(toggleFind(deps.store.get(), card.id))}
+          onClick={(): void => deps.store.set(toggleFind(deps.store.get(), card.id, answer))}
         >
           {t('ui.card.find')}
         </button>

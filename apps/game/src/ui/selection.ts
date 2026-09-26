@@ -1,9 +1,9 @@
 /**
  * Выбор на поле и в панели — D288, решение исследования v3-5: что выбрано, в каком порядке и что
- * снимет Escape.
+ * снимет шаг «назад» — правая кнопка мыши по полю (D293).
  *
  * Выбранное лежит стеком в порядке включения: враг, башня (магазин, «Показать», клик по башне),
- * подробности карты, «Найти», слой путей, справка «Где строить». Escape снимает последнее. Какие
+ * подробности карты, «Найти», слой путей, справка «Где строить». Шаг «назад» снимает последнее. Какие
  * подробности видны в нижней зоне панели — решает тот же стек: последнее открытое из подробностей
  * карты и башни.
  *
@@ -132,14 +132,26 @@ export function toggleDetail(s: Sel, cardId: string): Partial<UiState> {
 /**
  * «Найти» у карты: флажки над носителями (D289). Выбранный враг при этом снимается.
  *
+ * Показанная башня (магазин, «Показать», клик по башне) при переходе к другой угрозе остаётся, только
+ * если она — ответ новой угрозы; другая башня или угроза без ответа её снимают (D296). Переход — это
+ * смена одной выбранной угрозы на другую: первое «Найти», когда угроза не выбрана, и снятие «Найти» той
+ * же карточки показ не трогают — иначе «Найти» снимало бы башню, выбранную в магазине для постройки.
+ *
  * @param s снимок
  * @param cardId `MutationCard.id`
+ * @param answer башня-ответ этой карты (`answerTower`) или `null` — ответа нет
  */
-export function toggleFind(s: Sel, cardId: string): Partial<UiState> {
-  // ОТСТУПЛЕНИЕ: Q22 — показанная башня при смене угрозы остаётся, как в исследовании v3; вопрос открыт.
+export function toggleFind(s: Sel, cardId: string, answer: string | null): Partial<UiState> {
   const next = s.find === cardId ? null : cardId;
-  const stack = drop(s.stack, 'creature');
-  return { find: next, creature: null, stack: next === null ? drop(stack, 'find') : push(stack, 'find') };
+  let stack = drop(s.stack, 'creature');
+  const patch: Partial<UiState> = { find: next, creature: null };
+  const switching = next !== null && s.find !== null;
+  if (switching && s.selectedTower !== null && s.selectedTower !== answer) {
+    patch.selectedTower = null;
+    patch.refusal = null;
+    stack = drop(stack, 'tower');
+  }
+  return { ...patch, stack: next === null ? drop(stack, 'find') : push(stack, 'find') };
 }
 
 /**
@@ -162,7 +174,7 @@ export function toggleRoutes(s: Sel): Partial<UiState> {
 }
 
 /**
- * Справка «Где строить» (B).
+ * Справка «Где строить» (G, D295).
  *
  * @param s снимок
  */
@@ -180,11 +192,12 @@ export function closeDetail(s: Sel): Partial<UiState> {
 }
 
 /**
- * Escape: снять последнее включённое. `null` — снимать нечего.
+ * Шаг «назад» (D293): снять последнее включённое. `null` — снимать нечего. Зовёт его правая кнопка
+ * мыши по полю; Esc теперь ставит паузу и выбора не трогает.
  *
  * @param s снимок
  */
-export function escape(s: Sel): Partial<UiState> | null {
+export function unwind(s: Sel): Partial<UiState> | null {
   const k = s.stack[s.stack.length - 1];
   if (k === undefined) return null;
   const stack = s.stack.slice(0, -1);

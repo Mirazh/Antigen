@@ -28,7 +28,8 @@ import type { OrganState } from '../render/preparat/bodies';
 import { organState } from '../render/preparat/bodies';
 import type { Store, UiState } from '../state/store';
 import { affordableTower } from './build-panel';
-import { escape, selectCreature, toggleBuild, toggleRoutes } from './selection';
+import type { Rect, UiLayout } from './layout';
+import { selectCreature, toggleBuild, toggleRoutes, unwind } from './selection';
 import { statusLine } from './status';
 import { creatureKind, geneLines, nicheOf } from './threats';
 import { useStoreExcept } from './use-store';
@@ -61,7 +62,7 @@ export interface HudDeps {
 export interface MountedHud {
   /** Кадр: время и прогресс волны, место карточки врага, снятие ушедшего с поля врага. */
   frame(): void;
-  /** Видна ли подсказка «i»: Escape прячет сначала её (D288). */
+  /** Видна ли подсказка «i»: шаг «назад» прячет сначала её (D288, D293). */
   infoVisible(): boolean;
   /** Спрятать подсказку «i». */
   closeInfo(): void;
@@ -153,17 +154,18 @@ export function rememberPoint(x: number, y: number): void {
 }
 
 /**
- * Escape (D288): сначала подсказка «i», затем выбранное — последнее включённое.
+ * Шаг «назад» — правая кнопка мыши по полю (D293): сначала подсказка «i», затем выбранное — последнее
+ * включённое. Прежде его делал Escape (D288); теперь Esc — пауза.
  *
  * @param store стор интерфейса
  * @param hud поднятый HUD
  */
-export function escapeKey(store: Store<UiState>, hud: Pick<MountedHud, 'infoVisible' | 'closeInfo'>): void {
+export function unwindSelection(store: Store<UiState>, hud: Pick<MountedHud, 'infoVisible' | 'closeInfo'>): void {
   if (hud.infoVisible()) {
     hud.closeInfo();
     return;
   }
-  const patch = escape(store.get());
+  const patch = unwind(store.get());
   if (patch !== null) store.set(patch);
 }
 
@@ -197,7 +199,7 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
     ctip: createRef(),
   };
   const gone = new GoneTracker(deps);
-  // Клик мышью фокус в кнопке не держит: иначе следующий Пробел нажал бы её снова, а не поставил паузу.
+  // Клик мышью фокус в кнопке не держит: иначе следующий Enter нажал бы её снова, а не «Готов» (D294).
   const blur = (e: MouseEvent): void => {
     const b = (e.target as Element | null)?.closest('button');
     if (b !== null && b !== undefined && e.detail > 0) b.blur();
@@ -301,7 +303,7 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
   return {
     frame,
     // Видна ли подсказка — по тем же условиям, что и в CSS: нажата, под указателем или в фокусе, и не
-    // спрятана Escape. Вычисленный стиль спрашивать нельзя: без таблицы стилей он всегда «виден».
+    // спрятана шагом «назад». Вычисленный стиль спрашивать нельзя: без таблицы стилей он всегда «виден».
     infoVisible: (): boolean => {
       const info = refs.info.current;
       if (info === null || info.dataset.dismissed === 'true') return false;
@@ -475,8 +477,9 @@ function placeCreatureCard(card: HTMLDivElement | null, s: Readonly<UiState>, de
   const F = L.field;
   const px = F.x + c.px * F.s;
   const py = F.y + c.py * F.s;
-  const w = card.offsetWidth;
-  const h = card.offsetHeight;
+  // Карточка меряется в пикселях раскладки, а на экране она в `ui` раз больше (D303).
+  const w = card.offsetWidth * L.ui;
+  const h = card.offsetHeight * L.ui;
   const gap = 22 * F.s;
   const dy = 16 * F.s;
   const m = 16 * F.s;
@@ -536,12 +539,25 @@ function Hud(props: { deps: HudDeps; refs: HudRefs; gone: GoneTracker }): ReactE
 const HUD_IGNORE = ['coreHpLive', 'hoverCell'] as const;
 
 /**
- * Прямоугольник полосы — стилем из раскладки.
+ * Прямоугольник полосы — стилем из раскладки: место в CSS px окна, размер в пикселях раскладки и
+ * масштаб интерфейса (D303), так что на экране полоса ложится ровно в посчитанный прямоугольник.
  *
- * @param r прямоугольник или `undefined` до первой подгонки
+ * @param L раскладка или `null` до первой подгонки
+ * @param r прямоугольник раскладки
  */
-function place(r: { x: number; y: number; w: number; h: number } | undefined): CSSProperties {
-  return r === undefined ? {} : { left: r.x, top: r.y, width: r.w, height: r.h };
+function place(L: UiLayout | null, r: (L: UiLayout) => Rect): CSSProperties {
+  if (L === null) return {};
+  const q = r(L);
+  return { left: q.x, top: q.y, width: q.w / L.ui, height: q.h / L.ui, transform: uiTransform(L) };
+}
+
+/**
+ * Масштаб коробки интерфейса (D302, D303): её стили писаны в пикселях раскладки.
+ *
+ * @param L раскладка или `null` до первой подгонки
+ */
+function uiTransform(L: UiLayout | null): string {
+  return `scale(${L?.ui ?? 1})`;
 }
 
 /**
@@ -553,16 +569,18 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
   const { deps, refs, s } = props;
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  // Escape прячет подсказку через состояние компонента (`closeInfo` HUD).
+  // Шаг «назад» (правая кнопка, D293) прячет подсказку через состояние компонента (`closeInfo` HUD).
   refs.closeInfo.current = (): void => {
     setOpen(false);
     setDismissed(true);
   };
-  // Подсказка, спрятанная Escape, снова видна, когда указатель или фокус ушли с «i» (WCAG 1.4.13).
+  // Спрятанная подсказка снова видна, когда указатель или фокус пришли на «i» или ушли с неё (WCAG
+  // 1.4.13). Прячет её правая кнопка по полю (D293), то есть указатель в этот миг не на «i», и
+  // следующее наведение обязано её показать.
   const undismiss = (): void => setDismissed(false);
   const ticks = [deps.thresholds.damagedBelowPermille, deps.thresholds.criticalAtOrBelowPermille];
   return (
-    <div className="top bar" style={place(s.layout?.top)} data-hud="top">
+    <div className="top bar" style={place(s.layout, (L) => L.top)} data-hud="top">
       <div className="stat" role="group" ref={refs.atpStat}>
         <span className="stat__k" aria-hidden="true">
           {t('ui.hud.label.atp')}
@@ -613,7 +631,7 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
           tabIndex={0}
           data-hud="build"
           aria-pressed={s.buildLayer}
-          aria-keyshortcuts="B"
+          aria-keyshortcuts="G"
           title={t('ui.layer.build_title')}
           onClick={(): void => deps.store.set(toggleBuild(deps.store.get()))}
         >
@@ -624,7 +642,9 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
           ref={refs.info}
           data-open={open}
           data-dismissed={dismissed}
+          onMouseEnter={undismiss}
           onMouseLeave={undismiss}
+          onFocus={undismiss}
           onBlur={undismiss}
         >
           <button
@@ -671,7 +691,7 @@ function BottomBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }
         ? 'ui.ready.sub.over'
         : 'ui.ready.sub.wave';
   return (
-    <div className="bottom bar" style={place(s.layout?.bottom)} data-hud="bottom">
+    <div className="bottom bar" style={place(s.layout, (L) => L.bottom)} data-hud="bottom">
       <div
         className="pbar"
         role="progressbar"
@@ -692,12 +712,12 @@ function BottomBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }
           tabIndex={0}
           data-hud="play"
           aria-label={t(s.paused ? 'ui.button.play_aria' : 'ui.button.pause_aria')}
-          aria-keyshortcuts="Space"
+          aria-keyshortcuts="Space Escape"
           onClick={(): void => deps.store.set({ paused: !deps.store.get().paused })}
         >
           {t(s.paused ? 'ui.button.play' : 'ui.button.pause')}
         </button>
-        {/* ОТСТУПЛЕНИЕ: Q26 — C1 открывает ×3 после победы; мета-прогресса в фазе 0 нет, и ×3 доступен сразу. */}
+        {/* ×3 — с первой волны: C1 открывает его после победы, а мета-прогресса в фазе 0 нет (D292). */}
         {[1, 2, 3].map((k) => (
           <button
             key={k}
@@ -705,6 +725,7 @@ function BottomBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }
             tabIndex={0}
             data-hud={`speed-${k}`}
             aria-pressed={s.speed === k}
+            aria-keyshortcuts="F"
             aria-label={t('ui.button.speed_aria', { k })}
             onClick={(): void => deps.store.set({ speed: k })}
           >
@@ -742,7 +763,12 @@ function FieldChips(props: { deps: HudDeps; s: Readonly<UiState> }): ReactElemen
   return (
     <div
       className="chips"
-      style={{ left: L.field.x + 6, top: L.field.y + (L.big ? 5 : 3), width: L.field.w - 12 }}
+      style={{
+        left: L.field.x + 6 * L.ui,
+        top: L.field.y + (L.big ? 5 : 3) * L.ui,
+        width: (L.field.w - 12 * L.ui) / L.ui,
+        transform: uiTransform(L),
+      }}
       data-hud="chips"
     >
       {s.routes && (
@@ -787,7 +813,12 @@ function TowerTags(props: { deps: HudDeps; s: Readonly<UiState> }): ReactElement
             className="ttag"
             aria-hidden="true"
             data-hud="tower-tag"
-            style={{ left: F.x + (tw.x + 0.5) * CELL_PX * F.s, top: F.y + (tw.y * CELL_PX - 8) * F.s }}
+            style={{
+              left: F.x + (tw.x + 0.5) * CELL_PX * F.s,
+              top: F.y + (tw.y * CELL_PX - 8) * F.s,
+              // Подпись стоит серединой низа над башней и растёт вместе с интерфейсом (D303).
+              transform: `${uiTransform(L)} translate(-50%, -100%)`,
+            }}
           >
             {t(`${type.replace(':', '.')}.name`)}
           </div>
@@ -818,6 +849,7 @@ function CreatureCard(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState
       aria-label={t('ui.creature.aria')}
       hidden={c === undefined}
       ref={refs.ctip}
+      style={{ transform: uiTransform(s.layout) }}
       data-hud="creature"
     >
       {s.creature !== null && (
@@ -890,11 +922,14 @@ function FieldNote(props: { s: Readonly<UiState>; deps: HudDeps }): ReactElement
       return;
     }
     const F = L.field;
+    // Сообщение меряется в пикселях раскладки, а на экране оно в `ui` раз больше (D303).
+    const w = el.offsetWidth * L.ui;
+    const h = el.offsetHeight * L.ui;
     // Отказ без клика по полю (действие пришло не с поля) встаёт над серединой поля.
     const at = note ?? lastPoint ?? { x: F.x + F.w / 2, y: F.y + 60 };
     setPos({
-      left: Math.max(F.x + 6, Math.min(at.x - el.offsetWidth / 2, F.x + F.w - el.offsetWidth - 6)),
-      top: Math.max(F.y + 6, at.y - el.offsetHeight - 14),
+      left: Math.max(F.x + 6, Math.min(at.x - w / 2, F.x + F.w - w - 6)),
+      top: Math.max(F.y + 6, at.y - h - 14),
     });
   }, [note, s.refusal, L]);
   const text = note !== null ? t(note.key, note.params) : s.refusal !== null ? t(s.refusal) : null;
@@ -904,7 +939,7 @@ function FieldNote(props: { s: Readonly<UiState>; deps: HudDeps }): ReactElement
       className="note"
       role="status"
       ref={ref}
-      style={pos ?? { left: 0, top: 0, visibility: 'hidden' }}
+      style={{ ...(pos ?? { left: 0, top: 0, visibility: 'hidden' }), transform: uiTransform(L) }}
       data-hud="note"
     >
       {text}
