@@ -1,0 +1,226 @@
+/**
+ * Поле «Препарат» без Canvas2D: геометрия тел (D283–D285), курс по прошлому (D130, D291), ворота
+ * вспышек (D290), состояния органа (D286), носители карт (D289) и реестр существ (D288).
+ *
+ * Рисование Canvas2D под jsdom не исполняется — здесь проверяется то, что решает, ЧТО рисовать.
+ */
+import type { MutationCard, WaveSpec } from '@antigen/core';
+import { EVENT_STRIDE, EventType } from '@antigen/core';
+import { describe, expect, it } from 'vitest';
+
+import { CreatureRegistry, carrierGroups } from '../src/render/creatures';
+import type { BodySpec } from '../src/render/preparat/bodies';
+import {
+  HP_SPOT,
+  bodyGeom,
+  flagLen,
+  flagellaPoints,
+  longW,
+  nucleiOf,
+  organState,
+  rotates,
+} from '../src/render/preparat/bodies';
+import { makeGate } from '../src/render/preparat/effects';
+import { PoseTrack } from '../src/render/preparat/motion';
+
+/** Спецификация тела дикого типа размера 1,0 с правками. */
+function spec(patch: Partial<BodySpec> = {}): BodySpec {
+  return { r: 10, speedBin: 0, speed: 1, hpBin: 1, resist: [0, 0, 0], armorBin: 0, split: 0, size: 1, ...patch };
+}
+
+describe('тело по корзинам ядра (D283–D285)', () => {
+  it('скорость видна формой: круг без жгутиков, затем вытянутое k 1,7 · 1,95 · 2,2 и 2 · 3 · 4 жгутика', () => {
+    expect(bodyGeom(spec()).kind).toBe('round');
+    expect(rotates(spec()), 'круглое тело не поворачивается — секторы по часам поля (C12)').toBe(false);
+    const rows: [number, number, number][] = [
+      [1, 1.7, 2],
+      [2, 1.95, 3],
+      [3, 2.2, 4],
+    ];
+    for (const [bin, k, n] of rows) {
+      const G = bodyGeom(spec({ speedBin: bin, speed: 1.2 + bin * 0.2 }));
+      expect(G.kind).toBe('long');
+      expect(G.n).toBe(n);
+      expect(G.L / (2 * G.W), `k корзины ${bin}`).toBeCloseTo(k, 6);
+    }
+  });
+
+  it('площадь вытянутого тела равна площади круга радиуса 10·size (D283)', () => {
+    for (const bin of [1, 2, 3]) {
+      const G = bodyGeom(spec({ speedBin: bin }));
+      let area = 0;
+      const n = 4000;
+      for (let i = 0; i < n; i++) {
+        const x = -G.L / 2 + ((i + 0.5) / n) * G.L;
+        area += 2 * longW(G, x, 0) * (G.L / n);
+      }
+      expect(area / (Math.PI * 100), `корзина ${bin}`).toBeCloseTo(1, 2);
+    }
+  });
+
+  it('дробящийся — две доли с центрами на 1,2 радиуса доли, поворачивается по ходу (D285)', () => {
+    const G = bodyGeom(spec({ split: 1 }));
+    expect(G.kind).toBe('split');
+    expect(G.d / G.a).toBeCloseTo(1.2, 9);
+    expect(rotates(spec({ split: 1 }))).toBe(true);
+  });
+
+  it('пятно живучести — 0,30 · 0,42 · 0,66 · 0,80 радиуса и смещено от центра (D284)', () => {
+    expect([...HP_SPOT]).toEqual([0.3, 0.42, 0.66, 0.8]);
+    for (const [bin, ratio] of HP_SPOT.entries()) {
+      const s = spec({ hpBin: bin });
+      const [n] = nucleiOf(bodyGeom(s), s);
+      // тонкая мембрана 1,5 px: пятно не шире 0,8 внутреннего радиуса
+      expect(n.r).toBeCloseTo(Math.min(ratio * 10, 0.8 * (10 - 1.5)), 9);
+      expect(Math.hypot(n.u, n.v), `корзина ${bin}: пятно не в центре`).toBeGreaterThan(0);
+    }
+    // толстая оболочка (3,5 px): пятно не больше половины внутреннего радиуса
+    const thick = spec({ hpBin: 3, armorBin: 2 });
+    const [t] = nucleiOf(bodyGeom(thick), thick);
+    expect(t.r).toBeLessThanOrEqual(0.5 * (10 - 3.5) + 1e-9);
+  });
+
+  it('жгутики: пучок с заднего полюса, число по корзине, длина 7,2 + 7,2·(v − 0,6) (D283)', () => {
+    expect(flagellaPoints(spec(), 0)).toHaveLength(0);
+    const s = spec({ speedBin: 2, speed: 1.5 });
+    const fl = flagellaPoints(s, 0.3, 1.1);
+    expect(fl).toHaveLength(3);
+    const G = bodyGeom(s);
+    for (const pts of fl) {
+      // основание — у заднего полюса, кончик — позади тела
+      expect(pts[0][0]).toBeLessThan(0);
+      expect(pts[pts.length - 1][0]).toBeLessThan(-G.L / 2);
+      const [x0] = pts[0];
+      const [x1] = pts[pts.length - 1];
+      expect(Math.abs(x1 - x0)).toBeGreaterThan(0.9 * flagLen(1.5));
+    }
+    expect(flagLen(1.3)).toBeCloseTo(12.24, 9);
+  });
+});
+
+describe('курс тела — только по прошлому (D130, D291)', () => {
+  it('хорда по истории: поворот на изломе — после излома, будущие позиции курс не меняют', () => {
+    const track = new PoseTrack();
+    for (let x = 0; x <= 100; x += 5) track.push(x, 50);
+    // тело на прямой вправо: курс 0
+    expect(track.chord(100, 50, 20)).toBeCloseTo(0, 9);
+    const before = track.chord(100, 50, 20);
+    // «будущее» в историю не попадает, пока его не прислал тик: курс тот же
+    expect(track.chord(100, 50, 20)).toBe(before);
+    // излом вниз: пока хорда захватывает горизонтальный участок, курс между 0 и π/2
+    track.push(100, 55);
+    const mid = track.chord(100, 55, 20);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(Math.PI / 2);
+    for (let y = 60; y <= 90; y += 5) track.push(100, y);
+    expect(track.chord(100, 90, 20)).toBeCloseTo(Math.PI / 2, 9);
+  });
+
+  it('поворот сглажен: не быстрее заданной скорости и без скачка через ±π', () => {
+    const track = new PoseTrack();
+    track.push(0, 0);
+    track.push(5, 0);
+    track.chord(5, 0, 4);
+    const h = track.steer(Math.PI / 2, 0.05, 6);
+    expect(h).toBeCloseTo(0.3, 9);
+    // от π − 0,1 к −π + 0,1 — короткой дугой через π, а не через ноль
+    track.heading = Math.PI - 0.1;
+    const h2 = track.steer(-Math.PI + 0.1, 0.01, 6);
+    expect(h2).toBeGreaterThan(Math.PI - 0.1);
+  });
+});
+
+describe('ворота вспышек (D290)', () => {
+  it('на ×3 выстрел каждые 1/3 с показывается не чаще 2 раз в секунду на источник', () => {
+    const gate = makeGate(0.5);
+    let shown = 0;
+    for (let k = 0; k < 30; k++) if (gate('tower:0', k / 3)) shown++;
+    // 10 с реального времени — не больше 20 показанных вспышек, и промежуток между ними ≥ 0,5 с
+    expect(shown).toBeLessThanOrEqual(20);
+    const g2 = makeGate(0.5);
+    const times: number[] = [];
+    for (let k = 0; k < 30; k++) if (g2('tower:0', k / 3)) times.push(k / 3);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    // источники независимы
+    const g3 = makeGate(0.5);
+    expect(g3('tower:0', 0)).toBe(true);
+    expect(g3('tower:1', 0)).toBe(true);
+  });
+});
+
+describe('состояния органа-ядра (D286)', () => {
+  it('здоровое от 70 %, критическое до 25 % включительно, между — повреждено', () => {
+    expect(organState(1000, 700, 250)).toBe('healthy');
+    expect(organState(700, 700, 250)).toBe('healthy');
+    expect(organState(699, 700, 250)).toBe('damaged');
+    expect(organState(251, 700, 250)).toBe('damaged');
+    expect(organState(250, 700, 250)).toBe('critical');
+    expect(organState(0, 700, 250)).toBe('critical');
+  });
+});
+
+/** Спека волны из N групп по две особи. */
+function waveSpec(groups: number): WaveSpec {
+  return {
+    wave: 2,
+    biomassBudget: 1000,
+    groups: Array.from({ length: groups }, (_, i) => ({
+      genome: new Int32Array(22).fill(i),
+      count: 2,
+      spawnIndex: 0,
+      delayTicks: 0,
+    })),
+    champion: null,
+    fallback: false,
+  } as unknown as WaveSpec;
+}
+
+/** Карта с шаблоном. */
+function card(id: string, template: string): MutationCard {
+  return { id, template } as unknown as MutationCard;
+}
+
+describe('носители карт (D289)', () => {
+  it('обещанные группы идут первыми в порядке карт; закрепление и чемпион группы не обещают', () => {
+    const map = carrierGroups(
+      [card('w2-e0', 'T_RESIST'), card('w2-e3', 'T_CONSOLIDATE'), card('w2-e5', 'T_SPEED')],
+      waveSpec(6),
+    );
+    expect([...map.entries()]).toEqual([
+      ['w2-e0', 0],
+      ['w2-e5', 1],
+    ]);
+  });
+});
+
+/** Запись журнала. */
+function rec(tick: number, type: number, subject: number, object: number, a: number, b: number): number[] {
+  return [tick, type, subject, object, a, b];
+}
+
+describe('реестр существ (D288)', () => {
+  it('считает вышедших, погибших и дошедших по группам; выбор — по нарисованному телу с упреждением', () => {
+    const reg = new CreatureRegistry();
+    reg.begin(waveSpec(2));
+    const words = [
+      ...rec(1, EventType.WAVE_START, 2, 0, 2, 0),
+      ...rec(1, EventType.SPAWN, 10, 0, 0, 0),
+      ...rec(1, EventType.SPAWN, 11, 1, 1, 1),
+      ...rec(1, EventType.MOVE, 10, 0, 1024, 1024),
+      ...rec(1, EventType.MOVE, 11, 0, 4096, 1024),
+      ...rec(2, EventType.MOVE, 10, 0, 1024 + 64, 1024),
+      ...rec(2, EventType.DEATH, 11, 0, 0, 0),
+    ];
+    reg.apply(new Int32Array(words), words.length / EVENT_STRIDE);
+    expect(reg.group(0)).toEqual({ total: 2, spawned: 1, died: 0, leaked: 0 });
+    expect(reg.group(1)).toEqual({ total: 2, spawned: 1, died: 1, leaked: 0 });
+    expect(reg.progress()).toEqual({ total: 4, resolved: 1 });
+    // существо 10: 34 px поля по x, движется вправо на 2 px за тик
+    const c = reg.byId.get(10);
+    expect(c?.x).toBe(34);
+    expect(reg.pick(34, 32, 0, 1)?.id).toBe(10);
+    // щелчок туда, где тело было 0,18 с назад (≈ 3,6 тика ⇒ 7 px левее), всё равно попадает
+    expect(reg.pick(27, 32, 0.18, 1)?.id).toBe(10);
+    expect(reg.pick(200, 200, 0.18, 1)).toBeNull();
+  });
+});

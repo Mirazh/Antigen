@@ -38,13 +38,16 @@ const MAX_RESOLUTION = 2;
 /**
  * Слои поля снизу вверх — порядок `ANTIGEN_ART.md`, раздел 4.3: шлейф идёт под существами, чтобы не
  * перекрывать соседей, иконки поведения — над всеми существами сразу, а не внутри своего существа.
+ * Слой `effects` между существами и иконками — эффекты поля «Препарата» (D281, D290): контуры взрывов,
+ * попадания, гибель и остатки, дуга прорыва, отметки выбора. Они обязаны лежать над телами: цель
+ * взрыва по определению в скоплении, и тела закрывали бы круг.
  *
  * Порядок живёт константой, а не порядком аргументов `addChild`: константа проверяется тестом сама
  * по себе, её обход (`attachLayers`) — на стубе сцены, а сборка целиком — на стубе `Application`
  * (`RenderHost`). Три проверки на один порядок, потому что портится он в трёх разных местах.
  * T-0.5.2 и T-0.5.3 берут отсюда же имя слоя.
  */
-export const FIELD_LAYERS = ['field', 'trails', 'creatures', 'icons'] as const;
+export const FIELD_LAYERS = ['field', 'trails', 'creatures', 'effects', 'icons'] as const;
 
 /** Имя слоя поля — одно из `FIELD_LAYERS`. */
 export type FieldLayer = (typeof FIELD_LAYERS)[number];
@@ -68,6 +71,8 @@ export interface RenderApp {
   trails: Container;
   /** Спрайты патогенов (T-0.5.3). */
   creatures: Container;
+  /** Эффекты над телами: взрывы, попадания, гибель, прорыв, отметки выбора (D290, D288). */
+  effects: Container;
   /** Иконки поведения над всеми существами (ART §4.3). */
   icons: Container;
   /**
@@ -278,6 +283,7 @@ export async function createRenderApp(
     field: new Container(),
     trails: new Container(),
     creatures: new Container(),
+    effects: new Container(),
     icons: new Container(),
   };
   attachLayers(app.stage, layers);

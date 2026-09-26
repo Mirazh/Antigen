@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Антиген · фенотипы «Препарата»</title>
+    <link rel="stylesheet" href="/src/ui/layout.css" />
+  </head>
+  <!--
+    Отладочная страница фенотипов «Препарата» (D281, D283–D285, D291): все каналы генов, включая оболочку и
+    дробление, которых в волнах фазы 0 нет (§7.7), — в движении, на тканевом фоне игрового масштаба.
+    Распад дробящегося сценарный: осколков ядро фазы 0 не рождает. Адрес: `?t=<с>` — остановить время,
+    `?shell=layers|rigid` — проба оболочки (Q16), `?reduced=1` — «меньше движения».
+  -->
+  <body data-antigen-page="phenotypes">
+    <div id="app" style="position: relative; display: block; height: 100dvh; overflow: hidden">
+      <canvas id="field" style="position: absolute; left: 0; top: 0"></canvas>
+      <div id="labels" style="position: absolute; inset: 0; pointer-events: none"></div>
+    </div>
+    <script type="module" src="/src/dev/phenotypes.ts"></script>
+  </body>
+</html>

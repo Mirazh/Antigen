@@ -37,6 +37,8 @@ export default defineConfig({
       input: {
         main: 'index.html',
         parity: 'parity.html',
+        // Отладочная страница фенотипов «Препарата» (D281): Б и В в волнах фазы 0 нет, увидеть их можно только здесь.
+        phenotypes: 'phenotypes.html',
       },
     },
     // Четыре файла контента приезжают в страницу через `?url` + `fetch` (`src/main.ts`), и умолчание

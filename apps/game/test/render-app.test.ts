@@ -139,7 +139,9 @@ describe('канвас поля', () => {
   it('слои поля перечислены снизу вверх', () => {
     // `ANTIGEN_ART.md`, раздел 4.3: шлейф — в отдельном контейнере ПОД слоем существ, чтобы не
     // перекрывать соседей; иконки — над всеми существами сразу.
-    expect([...FIELD_LAYERS]).toEqual(['field', 'trails', 'creatures', 'icons']);
+    expect([...FIELD_LAYERS]).toEqual(['field', 'trails', 'creatures', 'effects', 'icons']);
+    // Эффекты «Препарата» — над телами, под иконками (D290): контур взрыва не закрыт скоплением.
+    expect(FIELD_LAYERS.indexOf('effects')).toBeGreaterThan(FIELD_LAYERS.indexOf('creatures'));
     expect(FIELD_LAYERS.indexOf('trails')).toBeLessThan(FIELD_LAYERS.indexOf('creatures'));
     expect(FIELD_LAYERS.indexOf('icons')).toBe(FIELD_LAYERS.length - 1);
   });
@@ -155,10 +157,16 @@ describe('канвас поля', () => {
       },
     };
 
-    attachLayers(stage, { field: 'field', trails: 'trails', creatures: 'creatures', icons: 'icons' });
+    attachLayers(stage, {
+      field: 'field',
+      trails: 'trails',
+      creatures: 'creatures',
+      effects: 'effects',
+      icons: 'icons',
+    });
 
     // Обход константы в обратную сторону кладёт иконки под поле, а саму константу не трогает.
-    expect(added).toEqual(['field', 'trails', 'creatures', 'icons']);
+    expect(added).toEqual(['field', 'trails', 'creatures', 'effects', 'icons']);
     // §14.3, слой 0: без `static` канвас перестаёт получать клики, и постройка T-0.5.7 не работает.
     expect(stage.eventMode).toBe('static');
   });
@@ -186,13 +194,14 @@ describe('канвас поля', () => {
     const render = await createRenderApp(document.createElement('canvas'), BLOODSTREAM, { createApp: () => app });
 
     // Сцена собирается после `init` — до него `app.stage` не существует.
-    expect(calls.map(([kind]) => kind)).toEqual(['init', 'addChild', 'addChild', 'addChild', 'addChild']);
+    expect(calls.map(([kind]) => kind)).toEqual(['init', 'addChild', 'addChild', 'addChild', 'addChild', 'addChild']);
     // Контейнеры сверяются по ссылке: перестановка полей в возвращаемом объекте кладёт иконки под
     // поле, а `FIELD_LAYERS` при этом остаётся правильной и её тест зелёный.
     expect(calls.slice(1)).toEqual([
       ['addChild', render.field],
       ['addChild', render.trails],
       ['addChild', render.creatures],
+      ['addChild', render.effects],
       ['addChild', render.icons],
     ]);
     expect(app.stage.eventMode).toBe('static');

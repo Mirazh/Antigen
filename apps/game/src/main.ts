@@ -11,7 +11,9 @@
  */
 import biomesUrl from '@antigen/content/data/biomes.json?url';
 import genesUrl from '@antigen/content/data/genes.json?url';
+import paletteStainUrl from '@antigen/content/data/palette-stain.json?url';
 import paletteUrl from '@antigen/content/data/palette.json?url';
+import presentationUrl from '@antigen/content/data/presentation.json?url';
 import towersUrl from '@antigen/content/data/towers.json?url';
 import tuningUrl from '@antigen/content/data/tuning.json?url';
 // Словарь приезжает импортом, а не пятым `fetch`: файлов контента фиксированное число (`?url` +
@@ -30,7 +32,7 @@ import type {
   TuningJson,
 } from '@antigen/core';
 import { applyBuildAction, loadContent } from '@antigen/core';
-import { Container, Graphics } from 'pixi.js';
+import { Container, Graphics, UPDATE_PRIORITY } from 'pixi.js';
 // Тикер — типом: волну ведёт кадр приложения (§17.8, D109), и его длина приходит сюда полем
 // `deltaMS`. Своих часов у страницы нет ни одних.
 
@@ -42,6 +44,7 @@ import type { AntigenRunHook, RunRenderTrace } from './e2e/parity';
 import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
 import { createRenderApp } from './render/app';
+import { CreatureRegistry } from './render/creatures';
 import { drawField, drawTowers } from './render/field';
 import type { FrameStats, FrameTicker } from './render/frame-stats';
 import { coreHpFromJournal } from './state/core-hp';
@@ -50,6 +53,9 @@ import { fpsRequested, mountFpsOverlay } from './render/fps-overlay';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import { createPlayback } from './render/playback';
+import type { TissueFields } from './render/preparat/tissue';
+import { StainWorld } from './render/preparat/world';
+import type { WorldUi } from './render/preparat/world';
 import type { PlayWave, RunMachine, RunModel } from './state/run';
 import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
@@ -158,6 +164,57 @@ const SEED_HEX = /^[0-9a-fA-F]{8}$/;
 
 /** Основание записи сида (§12.6). */
 const SEED_RADIX = 16;
+
+/**
+ * Вид поля (D281): «Препарат» по умолчанию, `?look=infographic` — эталон сравнения и откат на плейтесте.
+ * Интерфейс от вида поля не зависит.
+ *
+ * @param search строка запроса страницы
+ */
+export function resolveLook(search: string): 'stain' | 'infographic' {
+  return new URLSearchParams(search).get('look') === 'infographic' ? 'infographic' : 'stain';
+}
+
+/** Флаги поля «Препарата»: проба оболочки (Q16, только отладка) и режим «меньше движения» (D291). */
+export interface FieldFlags {
+  layers: boolean;
+  rigid: boolean;
+  reduced: boolean;
+}
+
+/**
+ * Флаги поля из адреса и системной настройки: `?shell=layers|rigid` — строение оболочки (Q16),
+ * `?reduced=1|0` — режим «меньше движения» поверх `prefers-reduced-motion`.
+ *
+ * @param search строка запроса страницы
+ * @param prefersReduced системная настройка «меньше движения»
+ */
+export function resolveFlags(search: string, prefersReduced: boolean): FieldFlags {
+  const q = new URLSearchParams(search);
+  const shell = q.get('shell');
+  const reduced = q.has('reduced') ? q.get('reduced') === '1' : prefersReduced;
+  return { layers: shell === 'layers', rigid: shell === 'rigid', reduced };
+}
+
+/**
+ * Плотность растра текстур поля: не меньше масштаба поля на экране, шагом 0,5, от 1 до 5 (D288).
+ *
+ * @param scale масштаб поля
+ * @param dpr плотность экрана
+ */
+export function textureDensity(scale: number, dpr: number): number {
+  return Math.min(5, Math.max(1, Math.ceil(scale * dpr * 2 - 1e-6) / 2));
+}
+
+/**
+ * Плотность растра ткани: целая, от 1 до 4 — выше растр ×4 растягивается (D288, решение исследования О-3).
+ *
+ * @param scale масштаб поля
+ * @param dpr плотность экрана
+ */
+export function tissueDensity(scale: number, dpr: number): number {
+  return Math.min(4, Math.max(1, Math.ceil(scale * dpr - 1e-6)));
+}
 
 /** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
 const RUN_DIFFICULTY: DifficultyId = 'outbreak';
@@ -377,13 +434,24 @@ export interface FrameLayers {
  * @param pal палитра направления
  * @param trace следы представления для оснастки (T-0.6.6)
  */
-function playWaveWith(layers: RenderApp, pal: Palette, trace: RunRenderTrace, store: Store<UiState>): PlayWave {
+function playWaveWith(
+  layers: RenderApp,
+  pal: Palette,
+  trace: RunRenderTrace,
+  store: Store<UiState>,
+  registry: CreatureRegistry,
+  world: StainWorld | null,
+): PlayWave {
   return async (client, waveLayout, spec, seed, coreHp) => {
-    const pb = createPlayback({ spec, layers, pal });
+    // Реестр существ (D288, D289) и вид поля «Препарата» (D281) читают тот же журнал, что и
+    // воспроизведение: реестр — счётчики и выбор, мир — эффекты выстрелов, гибели и прорыва.
+    registry.begin(spec);
+    const pb = createPlayback({ spec, layers, pal, views: world ? (g, id) => world.view(g, id) : undefined });
     // Живое HP ядра (D280): запись `LEAK` журнала несёт остаток после утечки, и это единственный
     // канал, по которому число вообще доходит до главного потока — `SimState` за Worker-ом ему не
     // виден. Снимок ставится только на утечках: между ними HP ядра не меняется по построению.
     const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp, (events, count) => {
+      registry.apply(events, count);
       const hp = coreHpFromJournal(events, count);
       if (hp === null) return;
       store.set({ coreHpLive: hp });
@@ -521,7 +589,19 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const content = loadContent(files);
   const biome = pickBiome(content.biomes);
 
-  const pal = loadPalette(await readJson(paletteUrl));
+  // Поле «Препарата» рисуется Canvas2D (ткань, тела): среда без него — jsdom тестов — получает эталон
+  // `infographic`. Проверка — наличием `OffscreenCanvas`: она молчит, а пробный `getContext` под jsdom
+  // пишет в консоль «Not implemented».
+  const look = typeof OffscreenCanvas === 'undefined' ? 'infographic' : resolveLook(location.search);
+  const flags = resolveFlags(
+    location.search,
+    globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
+  );
+  const pal = loadPalette(await readJson(look === 'stain' ? paletteStainUrl : paletteUrl));
+  // Числа представления вне хэша контента (D286, D159): пороги состояний органа-ядра.
+  const presentation = (await readJson(presentationUrl)) as {
+    coreStates: { damagedBelowPermille: number; criticalAtOrBelowPermille: number };
+  };
   // Язык ставится до первого компонента: `t()` роняет вызов на пустом словаре, и это правильно —
   // ключ вместо текста игроку показывать нечего (§14.6).
   setLocale('ru', ruBundle as Record<string, string>);
@@ -549,8 +629,32 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     run: null,
   });
 
+  // Реестр существ — общий для обоих видов поля (D288). Мир «Препарата» — только при этом виде поля.
+  const registry = new CreatureRegistry();
+  const world =
+    look === 'stain'
+      ? new StainWorld({
+          app: render,
+          biome,
+          content,
+          pal,
+          registry,
+          thresholds: presentation.coreStates,
+          // Сид косметики — постоянный, как в исследовании: ткань одна и та же в каждом забеге (журнал, этап 2).
+          seed: 1,
+          flags,
+          ui: (): WorldUi => worldUi(store.get(), content),
+        })
+      : null;
+  if (world !== null) {
+    // Мир рисует кадр ПОСЛЕ шага волны: интерполяция уже поставила существа в позиции кадра (D130).
+    render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW);
+    startTissue(world, render);
+  }
+
   const redraw = (): void => {
-    drawStatics(render.field, biome, layout, store.get(), content, pal);
+    if (world !== null) world.redrawStatics(layout);
+    else drawStatics(render.field, biome, layout, store.get(), content, pal);
   };
   redraw();
   store.subscribe(redraw);
@@ -620,7 +724,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     difficulty: RUN_DIFFICULTY,
     // Волну играет лок-степ дня 5 на настоящем воспроизведении, шагом на КАДР тикера Pixi (§17.8,
     // D109): волна идёт по часам игрока, а не так быстро, как ядро успевает считать.
-    playWave: playWaveWith(render, pal, renderTrace, store),
+    playWave: playWaveWith(render, pal, renderTrace, store, registry, world),
   });
 
   // Срок жизни тоста §14.2 держится здесь, в воронке, а не в самом тосте: ключ отказа кладёт в стор
@@ -691,9 +795,81 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const fit = (): void => {
     const avail = availableField(app.clientWidth, app.clientHeight, panel.clientWidth);
     render.resize(avail.width, avail.height);
+    world?.setDensity(textureDensity(render.app.stage.scale.x, globalThis.devicePixelRatio || 1));
   };
   fit();
   window.addEventListener('resize', fit);
+}
+
+/**
+ * Что мир «Препарата» читает у интерфейса каждый кадр (D288–D291). До нового интерфейса (этап 4) выбора
+ * на поле нет: пауза, скорость и слои — умолчания, размещение — выбранная башня по карману.
+ *
+ * @param s снимок стора
+ * @param content индекс контента
+ */
+function worldUi(s: Readonly<UiState>, content: ContentIndex): WorldUi {
+  const run = s.run;
+  const build = run === null || run.state === 'build';
+  const placing = build ? (affordableTower(s.selectedTower, s.atp, content)?.id ?? null) : null;
+  const hp = s.coreHpLive ?? run?.coreHp ?? content.tuning.run.coreHp;
+  return {
+    paused: false,
+    speed: 1,
+    creature: null,
+    find: null,
+    show: null,
+    vs: null,
+    routes: false,
+    build: placing !== null,
+    hoverCell: s.hoverCell,
+    placing,
+    cards: run?.cards ?? [],
+    hpPermille: Math.trunc((hp * 1000) / content.tuning.run.coreHp),
+  };
+}
+
+/**
+ * Ткань «Препарата» в фоновом Worker-е: растр 1×, затем чёткий растр под масштаб поля (D288).
+ *
+ * @param world мир поля
+ * @param render приложение Pixi
+ */
+function startTissue(world: StainWorld, render: RenderApp): void {
+  if (typeof Worker === 'undefined') return;
+  const worker = new Worker(new URL('./render/preparat/tissue.worker.ts', import.meta.url), { type: 'module' });
+  const req = world.tissueRequest();
+  let base: { region: Uint8Array; F: TissueFields } | null = null;
+  let wantK = 1;
+  worker.onmessage = (e: MessageEvent): void => {
+    const m = e.data as
+      | {
+          kind: 'base';
+          pixels: Uint8ClampedArray;
+          region: Uint8Array;
+          sdL: Float32Array;
+          sdD: Float32Array;
+          sdWalk: Float32Array;
+          sdL0: Float32Array;
+          rs: number;
+        }
+      | { kind: 'k'; K: number; pixels: Uint8ClampedArray };
+    if (m.kind === 'base') {
+      const W = req.input.width * 32;
+      const H = req.input.height * 32;
+      const empty = new Float32Array(0);
+      base = {
+        region: m.region,
+        F: { W, H, rs: m.rs, sdL: m.sdL, sdD: m.sdD, sdWalk: m.sdWalk, sdL0: m.sdL0, sdD0: empty, vertS: empty },
+      };
+      world.setTissue(1, m.pixels, base);
+      wantK = tissueDensity(render.app.stage.scale.x, globalThis.devicePixelRatio || 1);
+      if (wantK > 1) worker.postMessage({ id: 2, kind: 'k', K: wantK });
+    } else if (base !== null) {
+      world.setTissue(m.K, m.pixels, base);
+    }
+  };
+  worker.postMessage({ id: 1, kind: 'base', ...req });
 }
 
 // Автостарт — только у страницы. В тестах этот модуль импортируют ради чистых функций и

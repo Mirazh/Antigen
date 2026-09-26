@@ -25,7 +25,7 @@
  * позиций схлопывается у ВСЕХ живых, и существо без записи стоит, а не отыгрывает свой последний
  * шаг заново каждый тик.
  */
-import type { WaveSpec } from '@antigen/core';
+import type { Genome, WaveSpec } from '@antigen/core';
 import { CreatureState, EVENT_STRIDE, EventType } from '@antigen/core';
 
 import type { RenderApp } from './app';
@@ -108,6 +108,15 @@ interface LiveCreature {
  * `Playback`, и держать их полями объекта значило бы разойтись с контрактом, на который ссылаются
  * дни 6 и 11.
  */
+/**
+ * Фабрика вида существа: по геному группы, id существа и индексу группы.
+ *
+ * По умолчанию — `buildPathogenView` поля `infographic`; поле «Препарата» (D281) подаёт свою: его
+ * вид живёт сеткой с текстурой тела и движется косметикой (D291), а воспроизведение ему лишь
+ * сообщает позицию ядра — тем же `tick`, что и прежде.
+ */
+export type ViewFactory = (genome: Genome, creatureId: number, groupIndex: number) => PathogenView;
+
 class PlaybackState implements Playback {
   tick = 0;
   /**
@@ -124,6 +133,7 @@ class PlaybackState implements Playback {
     readonly spec: WaveSpec,
     readonly layers: RenderApp,
     readonly pal: Palette,
+    readonly views: ViewFactory | undefined,
   ) {}
 
   view(creatureId: number): PathogenView | undefined {
@@ -136,8 +146,13 @@ class PlaybackState implements Playback {
  *
  * @param deps спека волны (из неё берутся геномы групп), слои сцены и палитра направления
  */
-export function createPlayback(deps: { spec: WaveSpec; layers: RenderApp; pal: Palette }): Playback {
-  return new PlaybackState(deps.spec, deps.layers, deps.pal);
+export function createPlayback(deps: {
+  spec: WaveSpec;
+  layers: RenderApp;
+  pal: Palette;
+  views?: ViewFactory;
+}): Playback {
+  return new PlaybackState(deps.spec, deps.layers, deps.pal, deps.views);
 }
 
 /**
@@ -285,7 +300,9 @@ function spawn(p: PlaybackState, creatureId: number, groupIndex: number): void {
     // и потока обязано падать, а не прятаться.
     throw new Error(`playback: запись SPAWN ссылается на группу ${groupIndex}, которой нет в WaveSpec`);
   }
-  const view = buildPathogenView(group.genome, p.pal, FULL_LOD);
+  const view = p.views
+    ? p.views(group.genome, creatureId, groupIndex)
+    : buildPathogenView(group.genome, p.pal, FULL_LOD);
   view.root.visible = false;
   p.layers.creatures.addChild(view.root);
   p.live.set(creatureId, {

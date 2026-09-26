@@ -225,10 +225,11 @@ test('Волна из раннера воспроизводится в пред�
   );
   expect(trace.liveViews, 'детей слоя creatures на конец волны').toBe(trace.viewsAdded - trace.viewsRemoved);
   expect(trace.peakViews, 'патогены действительно лежали в слое creatures').toBeGreaterThan(0);
-  // И сама сцена собрана: четыре контейнера слоёв (`field`, `trails`, `creatures`, `icons` — §14.3,
-  // ART §4.3), существа третьим снизу. Числа выписаны здесь, а не взяты из `FIELD_LAYERS`:
-  // `apps/game/src/render/app.ts` тянет `pixi.js`, а этот спек исполняется в Node.
-  expect(trace.stageLayers, 'контейнеров слоёв на сцене Pixi').toBe(4);
+  // И сама сцена собрана: пять контейнеров слоёв (`field`, `trails`, `creatures`, `effects`, `icons` —
+  // §14.3, ART §4.3; `effects` добавлен для «Препарата», D290), существа третьим снизу. Числа выписаны
+  // здесь, а не взяты из `FIELD_LAYERS`: `apps/game/src/render/app.ts` тянет `pixi.js`, а этот спек
+  // исполняется в Node.
+  expect(trace.stageLayers, 'контейнеров слоёв на сцене Pixi').toBe(5);
   expect(trace.creaturesDepth, 'слой creatures — третий снизу (ART §4.3)').toBe(2);
 
   // Собственно сверка: состояние волны — хэшем, журнал — побайтово (D129).
