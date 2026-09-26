@@ -116,7 +116,7 @@ import { createFallbackClients } from '../src/worker/fallback';
 import type { RunEvent, RunMachine, RunModel, RunState } from '../src/state/run';
 import { createRunMachine, transition } from '../src/state/run';
 import type { Store, UiState } from '../src/state/store';
-import { createStore } from '../src/state/store';
+import { UI_DEFAULTS, createStore } from '../src/state/store';
 import type { FakeCoreClient } from './fake-client';
 import { createFakeClient } from './fake-client';
 
@@ -403,6 +403,7 @@ function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunO
     coreHpLive: null,
     atp: index.tuning.economy.startAtp,
     run: null,
+    ...UI_DEFAULTS,
   });
   const machine = createRunMachine({
     content: index,

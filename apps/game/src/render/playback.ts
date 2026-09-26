@@ -119,6 +119,10 @@ export type ViewFactory = (genome: Genome, creatureId: number, groupIndex: numbe
 
 class PlaybackState implements Playback {
   tick = 0;
+  /** Шаг лок-степа несёт пачку тиков (×2, ×3, D288): прошлая позиция — начало пачки, а не её предпоследний тик. */
+  stepped = false;
+  /** Начало пачки ещё впереди: первый тик пачки делает позицию прошлой. */
+  armed = false;
   /**
    * Живые существа по id.
    *
@@ -139,6 +143,18 @@ class PlaybackState implements Playback {
   view(creatureId: number): PathogenView | undefined {
     return this.live.get(creatureId)?.view;
   }
+}
+
+/**
+ * Начать шаг лок-степа: следующая пачка журнала — один шаг, сколько бы тиков в ней ни было (D288).
+ * Без вызова воспроизведение считает шагом каждый тик — так его кормят раннер и оснастка сверки.
+ *
+ * @param pb воспроизведение
+ */
+export function beginStep(pb: Playback): void {
+  const p = pb as PlaybackState;
+  p.stepped = true;
+  p.armed = true;
 }
 
 /**
@@ -192,7 +208,12 @@ export function applyEvents(pb: Playback, events: Int32Array, count: number): vo
     // переполнился) иначе не стояло бы на месте: пара prev→cur оставалась бы прежней, alpha снова
     // шла бы 0→1 по СТАРОМУ шагу, и кадр отыгрывал бы его заново — рывок назад на границе тика и
     // скольжение вперёд.
-    if (tick > p.tick) settle(p);
+    // В пачке тиков (скорость ×2 и ×3, D288) прошлой становится позиция перед ПАЧКОЙ: иначе кадр
+    // интерполировал бы только последний её тик, и тела прыгали бы на остальные раз в шаг.
+    if (tick > p.tick && (!p.stepped || p.armed)) {
+      settle(p);
+      p.armed = false;
+    }
     p.tick = tick;
     const subjectId = events[at + 2];
     switch (events[at + 1]) {

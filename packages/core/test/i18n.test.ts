@@ -79,10 +79,9 @@ const COUNTER_NAME_PREFIX = 'counter_name';
  *   `{route_name}`, у `choke_pause` — текст без единого плейсхолдера. Вторая запись стоит списком
  *   явно, хотя совпадает с умолчанием: ключ назван карточкой, и молчание о нём читалось бы как
  *   «про него забыли».
- * - `ui.panel.selected` и `ui.shop.item` — две строки панели строительства, которые несут
- *   подстановку (D252, T-0.5.7): «ВЫБРАНО: {tower_name} ({x},{y})» и «{tower_name} {price}»
- *   вайрфрейма §14.2. Их наполняет панель, а не `buildParams`, и `{tower_name}` в них печатается
- *   именительным — форма, не названная таблицей D247.
+ * - `ui.shop.item` — строка магазина с подстановкой (D252, T-0.5.7): «{tower_name} {price}»
+ *   вайрфрейма §14.2. `{tower_name}` в ней печатается именительным — форма, не названная таблицей
+ *   D247. «ВЫБРАНО: …» ушло вместе со старой панелью (D288).
  * - `ui.hud.atp`, `ui.hud.wave`, `ui.hud.generation`, `ui.hud.core` и `ui.hud.seed` — верхняя
  *   полоса HUD (D252, T-0.6.5): «АТФ 118», «Волна 7/20», «Поколение 7», «Ядро 1000» и сид
  *   «#3A7F19C2». Значение стоит В САМОЙ подписи, поэтому у них шаблон, а не голое слово: §14.6
@@ -101,7 +100,6 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'card.counter.two': ['counter_name', 'price', 'counter_name_2'],
   'behavior.path_preference.hint': ['route_name'],
   'behavior.choke_pause.hint': [],
-  'ui.panel.selected': ['tower_name', 'x', 'y'],
   'ui.shop.item': ['tower_name', 'price'],
   'ui.hud.atp': ['atp'],
   'ui.hud.wave': ['wave', 'waves'],

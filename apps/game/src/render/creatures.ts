@@ -74,6 +74,12 @@ export class CreatureRegistry {
   private readonly listeners: JournalListener[] = [];
   /** Радиус тела по геному — задаёт вид поля. */
   radiusOf: (g: Genome) => number = () => 10;
+  /**
+   * След нарисованных мест по реальному времени: `[t, x, y, t, x, y, …]` на существо. По нему выбор
+   * берёт место, где игрок видел врага мгновение назад, — точно, а не отматывая скорость последнего
+   * тика: на изгибе пути такая оценка промахивалась (D288).
+   */
+  private readonly trails = new Map<number, number[]>();
 
   /**
    * Подписать вид поля на события журнала.
@@ -92,6 +98,7 @@ export class CreatureRegistry {
   begin(spec: WaveSpec): void {
     this.waveSpec = spec;
     this.byId.clear();
+    this.trails.clear();
     this.counts = spec.groups.map((g) => ({ total: g.count, spawned: 0, died: 0, leaked: 0 }));
     this.ticks = 0;
     this.lastTick = -1;
@@ -173,6 +180,7 @@ export class CreatureRegistry {
           if (c === undefined) break;
           c.alive = false;
           c.death = { tower: events[at + 3], cause: events[at + 4] };
+          this.trails.delete(id);
           const count = this.counts[c.groupIndex];
           if (count !== undefined) count.died++;
           for (const l of this.listeners) l.death?.(c);
@@ -184,6 +192,7 @@ export class CreatureRegistry {
           if (c === undefined) break;
           c.alive = false;
           c.leaked = true;
+          this.trails.delete(id);
           const count = this.counts[c.groupIndex];
           if (count !== undefined) count.leaked++;
           for (const l of this.listeners) l.leak?.(c, events[at + 4], events[at + 5]);
@@ -232,21 +241,51 @@ export class CreatureRegistry {
   }
 
   /**
+   * Записать нарисованные места кадра в след — раз в кадр, после того как вид поля их поставил.
+   *
+   * @param now реальное время кадра, мс
+   * @param keepMs сколько мс следа держать
+   */
+  sample(now: number, keepMs: number): void {
+    for (const c of this.byId.values()) {
+      if (!c.placed) continue;
+      let tr = this.trails.get(c.id);
+      if (tr === undefined) {
+        tr = [];
+        this.trails.set(c.id, tr);
+      }
+      tr.push(now, c.px, c.py);
+      while (tr.length > 3 && tr[0] < now - keepMs) tr.splice(0, 3);
+    }
+  }
+
+  /**
    * Враг под точкой: по нарисованному телу, с поправкой на его движение (D288). Человек жмёт туда,
-   * где видел врага мгновение назад: берётся ближайший к отрезку «где был `lead` секунд назад → где
-   * сейчас».
+   * где видел врага мгновение назад: берётся ближайший к следу тела за последние `lead` секунд
+   * реального времени. Без следа (первый кадр, тест без вида поля) — ближайший к отрезку «где был
+   * `lead` секунд назад по скорости последнего тика → где сейчас».
    *
    * @param x точка, px поля
    * @param y точка, px поля
    * @param lead упреждение, с реального времени
    * @param speed скорость игры: ×1, ×2, ×3
+   * @param now реальное время, мс — для следа; без него след не читается
    */
-  pick(x: number, y: number, lead: number, speed: number): CreatureInfo | null {
+  pick(x: number, y: number, lead: number, speed: number, now?: number): CreatureInfo | null {
     let best: CreatureInfo | null = null;
     let bd = 15;
     const ticksBack = (lead * 1000 * speed) / MS_PER_TICK;
     for (const c of this.byId.values()) {
       if (!c.placed) continue;
+      const tr = now === undefined || lead <= 0 ? undefined : this.trails.get(c.id);
+      if (tr !== undefined && tr.length >= 6) {
+        const d = trailDistance(tr, now as number, lead * 1000, x, y, c.px, c.py) - Math.max(0, c.r - 10);
+        if (d < bd) {
+          bd = d;
+          best = c;
+        }
+        continue;
+      }
       const vx = c.x - c.prevX;
       const vy = c.y - c.prevY;
       const ax = c.px - vx * ticksBack;
@@ -263,6 +302,58 @@ export class CreatureRegistry {
     }
     return best;
   }
+}
+
+/**
+ * Сколько пикселей поля стоит отклонение возраста точки следа от упреждения на величину самого
+ * упреждения. Два врага одной группы идут в 10–12 px друг от друга, и за 0,15 с на ×3 задний встаёт
+ * ровно туда, где игрок видел переднего; без этой поправки выбор отдавал бы клик заднему.
+ */
+const LEAD_PREFER_PX = 4;
+
+/**
+ * Цена точки клика против следа тела: расстояние до ближайшей точки следа за окно `windowMs` плюс
+ * поправка за то, насколько возраст этой точки отличается от упреждения — игрок жмёт туда, где видел
+ * врага примерно `windowMs` назад, а не туда, где тот сейчас.
+ *
+ * @param tr след `[t, x, y, …]`
+ * @param now реальное время, мс
+ * @param windowMs окно и упреждение, мс
+ * @param x точка
+ * @param y точка
+ * @param px нынешнее место тела
+ * @param py нынешнее место тела
+ */
+function trailDistance(
+  tr: readonly number[],
+  now: number,
+  windowMs: number,
+  x: number,
+  y: number,
+  px: number,
+  py: number,
+): number {
+  const prefer = (ageMs: number): number => (LEAD_PREFER_PX * Math.abs(ageMs - windowMs)) / windowMs;
+  let best = Math.hypot(x - px, y - py) + prefer(0);
+  let ax = px;
+  let ay = py;
+  let aAge = 0;
+  for (let i = tr.length - 3; i >= 0; i -= 3) {
+    const bAge = now - tr[i];
+    if (bAge > windowMs * 1.5) break;
+    const bx = tr[i + 1];
+    const by = tr[i + 2];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    const d = Math.hypot(x - ax - t * dx, y - ay - t * dy) + prefer(aAge + (bAge - aAge) * t);
+    best = Math.min(best, d);
+    ax = bx;
+    ay = by;
+    aAge = bAge;
+  }
+  return best;
 }
 
 /**

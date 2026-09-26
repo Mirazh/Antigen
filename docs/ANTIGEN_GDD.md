@@ -1950,6 +1950,7 @@ interface StrainCodePayload {
 | `ui.layer.build_key` | B |
 | `ui.layer.build_title` | Справка: где можно строить. Клики по врагам продолжают работать (B) |
 | `ui.info.aria` | Сведения о забеге и клавиши |
+| `ui.info.button` | i |
 | `ui.info.keys` | Клавиши: Пробел — пауза (на кнопке в фокусе нажимает её), Enter — «Готов», 1–4 — башня магазина, M — кратчайшие пути, B — где строить, Esc — снять последнее выбранное, Tab — по кнопкам. |
 | `ui.panel.threats` | Изменения врага · поколение {gen} |
 | `ui.panel.no_cards` | Изменений пока нет: волна 1 — дикий тип. Карточки появятся после неё. |
@@ -1982,6 +1983,7 @@ interface StrainCodePayload {
 | `ui.card.show_aria` | Показать ответ: {tower_name} |
 | `ui.detail.title` | {niche_name} · подробности |
 | `ui.detail.close_aria` | Закрыть подробности (Esc) |
+| `ui.button.close` | × |
 | `ui.detail.look.speed` | на поле — тело вытянуто, сзади жгутики |
 | `ui.detail.look.hp` | на поле — крупнее тёмное пятно в теле |
 | `ui.detail.look.resist_kinetic` | на поле — серые бугорки по контуру |

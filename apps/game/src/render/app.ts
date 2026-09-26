@@ -30,10 +30,11 @@ import { Application, Container } from 'pixi.js';
 export const CELL_PX = 32;
 
 /**
- * Потолок `renderer.resolution` (§14.3). Выше него растёт только счёт пикселей: на экране с dpr 3
- * поле рисовалось бы вдевятеро против логического размера, а бюджет кадра §17.8 один и тот же.
+ * Потолок `renderer.resolution` (§14.3 в редакции D288): поле растёт вместе с окном, и тонкие линии
+ * тел, флажков и уголков рамки на экране с плотностью 3 без неё мылятся. Выше трёх растёт только
+ * счёт пикселей.
  */
-const MAX_RESOLUTION = 2;
+const MAX_RESOLUTION = 3;
 
 /**
  * Слои поля снизу вверх — порядок `ANTIGEN_ART.md`, раздел 4.3: шлейф идёт под существами, чтобы не
@@ -52,14 +53,19 @@ export const FIELD_LAYERS = ['field', 'trails', 'creatures', 'effects', 'icons']
 /** Имя слоя поля — одно из `FIELD_LAYERS`. */
 export type FieldLayer = (typeof FIELD_LAYERS)[number];
 
-/** Размер канваса поля под доступную область: масштаб сцены и размер рендерера в CSS-пикселях. */
-export interface FieldCanvasSize {
-  /** Масштаб сцены — `fieldScale` той же доступной области. */
-  scale: number;
-  /** Ширина канваса в CSS-пикселях: логическая ширина поля, уменьшенная масштабом. */
-  width: number;
-  /** Высота канваса в CSS-пикселях: логическая высота поля, уменьшенная масштабом. */
-  height: number;
+/**
+ * Где поле стоит в окне (D288): канвас занимает окно целиком, а сцена — прямоугольник поля из
+ * раскладки `computeLayout`. Всё в CSS-пикселях.
+ */
+export interface FieldPlacement {
+  /** Размер окна — он же размер канваса. */
+  W: number;
+  H: number;
+  /** Левый верхний угол поля в окне. */
+  x: number;
+  y: number;
+  /** Масштаб поля: CSS-пикселей на пиксель поля (32 на клетку). Потолка 1,0 нет (D288). */
+  s: number;
 }
 
 export interface RenderApp {
@@ -76,56 +82,23 @@ export interface RenderApp {
   /** Иконки поведения над всеми существами (ART §4.3). */
   icons: Container;
   /**
-   * Уложить поле в доступную область: пересчитать масштаб и размер канваса.
+   * Поставить поле в окно: канвас — во всё окно, сцена — в прямоугольник поля (D288).
    *
-   * @param availW доступная ширина в CSS-пикселях — окно за вычетом колонки панели §14.3
-   * @param availH доступная высота в CSS-пикселях
+   * @param at размер окна, угол и масштаб поля — из `computeLayout`
    */
-  resize(availW: number, availH: number): void;
+  resize(at: FieldPlacement): void;
 }
 
 /**
- * Масштаб канваса поля — формула §14.3 вместе с потолком 1,0.
+ * Разрешение рендерера — `min(devicePixelRatio, 3)` §14.3 в редакции D288.
  *
- * Потолок обязателен: без него раскладка §14.7 не сходится с формулой — при ширине окна 1280 и
- * панели 480 px полю остаётся 800 px, и `800 / 768` дало бы 1,0417 против объявленного таблицей
- * 1,0. Лишняя ширина остаётся полями вокруг поля, а не растягивает клетку сверх 32 px.
- *
- * @param availW доступная ширина в CSS-пикселях
- * @param availH доступная высота в CSS-пикселях
- * @param cellsW ширина биома в клетках
- * @param cellsH высота биома в клетках
- */
-export function fieldScale(availW: number, availH: number, cellsW: number, cellsH: number): number {
-  return Math.min(1, Math.min(availW / (cellsW * CELL_PX), availH / (cellsH * CELL_PX)));
-}
-
-/**
- * Разрешение рендерера — `min(devicePixelRatio, 2)` того же §14.3.
- *
- * Голый `devicePixelRatio` сюда не подставляется ни в одном месте приложения: на экранах с dpr 3
- * он стоит кадрового бюджета и ничего не добавляет глазу.
+ * Голый `devicePixelRatio` сюда не подставляется ни в одном месте приложения: выше трёх он стоит
+ * кадрового бюджета и ничего не добавляет глазу.
  *
  * @param dpr плотность пикселей устройства
  */
 export function fieldResolution(dpr: number): number {
   return Math.min(dpr, MAX_RESOLUTION);
-}
-
-/**
- * Масштаб и размер канваса под доступную область — вся арифметика `resize` в одном чистом месте.
- *
- * Канвас ужимается вместе со сценой, а не остаётся во весь логический размер: при масштабе < 1 поле
- * иначе вылезает за свою колонку grid и обрезается, а пустое место вокруг него забирает клики.
- *
- * @param availW доступная ширина в CSS-пикселях
- * @param availH доступная высота в CSS-пикселях
- * @param cellsW ширина биома в клетках
- * @param cellsH высота биома в клетках
- */
-export function fieldCanvasSize(availW: number, availH: number, cellsW: number, cellsH: number): FieldCanvasSize {
-  const scale = fieldScale(availW, availH, cellsW, cellsH);
-  return { scale, width: cellsW * CELL_PX * scale, height: cellsH * CELL_PX * scale };
 }
 
 /**
@@ -175,8 +148,18 @@ export interface LayerHost {
   addChild(child: unknown): void;
 }
 
-/** Всё, что `applyFieldSize` спрашивает у сцены: масштаб. */
+/** Всё, что `placeField` спрашивает у сцены: угол и масштаб. */
 export interface ScalableStage {
+  /** Угол сцены в окне. */
+  position: {
+    /**
+     * Поставить угол.
+     *
+     * @param x по горизонтали, CSS px
+     * @param y по вертикали, CSS px
+     */
+    set(x: number, y: number): void;
+  };
   /** Масштаб сцены; `set` одним аргументом ставит его по обеим осям. */
   scale: {
     /**
@@ -188,15 +171,16 @@ export interface ScalableStage {
   };
 }
 
-/** Всё, что `applyFieldSize` спрашивает у рендерера: размер канваса. */
+/** Всё, что `placeField` спрашивает у рендерера: размер канваса и плотность. */
 export interface ResizableRenderer {
   /**
    * Поставить размер канваса в CSS-пикселях.
    *
    * @param width ширина
    * @param height высота
+   * @param resolution плотность рендерера
    */
-  resize(width: number, height: number): void;
+  resize(width: number, height: number, resolution?: number): void;
 }
 
 /**
@@ -222,21 +206,23 @@ export function attachLayers(stage: LayerHost, layers: Record<FieldLayer, unknow
 }
 
 /**
- * Отдать посчитанный размер сцене и рендереру.
+ * Поставить поле в окно (D288): канвас — во всё окно, сцена — углом и масштабом в прямоугольник поля.
  *
- * Тоже шов, а не украшение: перепутанные местами ширина и высота дают канвас 512×768 вместо 768×512,
- * а забытый `scale.set` — поле в логическом размере внутри ужатого канваса. Обе ошибки не роняют ни
- * одного из трёх тестов `fieldCanvasSize`, потому что считает он правильно, а портится передача.
+ * Тоже шов, а не украшение: перепутанные местами ширина и высота окна дают канвас не того размера, а
+ * забытый `position.set` — поле в левом верхнем углу под полосой HUD. Раскладку считает
+ * `computeLayout`, а портится передача.
  *
  * @param stage сцена приложения (`app.stage`)
  * @param renderer рендерер приложения (`app.renderer`)
- * @param size масштаб и размер канваса — `fieldCanvasSize`
+ * @param at окно, угол и масштаб поля
+ * @param dpr плотность экрана
  */
-export function applyFieldSize(stage: ScalableStage, renderer: ResizableRenderer, size: FieldCanvasSize): void {
+export function placeField(stage: ScalableStage, renderer: ResizableRenderer, at: FieldPlacement, dpr: number): void {
   // Масштаб живёт на сцене, а не на каждом контейнере: всё, что рисуется дальше, считает
   // координаты в клетках биома и о размере окна не знает.
-  stage.scale.set(size.scale);
-  renderer.resize(size.width, size.height);
+  stage.position.set(at.x, at.y);
+  stage.scale.set(at.s);
+  renderer.resize(at.W, at.H, fieldResolution(dpr));
 }
 
 /**
@@ -263,7 +249,7 @@ export const DEFAULT_RENDER_HOST: RenderHost = {
  * экземпляра HEX в этом файле не заводится.
  *
  * Своей логики здесь не осталось: всё, что можно проверить без `Application`, вынесено в
- * `buildAppOptions`, `attachLayers`, `fieldCanvasSize` и `applyFieldSize`, а эта функция их
+ * `buildAppOptions`, `attachLayers` и `placeField`, а эта функция их
  * складывает — но сама сборка тоже проверяется, через `host`.
  *
  * @param canvas канвас `#field` из `index.html`
@@ -288,8 +274,8 @@ export async function createRenderApp(
   };
   attachLayers(app.stage, layers);
 
-  const resize = (availW: number, availH: number): void => {
-    applyFieldSize(app.stage, app.renderer, fieldCanvasSize(availW, availH, biome.width, biome.height));
+  const resize = (at: FieldPlacement): void => {
+    placeField(app.stage, app.renderer, at, globalThis.devicePixelRatio || 1);
   };
 
   return { app, ...layers, resize };

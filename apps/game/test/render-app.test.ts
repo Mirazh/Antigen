@@ -18,14 +18,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { LayerHost, ResizableRenderer, ScalableStage } from '../src/render/app';
 import {
-  applyFieldSize,
   attachLayers,
   buildAppOptions,
   createRenderApp,
-  fieldCanvasSize,
   FIELD_LAYERS,
   fieldResolution,
-  fieldScale,
+  placeField,
 } from '../src/render/app';
 
 /** Биом прототипа: `createRenderApp` смотрит только на стороны поля в клетках. */
@@ -45,6 +43,11 @@ function applicationStub(): { app: Application; calls: unknown[][] } {
       addChild(child: unknown): void {
         calls.push(['addChild', child]);
       },
+      position: {
+        set(x: number, y: number): void {
+          calls.push(['position', x, y]);
+        },
+      },
       scale: {
         set(value: number): void {
           calls.push(['scale', value]);
@@ -52,8 +55,8 @@ function applicationStub(): { app: Application; calls: unknown[][] } {
       },
     },
     renderer: {
-      resize(width: number, height: number): void {
-        calls.push(['resize', width, height]);
+      resize(width: number, height: number, resolution?: number): void {
+        calls.push(['resize', width, height, resolution]);
       },
     },
     init(options: Partial<ApplicationOptions>): Promise<void> {
@@ -65,43 +68,14 @@ function applicationStub(): { app: Application; calls: unknown[][] } {
 }
 
 describe('канвас поля', () => {
-  it('масштаб канваса укладывает поле биома в доступную область', () => {
-    // Узкая сторона — ширина: 384 / (24 · 32) = 0,5, по высоте влезало бы целиком.
-    expect(fieldScale(384, 512, 24, 16)).toBe(0.5);
-    // Узкая сторона — высота: 256 / (16 · 32) = 0,5, по ширине влезало бы целиком.
-    expect(fieldScale(768, 256, 24, 16)).toBe(0.5);
-
-    // §14.7, строка «≥ 1280»: панель 480 px, полю остаётся 800×512.
-    // Без потолка было бы 800 / 768 = 1,0417 — таблица объявляет 1,0.
-    expect(fieldScale(800, 512, 24, 16)).toBe(1);
-    // Та же строка про `mucosa` (28×16): при 1280 — 0,89, ровно 800 / 896.
-    expect(fieldScale(800, 512, 28, 16)).toBeCloseTo(0.89, 2);
-    // …и «при ≥ 1408 — 1,0»: 928 / 896 = 1,0357 срезано потолком.
-    expect(fieldScale(928, 512, 28, 16)).toBe(1);
-
-    // Потолок держится и на заведомо большом окне: поле не растёт сверх 32 px на клетку.
-    expect(fieldScale(4000, 4000, 24, 16)).toBe(1);
-  });
-
-  it('разрешение канваса не превышает двух', () => {
+  it('разрешение канваса не превышает трёх (D288)', () => {
+    // Поле растёт вместе с окном без потолка 1,0 (D288), и тонкие линии тел на экране с плотностью 3
+    // при прежнем потолке 2 мылились. Выше трёх растёт только счёт пикселей.
     expect(fieldResolution(1)).toBe(1);
     expect(fieldResolution(1.5)).toBe(1.5);
     expect(fieldResolution(2)).toBe(2);
-    expect(fieldResolution(3)).toBe(2);
-  });
-
-  it('размер канваса равен логическому размеру биома, умноженному на масштаб', () => {
-    // Масштаб уезжает на сцену, а канвас обязан ужаться вместе с ней: иначе при масштабе < 1 поле
-    // вылезает за свою колонку grid, обрезается, а пустое место вокруг него забирает клики.
-    expect(fieldCanvasSize(384, 512, 24, 16)).toEqual({ scale: 0.5, width: 384, height: 256 });
-    // Узкая сторона — высота, и ширина канваса считается от того же масштаба.
-    expect(fieldCanvasSize(768, 256, 24, 16)).toEqual({ scale: 0.5, width: 384, height: 256 });
-    // §14.7, «≥ 1280»: полю остаётся 800×512, масштаб срезан потолком 1,0 — канвас ровно 768×512.
-    expect(fieldCanvasSize(800, 512, 24, 16)).toEqual({ scale: 1, width: 768, height: 512 });
-    // `mucosa` (28×16) при той же ширине: 800 / 896, канвас — логические 896×512 в том же масштабе.
-    const mucosa = fieldCanvasSize(800, 512, 28, 16);
-    expect(mucosa.width).toBeCloseTo(28 * 32 * mucosa.scale, 6);
-    expect(mucosa.height).toBeCloseTo(16 * 32 * mucosa.scale, 6);
+    expect(fieldResolution(3)).toBe(3);
+    expect(fieldResolution(4)).toBe(3);
   });
 
   it('опции приложения берут разрешение у fieldResolution, а не у devicePixelRatio', () => {
@@ -118,9 +92,9 @@ describe('канвас поля', () => {
 
     expect(buildAppOptions(canvas, biome, 1).resolution).toBe(1);
     expect(buildAppOptions(canvas, biome, 2).resolution).toBe(2);
-    // Голый dpr дал бы 3: на таком экране поле рисуется вдевятеро против логического размера, а
-    // бюджет кадра §17.8 тот же самый.
-    expect(buildAppOptions(canvas, biome, 3).resolution).toBe(2);
+    expect(buildAppOptions(canvas, biome, 3).resolution).toBe(3);
+    // Голый dpr дал бы 4: выше трёх растёт только счёт пикселей, а бюджет кадра §17.8 тот же (D288).
+    expect(buildAppOptions(canvas, biome, 4).resolution).toBe(3);
 
     // Объект целиком, а не четыре выбранных поля: остальные три молчаливы поодиночке. Без
     // `autoDensity` канвас 768×512 при `resolution: 2` получает CSS-размер 1536×1024 и вылезает из
@@ -172,8 +146,8 @@ describe('канвас поля', () => {
   });
 
   it('приложение поднимается на опциях buildAppOptions, и второго разрешения поверх них нет', async () => {
-    // dpr 3 — тот экран, на котором голый `devicePixelRatio` и формула §14.3 расходятся: 3 против 2.
-    vi.stubGlobal('devicePixelRatio', 3);
+    // dpr 4 — тот экран, на котором голый `devicePixelRatio` и формула §14.3 (D288) расходятся: 4 против 3.
+    vi.stubGlobal('devicePixelRatio', 4);
     const canvas = document.createElement('canvas');
     const { app, calls } = applicationStub();
 
@@ -182,8 +156,8 @@ describe('канвас поля', () => {
     expect(render.app).toBe(app);
     // Опции доезжают до рендерера неизменными: `resolution` поверх результата `buildAppOptions`
     // ловится только сверкой объекта целиком.
-    expect(calls[0]).toEqual(['init', buildAppOptions(canvas, BLOODSTREAM, 3)]);
-    expect((calls[0][1] as Partial<ApplicationOptions>).resolution).toBe(2);
+    expect(calls[0]).toEqual(['init', buildAppOptions(canvas, BLOODSTREAM, 4)]);
+    expect((calls[0][1] as Partial<ApplicationOptions>).resolution).toBe(3);
 
     vi.unstubAllGlobals();
   });
@@ -207,25 +181,31 @@ describe('канвас поля', () => {
     expect(app.stage.eventMode).toBe('static');
   });
 
-  it('resize createRenderApp считает размер по сторонам своего биома', async () => {
+  it('resize createRenderApp ставит канвас во всё окно, а сцену — в прямоугольник поля (D288)', async () => {
     const { app, calls } = applicationStub();
     const render = await createRenderApp(document.createElement('canvas'), BLOODSTREAM, { createApp: () => app });
     calls.length = 0;
+    vi.stubGlobal('devicePixelRatio', 2);
 
-    // Прямоугольны и поле (24×16), и доступная область (384×512): любая перестановка сторон —
-    // биома в вызове `fieldCanvasSize` или доступных ширины и высоты в самой стрелке — даёт другой
-    // масштаб и другой канвас.
-    render.resize(384, 512);
+    // Окно не квадратное и угол поля не на диагонали: перестановка ширины с высотой или x с y видна.
+    render.resize({ W: 1280, H: 720, x: 60, y: 80, s: 1.5 });
 
     expect(calls).toEqual([
-      ['scale', 0.5],
-      ['resize', 384, 256],
+      ['position', 60, 80],
+      ['scale', 1.5],
+      ['resize', 1280, 720, 2],
     ]);
+    vi.unstubAllGlobals();
   });
 
-  it('посчитанный размер уезжает в рендерер шириной вперёд, а масштаб — на сцену', () => {
+  it('плотность рендерера при постановке поля — та же, что у опций приложения', () => {
     const calls: unknown[] = [];
     const stage: ScalableStage = {
+      position: {
+        set(x: number, y: number): void {
+          calls.push(['position', x, y]);
+        },
+      },
       scale: {
         set(value: number): void {
           calls.push(['scale', value]);
@@ -233,17 +213,17 @@ describe('канвас поля', () => {
       },
     };
     const renderer: ResizableRenderer = {
-      resize(width: number, height: number): void {
-        calls.push(['resize', width, height]);
+      resize(width: number, height: number, resolution?: number): void {
+        calls.push(['resize', width, height, resolution]);
       },
     };
 
-    // Прямоугольник, а не квадрат: перепутанные местами стороны дают 256×384 вместо 384×256.
-    applyFieldSize(stage, renderer, { scale: 0.5, width: 384, height: 256 });
+    placeField(stage, renderer, { W: 960, H: 540, x: 8, y: 62, s: 0.75 }, 4);
 
     expect(calls).toEqual([
-      ['scale', 0.5],
-      ['resize', 384, 256],
+      ['position', 8, 62],
+      ['scale', 0.75],
+      ['resize', 960, 540, 3],
     ]);
   });
 });

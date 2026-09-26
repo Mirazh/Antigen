@@ -732,7 +732,10 @@ export class StainWorld {
   }
 
   private onWaveStart(): void {
-    this.views.clear();
+    // Забываются только виды, которых на сцене уже нет: реестр получает журнал ПОСЛЕ воспроизведения,
+    // и существа, вышедшие в тике записи `WAVE_START`, к этому моменту уже заведены. Очистка всех
+    // видов оставляла их сиротами: тело стояло у входа, а выбор и карточка смотрели туда же.
+    for (const [id, v] of this.views) if (v.ct.parent === null || v.ct.destroyed) this.views.delete(id);
     this.shots.length = 0;
   }
 

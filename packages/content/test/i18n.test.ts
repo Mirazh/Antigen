@@ -119,10 +119,10 @@ const UI_KEYS: readonly string[] = [
   // §5.2: «Отказ — красная подсветка разорванного пути 1,5 с и тост „Путь перекрыт“». Имя ключа
   // задано ядром (`sim/build-actions.ts`, T-0.5.6): оно возвращает его полем `reason`.
   'ui.build.path_blocked',
-  // §14.2, вайрфрейм `build_phase`: три заголовка панели.
+  // §14.2, вайрфрейм `build_phase`: заголовок магазина — теперь подпись группы кнопок для чтения
+  // экрана. «ВЫБРАНО» и «ПРЕВЬЮ МУТАЦИЙ» ушли вместе со старой панелью (D288): их место заняли строка
+  // состояния и заголовок карточек угроз.
   'ui.panel.shop',
-  'ui.panel.selected',
-  'ui.panel.mutations',
   // §14.2, строка магазина «[Макрофаг 100]»: имя и цена одной строкой, потому что §14.6 запрещает
   // склейку — порядок слов задаёт шаблон, а не код кнопки.
   'ui.shop.item',
@@ -174,6 +174,7 @@ const UI_KEYS: readonly string[] = [
   'ui.layer.build_key',
   'ui.layer.build_title',
   'ui.info.aria',
+  'ui.info.button',
   'ui.info.keys',
   'ui.panel.threats',
   'ui.panel.no_cards',
@@ -206,6 +207,7 @@ const UI_KEYS: readonly string[] = [
   'ui.card.show_aria',
   'ui.detail.title',
   'ui.detail.close_aria',
+  'ui.button.close',
   'ui.detail.look.speed',
   'ui.detail.look.hp',
   'ui.detail.look.resist_kinetic',

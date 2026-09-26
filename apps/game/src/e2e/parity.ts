@@ -219,6 +219,30 @@ export interface AntigenHook {
   frameStats?: FrameStats;
   /** Забег боевой страницы (`index.html`, T-0.6.6). */
   run?: AntigenRunHook;
+  /** Интерфейс боевой страницы (D288): проверки раскладки и выбора врага на ×3. */
+  ui?: AntigenUiHook;
+}
+
+/** Что проверки интерфейса видят у страницы забега (D288): снимок выбора и где нарисованы враги. */
+export interface AntigenUiHook {
+  /** Снимок выбора: враг, «Найти», подробности, башня, слои, пауза, скорость, стек Escape. */
+  state(): {
+    creature: number | null;
+    find: string | null;
+    detail: string | null;
+    selectedTower: string | null;
+    routes: boolean;
+    buildLayer: boolean;
+    paused: boolean;
+    speed: number;
+    stack: readonly string[];
+  };
+  /** Враги на поле: id и точка окна, где нарисовано тело, CSS px. */
+  creatures(): { id: number; x: number; y: number }[];
+  /** Где сцена Pixi на самом деле: угол и масштаб поля по трансформации сцены, CSS px. */
+  field(): { x: number; y: number; s: number };
+  /** Башни на поле: тип и центр в точке окна, CSS px. */
+  towers(): { type: string; x: number; y: number }[];
 }
 
 declare global {

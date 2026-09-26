@@ -31,7 +31,7 @@ import type {
   TowerJson,
   TuningJson,
 } from '@antigen/core';
-import { applyBuildAction, loadContent } from '@antigen/core';
+import { MS_PER_TICK, applyBuildAction, loadContent } from '@antigen/core';
 import { Container, Graphics, UPDATE_PRIORITY } from 'pixi.js';
 // Тикер — типом: волну ведёт кадр приложения (§17.8, D109), и его длина приходит сюда полем
 // `deltaMS`. Своих часов у страницы нет ни одних.
@@ -40,10 +40,10 @@ import { Container, Graphics, UPDATE_PRIORITY } from 'pixi.js';
 // `window.__antigen` прямо на загрузке, и значимый импорт отсюда утащил бы в бандл игры и вторую
 // сцену Pixi, и второй прогон волны. `import type` стирается компилятором целиком
 // (`verbatimModuleSyntax`), поэтому в графе модулей страницы его нет вовсе.
-import type { AntigenRunHook, RunRenderTrace } from './e2e/parity';
+import type { AntigenRunHook, AntigenUiHook, RunRenderTrace } from './e2e/parity';
 import { setLocale } from './i18n/index';
 import type { RenderApp } from './render/app';
-import { createRenderApp } from './render/app';
+import { CELL_PX, createRenderApp } from './render/app';
 import { CreatureRegistry } from './render/creatures';
 import { drawField, drawTowers } from './render/field';
 import type { FrameStats, FrameTicker } from './render/frame-stats';
@@ -52,20 +52,27 @@ import { startFrameStats } from './render/frame-stats';
 import { fpsRequested, mountFpsOverlay } from './render/fps-overlay';
 import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
+import type { Playback } from './render/playback';
 import { createPlayback } from './render/playback';
-import type { TissueFields } from './render/preparat/tissue';
+import { startTissue, textureDensity } from './render/preparat/tissue-client';
 import { StainWorld } from './render/preparat/world';
 import type { WorldUi } from './render/preparat/world';
 import type { PlayWave, RunMachine, RunModel } from './state/run';
 import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
-import { createStore } from './state/store';
+import { UI_DEFAULTS, createStore } from './state/store';
 import type { WaveLoop } from './state/wave-loop';
 import { createWaveLoop } from './state/wave-loop';
 import type { CoreClients } from './worker/fallback';
 import { createCoreClients } from './worker/fallback';
 import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-panel';
-import { mountHud, renderHud } from './ui/hud';
+import { mountHud, placingTower } from './ui/hud';
+import { panelPainters } from './ui/icons';
+import { attachInput } from './ui/input';
+import { computeLayout } from './ui/layout';
+import { applyPaletteVars } from './ui/palette-css';
+import { detailTop, dropStale, selectTower } from './ui/selection';
+import { vsTower } from './ui/threats';
 
 /**
  * Прочитать один файл контента.
@@ -106,28 +113,6 @@ export async function fetchContent(): Promise<RawContentFiles> {
     genes: (await genes) as Record<string, GeneJson>,
     tuning: (await tuning) as TuningJson,
   };
-}
-
-/** Доступная полю область: первая колонка grid §14.3 — окно за вычетом колонки панели. */
-export interface AvailableField {
-  /** Ширина в CSS-пикселях. */
-  width: number;
-  /** Высота в CSS-пикселях. */
-  height: number;
-}
-
-/**
- * Посчитать доступную полю область — §14.3, первая колонка grid.
- *
- * Отдельной функцией, потому что ошибка в одном знаке здесь не видна ничем: поле раздувается и
- * заезжает под панель, а падений нет. Числа §14.7: окно 1280 при панели 480 — полю 800.
- *
- * @param appW ширина `#app` в CSS-пикселях
- * @param appH высота `#app` в CSS-пикселях
- * @param panelW ширина колонки панели в CSS-пикселях (`--panel-w`)
- */
-export function availableField(appW: number, appH: number, panelW: number): AvailableField {
-  return { width: appW - panelW, height: appH };
 }
 
 /**
@@ -196,26 +181,6 @@ export function resolveFlags(search: string, prefersReduced: boolean): FieldFlag
   return { layers: shell === 'layers', rigid: shell === 'rigid', reduced };
 }
 
-/**
- * Плотность растра текстур поля: не меньше масштаба поля на экране, шагом 0,5, от 1 до 5 (D288).
- *
- * @param scale масштаб поля
- * @param dpr плотность экрана
- */
-export function textureDensity(scale: number, dpr: number): number {
-  return Math.min(5, Math.max(1, Math.ceil(scale * dpr * 2 - 1e-6) / 2));
-}
-
-/**
- * Плотность растра ткани: целая, от 1 до 4 — выше растр ×4 растягивается (D288, решение исследования О-3).
- *
- * @param scale масштаб поля
- * @param dpr плотность экрана
- */
-export function tissueDensity(scale: number, dpr: number): number {
-  return Math.min(4, Math.max(1, Math.ceil(scale * dpr - 1e-6)));
-}
-
 /** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
 const RUN_DIFFICULTY: DifficultyId = 'outbreak';
 
@@ -252,7 +217,7 @@ function required<T extends Element>(selector: string): T {
  *
  * Шов существует ради тестов, и это не оговорка в его пользу: `Application.init()` под jsdom падает
  * («CanvasRenderer is not yet implemented»), поэтому без подмены `bootstrap` не исполняется ни разу
- * и вся его проводка — какие размеры уезжают в `availableField`, подписан ли пересчёт на `resize` —
+ * и вся его проводка — какая раскладка уезжает в `resize`, подписан ли пересчёт на `resize` окна —
  * остаётся непокрытой. Остальное среды тесту доступно и так: разметку кладёт jsdom, `fetch`
  * подменяется глобалом.
  */
@@ -340,7 +305,9 @@ function drawStatics(
   content: ContentIndex,
   pal: Palette,
 ): void {
-  field.removeChildren();
+  // Снятые дети уничтожаются: перерисовка идёт на каждое изменение статики, и без этого `Graphics`
+  // прошлых кадров копились бы в памяти.
+  for (const child of field.removeChildren()) child.destroy({ children: true });
 
   // Плитки поля — одной графикой на весь биом.
   const tiles = new Graphics();
@@ -376,12 +343,14 @@ function drawStatics(
  * @param loop лок-степ волны, заведённый `createWaveLoop`
  * @param layers слои сцены: с них снимается число живых видов
  * @param trace следы представления забега — общий на весь забег
+ * @param clock пауза и скорость волны (D288): на паузе шага нет, скорость ускоряет накопитель
  */
 export function advanceOnFrames(
   ticker: FrameTicker,
   loop: WaveLoop,
   layers: FrameLayers,
   trace: RunRenderTrace,
+  clock: WaveClock = STEADY_CLOCK,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let stepping = false;
@@ -394,8 +363,10 @@ export function advanceOnFrames(
         resolve();
         return;
       }
+      // Пауза (D288): тик не идёт, и время кадра не копится — после паузы волна не прыгает вперёд.
+      if (clock.paused()) return;
       stepping = true;
-      void loop.advance(frame.deltaMS).then(
+      void loop.advance(frame.deltaMS, clock.speed()).then(
         () => {
           stepping = false;
         },
@@ -409,6 +380,15 @@ export function advanceOnFrames(
   });
 }
 
+/** Пауза и скорость волны по стенным часам (D288): их читает кадровый цикл. */
+export interface WaveClock {
+  paused(): boolean;
+  speed(): number;
+}
+
+/** Без интерфейса — ×1 и без паузы: так волну крутят оснастка и тесты. */
+const STEADY_CLOCK: WaveClock = { paused: () => false, speed: () => 1 };
+
 /**
  * Что кадровый цикл читает у сцены: только слой существ, и только его длину.
  *
@@ -419,6 +399,12 @@ export function advanceOnFrames(
 export interface FrameLayers {
   /** Слой `creatures` сцены: число его детей и есть след представления (§17.8, T-0.6.6). */
   readonly creatures: { readonly children: readonly unknown[] };
+}
+
+/** Идущая волна глазами кадра: лок-степ (время волны) и воспроизведение (нарисованные позиции). */
+interface CurrentWave {
+  loop: WaveLoop | null;
+  pb: Playback | null;
 }
 
 /**
@@ -441,12 +427,18 @@ function playWaveWith(
   store: Store<UiState>,
   registry: CreatureRegistry,
   world: StainWorld | null,
+  current: CurrentWave,
 ): PlayWave {
   return async (client, waveLayout, spec, seed, coreHp) => {
+    // Id существ каждая волна начинает заново: выбранный и наведённый враг прошлой волны указал бы
+    // на случайного врага этой (D288).
+    const stale = dropStale(store.get(), { creature: true });
+    if (stale !== null) store.set(stale);
     // Реестр существ (D288, D289) и вид поля «Препарата» (D281) читают тот же журнал, что и
     // воспроизведение: реестр — счётчики и выбор, мир — эффекты выстрелов, гибели и прорыва.
     registry.begin(spec);
     const pb = createPlayback({ spec, layers, pal, views: world ? (g, id) => world.view(g, id) : undefined });
+    current.pb = pb;
     // Живое HP ядра (D280): запись `LEAK` журнала несёт остаток после утечки, и это единственный
     // канал, по которому число вообще доходит до главного потока — `SimState` за Worker-ом ему не
     // виден. Снимок ставится только на утечках: между ними HP ядра не меняется по построению.
@@ -459,6 +451,7 @@ function playWaveWith(
       // разгар волны, а спек спрашивает состояние после неё, когда HP уже восстановлено (D22).
       if (hp < trace.minCoreHp) trace.minCoreHp = hp;
     });
+    current.loop = loop;
     // Итог берётся у клиента, а не у цикла: забегу нужен `WaveResult` целиком — урон ядру, утечка
     // и хэш, — а `WaveOutcome` несёт только то, что нужно кадру.
     //
@@ -468,7 +461,11 @@ function playWaveWith(
     // Worker-е умирал на первой волне. Обе промиси ждутся вместе, чтобы отказ волны не остался
     // непойманным у второй.
     try {
-      const [, result] = await Promise.all([advanceOnFrames(layers.app.ticker, loop, layers, trace), client.finish()]);
+      const clock: WaveClock = { paused: () => store.get().paused, speed: () => store.get().speed };
+      const [, result] = await Promise.all([
+        advanceOnFrames(layers.app.ticker, loop, layers, trace, clock),
+        client.finish(),
+      ]);
       return result;
     } finally {
       // Волна кончилась — живого числа больше нет, и HUD возвращается к модели забега. В `finally`,
@@ -546,6 +543,9 @@ function publishHook(deps: {
   render: RunRenderTrace;
   store: Store<UiState>;
   dispatch(a: BuildAction): void;
+  registry: CreatureRegistry;
+  layout: Layout;
+  stage(): { x: number; y: number; s: number };
 }): void {
   const hook: AntigenRunHook = {
     ...hookRunView(deps.run.model),
@@ -565,7 +565,39 @@ function publishHook(deps: {
   deps.store.subscribe((state) => {
     if (state.run !== null) Object.assign(hook, hookRunView(state.run));
   });
-  window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook };
+  const ui: AntigenUiHook = {
+    state: () => {
+      const s = deps.store.get();
+      return {
+        creature: s.creature,
+        find: s.find,
+        detail: s.detail,
+        selectedTower: s.selectedTower,
+        routes: s.routes,
+        buildLayer: s.buildLayer,
+        paused: s.paused,
+        speed: s.speed,
+        stack: s.stack,
+      };
+    },
+    creatures: () => {
+      const L = deps.store.get().layout;
+      if (L === null) return [];
+      return [...deps.registry.live()]
+        .filter((c) => c.placed)
+        .map((c) => ({ id: c.id, x: L.field.x + c.px * L.field.s, y: L.field.y + c.py * L.field.s }));
+    },
+    field: () => deps.stage(),
+    towers: () => {
+      const f = deps.stage();
+      return deps.layout.towers.map((tw) => ({
+        type: tw.type,
+        x: f.x + (tw.x + 0.5) * CELL_PX * f.s,
+        y: f.y + (tw.y + 0.5) * CELL_PX * f.s,
+      }));
+    },
+  };
+  window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook, ui };
 }
 
 /**
@@ -605,10 +637,13 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // Язык ставится до первого компонента: `t()` роняет вызов на пустом словаре, и это правильно —
   // ключ вместо текста игроку показывать нечего (§14.6).
   setLocale('ru', ruBundle as Record<string, string>);
+  // Цвета DOM-слоёв — из той же палитры, что поле (D282): стили читают `var(--c-*)`.
+  applyPaletteVars(document.documentElement, pal);
 
   const app = required<HTMLElement>('#app');
   const panel = required<HTMLElement>('#panel');
   const hud = required<HTMLElement>('#hud');
+  const toast = required<HTMLElement>('#toast');
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
 
   // Поле на старте пустое: расстановку собирает сам игрок панелью строительства, тратя стартовый
@@ -627,10 +662,14 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     coreHpLive: null,
     // Снимок забега кладёт сюда автомат T-0.6.4 — он заводится ниже, когда есть куда писать.
     run: null,
+    ...UI_DEFAULTS,
   });
 
   // Реестр существ — общий для обоих видов поля (D288). Мир «Препарата» — только при этом виде поля.
   const registry = new CreatureRegistry();
+  // Идущая волна для кадра (время волны, нарисованные позиции) и перезапрос растра ткани под окно.
+  const current: CurrentWave = { loop: null, pb: null };
+  let refitTissue = (): void => {};
   const world =
     look === 'stain'
       ? new StainWorld({
@@ -647,44 +686,70 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
         })
       : null;
   if (world !== null) {
-    // Мир рисует кадр ПОСЛЕ шага волны: интерполяция уже поставила существа в позиции кадра (D130).
-    render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW);
-    startTissue(world, render);
+    // Мир рисует кадр ПОСЛЕ шага волны (интерполяция уже поставила существа в позиции кадра, D130) и
+    // ДО отрисовки Pixi (она стоит на `LOW`): иначе кадр показывал бы позы прошлого.
+    render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW + 1);
+    refitTissue = startTissue(world, render);
   }
 
+  // Статика поля перерисовывается, когда меняется то, что на ней нарисовано, а не на каждый снимок
+  // стора: у «Препарата» — только расстановка (призрак и слои мир рисует в кадре), у `infographic` —
+  // ещё призрак постройки.
+  let staticsKey = '';
   const redraw = (): void => {
+    const st = store.get();
+    const towers = layout.towers.map((tw) => `${tw.type}@${tw.x},${tw.y}`).join(';');
+    const key =
+      world !== null ? towers : `${towers}|${st.selectedTower}|${st.hoverCell}|${st.atp}|${st.run?.state ?? ''}`;
+    if (key === staticsKey) return;
+    staticsKey = key;
     if (world !== null) world.redrawStatics(layout);
-    else drawStatics(render.field, biome, layout, store.get(), content, pal);
+    else drawStatics(render.field, biome, layout, st, content, pal);
   };
   redraw();
   store.subscribe(redraw);
 
-  // HUD поднимается до забега и ждёт первый снимок. Число волн приходит из ручек (§18.5): модель
-  // забега несёт НОМЕР волны, а не их общее число.
-  //
-  // «Готов» — единственный выход из фазы строительства (§4.2), и нажимает его игрок.
-  //
-  // Забег заводится НИЖЕ этой строки, и обращение к нему из замыкания безопасно не потому, что
-  // кнопка заперта: свой первый снимок автомат кладёт в стор прямо из конструктора, то есть первый
-  // `renderHud` — и отпирание кнопки вместе с ним — случается ВНУТРИ конструктора, а не после
-  // него. Безопасно оно потому, что тело замыкания исполняет событие DOM: клик не может прийти
-  // посреди синхронного блока, в котором `run` присваивается.
-  mountHud(hud, {
-    waves: content.tuning.run.waves,
-    coreHpMax: content.tuning.run.coreHp,
-    onReady: (): void => {
-      // Сообщение о сбое уже объявил `onError` пары клиентов, и второй обработчик превратил бы
-      // одно сообщение в два. Но промись, отпущенную в `void`, отказ D269 роняет без единого
-      // ожидающего, и страница получает `unhandledrejection` на каждом сбое ядра посреди волны.
-      // Пустой `catch` ничего к сообщению не добавляет — он снимает ровно этот ярлык.
-      void run.ready().catch(() => undefined);
-    },
+  // Выбор, переживший своё поколение или свою фазу, сбрасывается (D288, D289): карты нового
+  // поколения — новые id, а башня, выбранная в бою ради сведений, в строительстве стала бы размещением.
+  let prevState = store.get().run?.state ?? null;
+  let prevCards = store.get().run?.cards ?? null;
+  store.subscribe((st) => {
+    const run = st.run;
+    if (run === null) return;
+    const entered = prevState !== null && prevState !== 'build' && run.state === 'build';
+    const cardsChanged = prevCards !== run.cards;
+    prevState = run.state;
+    prevCards = run.cards;
+    if (!entered && !cardsChanged) return;
+    const patch = dropStale(st, {
+      cards: cardsChanged ? run.cards.map((c) => c.id) : undefined,
+      tower: entered,
+    });
+    if (patch !== null) store.set(patch);
   });
-  // Печатается КАЖДЫЙ снимок, а не снимки одной фазы: строка отчёта и запертая «Дальше» живут в
-  // `report`, остаток АТФ меняется в `build`, HP ядра — после волны. Отбор по состоянию оставил бы
-  // игроку «⟳ Штамм готовится…» до конца забега.
-  store.subscribe((state) => {
-    if (state.run !== null) renderHud(state.run, state.atp, state.coreHpLive);
+
+  // HUD поднимается до забега и ждёт первый снимок: значения он пишет сам, подпиской на стор (D249).
+  //
+  // «Готов» — единственный выход из фазы строительства (§4.2), и нажимает его игрок. Забег заводится
+  // НИЖЕ этой строки, и обращение к нему из замыкания безопасно: тело исполняет событие DOM, а клик
+  // не может прийти посреди синхронного блока, в котором `run` присваивается.
+  const onReady = (): void => {
+    // Сообщение о сбое уже объявил `onError` пары клиентов, и второй обработчик превратил бы
+    // одно сообщение в два. Но промись, отпущенную в `void`, отказ D269 роняет без единого
+    // ожидающего, и страница получает `unhandledrejection` на каждом сбое ядра посреди волны.
+    // Пустой `catch` ничего к сообщению не добавляет — он снимает ровно этот ярлык.
+    void run.ready().catch(() => undefined);
+  };
+  const hudView = mountHud(hud, {
+    store,
+    content,
+    registry,
+    layout,
+    biome,
+    waveSeconds: () => ((current.loop?.tick ?? 0) * MS_PER_TICK) / 1000,
+    thresholds: presentation.coreStates,
+    toastRoot: toast,
+    onReady,
   });
 
   // Счётчик кадров §17.8 на тикере Pixi. Окно замера — флаг `evolving` снимка забега: он поднят
@@ -724,7 +789,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     difficulty: RUN_DIFFICULTY,
     // Волну играет лок-степ дня 5 на настоящем воспроизведении, шагом на КАДР тикера Pixi (§17.8,
     // D109): волна идёт по часам игрока, а не так быстро, как ядро успевает считать.
-    playWave: playWaveWith(render, pal, renderTrace, store, registry, world),
+    playWave: playWaveWith(render, pal, renderTrace, store, registry, world, current),
   });
 
   // Срок жизни тоста §14.2 держится здесь, в воронке, а не в самом тосте: ключ отказа кладёт в стор
@@ -777,7 +842,13 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // Таймер снимается до снимка, а не после: успешное действие гасит тост само, и оставленный
     // таймер погасил бы СЛЕДУЮЩИЙ отказ раньше срока.
     clearRefusal();
-    store.set({ refusal: null, atp, selectedTower: kept?.id ?? null });
+    const now = store.get();
+    store.set({
+      ...(kept === null ? selectTower(now, null) : {}),
+      refusal: null,
+      atp,
+      selectedTower: kept?.id ?? null,
+    });
   };
 
   host.onWired?.({ store, dispatch, layout, run });
@@ -786,90 +857,143 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // список сбоев ядра и тот же `dispatch`, которым действует панель). Публикуется он на ЛЮБОЙ
   // сборке, а не под флагом: гейта сборки в фазе 0 нет, зато спек полного забега обязан видеть
   // ровно ту страницу, которую видит разработчик (T-0.6.6).
-  publishHook({ run, frameStats, errors: coreErrors, render: renderTrace, store, dispatch });
+  publishHook({
+    run,
+    frameStats,
+    errors: coreErrors,
+    render: renderTrace,
+    store,
+    dispatch,
+    registry,
+    layout,
+    stage: () => {
+      const st = render.app.stage;
+      return { x: st.position.x, y: st.position.y, s: st.scale.x };
+    },
+  });
 
-  mountBuildPanel(panel, { store, content, app: render, dispatch });
+  const panelView = mountBuildPanel(panel, {
+    store,
+    content,
+    registry,
+    layout,
+    painters: panelPainters(pal),
+  });
 
-  // Доступная область — первая колонка grid §14.3. Ширина колонки читается с самой панели, а не из
-  // константы: `--panel-w` меняется в узких раскладках §14.7.
+  const input = attachInput({
+    store,
+    content,
+    biome,
+    app: render,
+    registry,
+    hud: hudView,
+    dispatch,
+    ready: onReady,
+    layout,
+    towerAt: (x, y) => (world !== null ? world.pickTower(x, y) : towerInCell(layout, x, y)),
+  });
+
+  // Значения, меняющиеся каждый кадр, — после мира: он уже поставил тела и записал их нарисованные
+  // места в реестр (D291), и карточка врага встаёт рядом с тем, что видно (D249, D288).
+  render.app.ticker.add(
+    () => {
+      if (world === null) {
+        // Поле `infographic` рисует тела видами воспроизведения: выбор и карточка берут те же места.
+        for (const c of registry.live()) {
+          const root = current.pb?.view(c.id)?.root;
+          c.px = root?.x ?? c.x;
+          c.py = root?.y ?? c.y;
+        }
+      }
+      // След нарисованных мест — для выбора с поправкой на движение: держится чуть дольше упреждения.
+      registry.sample(performance.now(), PICK_TRAIL_MS);
+      input.frame();
+      hudView.frame();
+      panelView.frame();
+    },
+    undefined,
+    UPDATE_PRIORITY.LOW - 1,
+  );
+
+  // Раскладка окна (D288): поле и панель одной группой по центру, канвас — во всё окно.
   const fit = (): void => {
-    const avail = availableField(app.clientWidth, app.clientHeight, panel.clientWidth);
-    render.resize(avail.width, avail.height);
-    world?.setDensity(textureDensity(render.app.stage.scale.x, globalThis.devicePixelRatio || 1));
+    const L = computeLayout(globalThis.innerWidth, globalThis.innerHeight, biome.width, biome.height);
+    render.resize({ W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s });
+    Object.assign(panel.style, {
+      left: `${L.panel.x}px`,
+      top: `${L.panel.y}px`,
+      width: `${L.panel.w}px`,
+      height: `${L.panel.h}px`,
+    });
+    const root = document.documentElement;
+    root.classList.toggle('small', !L.big);
+    root.classList.toggle('roomy', L.panel.h >= ROOMY_PANEL_H);
+    store.set({ layout: L });
+    world?.setDensity(textureDensity(L.field.s, globalThis.devicePixelRatio || 1));
+    refitTissue();
   };
   fit();
   window.addEventListener('resize', fit);
+  // Плотность экрана меняется и без смены размера окна: окно перенесли на другой монитор.
+  const watchDpr = (): void => {
+    const mq = globalThis.matchMedia?.(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+    mq?.addEventListener(
+      'change',
+      () => {
+        fit();
+        watchDpr();
+      },
+      { once: true },
+    );
+  };
+  watchDpr();
+}
+
+/** Сколько мс следа тела держит реестр: упреждение выбора 0,18 с с запасом на дрожь кадров. */
+const PICK_TRAIL_MS = 300;
+
+/** Панель выше этого — просторная: в строке магазина видна роль башни (D288). */
+const ROOMY_PANEL_H = 760;
+
+/**
+ * Башня в клетке под точкой поля — для поля `infographic`, где мир «Препарата» не заведён.
+ *
+ * @param layout расстановка
+ * @param x точка, px поля
+ * @param y точка, px поля
+ */
+function towerInCell(layout: Layout, x: number, y: number): string | null {
+  const cx = Math.floor(x / CELL_PX);
+  const cy = Math.floor(y / CELL_PX);
+  return layout.towers.find((tw) => tw.x === cx && tw.y === cy)?.type ?? null;
 }
 
 /**
- * Что мир «Препарата» читает у интерфейса каждый кадр (D288–D291). До нового интерфейса (этап 4) выбора
- * на поле нет: пауза, скорость и слои — умолчания, размещение — выбранная башня по карману.
+ * Что мир «Препарата» читает у интерфейса каждый кадр (D288–D291): пауза и скорость, выбранный враг,
+ * флажки «Найти», башня в подробностях или размещении, пунктир «отбора в зоне» открытой карты, слои.
  *
  * @param s снимок стора
  * @param content индекс контента
  */
-function worldUi(s: Readonly<UiState>, content: ContentIndex): WorldUi {
+export function worldUi(s: Readonly<UiState>, content: ContentIndex): WorldUi {
   const run = s.run;
-  const build = run === null || run.state === 'build';
-  const placing = build ? (affordableTower(s.selectedTower, s.atp, content)?.id ?? null) : null;
+  const placing = placingTower(s, content);
   const hp = s.coreHpLive ?? run?.coreHp ?? content.tuning.run.coreHp;
+  const card = detailTop(s) === 'detail' ? run?.cards.find((c) => c.id === s.detail) : undefined;
   return {
-    paused: false,
-    speed: 1,
-    creature: null,
-    find: null,
-    show: null,
-    vs: null,
-    routes: false,
-    build: placing !== null,
+    paused: s.paused,
+    speed: s.speed,
+    creature: s.creature,
+    find: s.find,
+    show: s.selectedTower,
+    vs: card === undefined ? null : vsTower(card),
+    routes: s.routes,
+    build: s.buildLayer || placing !== null,
     hoverCell: s.hoverCell,
     placing,
     cards: run?.cards ?? [],
     hpPermille: Math.trunc((hp * 1000) / content.tuning.run.coreHp),
   };
-}
-
-/**
- * Ткань «Препарата» в фоновом Worker-е: растр 1×, затем чёткий растр под масштаб поля (D288).
- *
- * @param world мир поля
- * @param render приложение Pixi
- */
-function startTissue(world: StainWorld, render: RenderApp): void {
-  if (typeof Worker === 'undefined') return;
-  const worker = new Worker(new URL('./render/preparat/tissue.worker.ts', import.meta.url), { type: 'module' });
-  const req = world.tissueRequest();
-  let base: { region: Uint8Array; F: TissueFields } | null = null;
-  let wantK = 1;
-  worker.onmessage = (e: MessageEvent): void => {
-    const m = e.data as
-      | {
-          kind: 'base';
-          pixels: Uint8ClampedArray;
-          region: Uint8Array;
-          sdL: Float32Array;
-          sdD: Float32Array;
-          sdWalk: Float32Array;
-          sdL0: Float32Array;
-          rs: number;
-        }
-      | { kind: 'k'; K: number; pixels: Uint8ClampedArray };
-    if (m.kind === 'base') {
-      const W = req.input.width * 32;
-      const H = req.input.height * 32;
-      const empty = new Float32Array(0);
-      base = {
-        region: m.region,
-        F: { W, H, rs: m.rs, sdL: m.sdL, sdD: m.sdD, sdWalk: m.sdWalk, sdL0: m.sdL0, sdD0: empty, vertS: empty },
-      };
-      world.setTissue(1, m.pixels, base);
-      wantK = tissueDensity(render.app.stage.scale.x, globalThis.devicePixelRatio || 1);
-      if (wantK > 1) worker.postMessage({ id: 2, kind: 'k', K: wantK });
-    } else if (base !== null) {
-      world.setTissue(m.K, m.pixels, base);
-    }
-  };
-  worker.postMessage({ id: 1, kind: 'base', ...req });
 }
 
 // Автостарт — только у страницы. В тестах этот модуль импортируют ради чистых функций и

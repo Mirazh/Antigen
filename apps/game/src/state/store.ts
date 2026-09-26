@@ -17,6 +17,7 @@
 // Только тип: `run.ts` читает отсюда `Store` и `UiState`, а стор — `RunModel` оттуда. Обе стрелки
 // стираются компилятором (`verbatimModuleSyntax` + `import type`), поэтому кольца импортов в сборке
 // не возникает, а модель забега остаётся объявленной в одном месте.
+import type { UiLayout } from '../ui/layout';
 import type { RunModel } from './run';
 
 /** Стор одного состояния — объявление контракта T-0.5.7 дословно. */
@@ -69,7 +70,58 @@ export interface UiState {
   coreHpLive: number | null;
   /** Снимок автомата забега (T-0.6.4) или `null`, пока забег не заведён. */
   run: RunModel | null;
+  /** Пауза волны (D288): тики не идут, косметика стоит. */
+  paused: boolean;
+  /** Скорость волны по стенным часам: 1, 2 или 3 (D288, C1). */
+  speed: number;
+  /** Выбранный враг — id существа (D288). */
+  creature: number | null;
+  /** Враг под курсором дольше 300 мс: его карточка видна без выбора (D288). */
+  peek: number | null;
+  /** Карта, чьих носителей ищут флажками («Найти», D289), — `MutationCard.id`. */
+  find: string | null;
+  /** Карта, чьи подробности открыты («Подробнее»), — `MutationCard.id`. */
+  detail: string | null;
+  /** Слой «Кратчайшие пути» (M). */
+  routes: boolean;
+  /** Справка «Где строить» (B), включённая игроком; при размещении слой виден и без неё. */
+  buildLayer: boolean;
+  /** Порядок включения выбранного: Escape снимает последнее (D288). */
+  stack: readonly SelKey[];
+  /** Сообщение на поле рядом с точкой: справка по клетке, снятый выбор (D288). */
+  note: FieldNote | null;
+  /** Раскладка окна (D288) или `null` до первой подгонки. */
+  layout: UiLayout | null;
 }
+
+/** Что снимает Escape, по порядку включения (D288). */
+export type SelKey = 'creature' | 'tower' | 'detail' | 'find' | 'routes' | 'build';
+
+/** Сообщение на поле: ключ словаря с плейсхолдерами и точка окна, к которой оно привязано. */
+export interface FieldNote {
+  key: string;
+  params?: Record<string, string | number>;
+  /** Точка в CSS-пикселях окна. */
+  x: number;
+  y: number;
+  /** Номер сообщения: два одинаковых подряд — два разных сообщения со своим сроком. */
+  seq: number;
+}
+
+/** Начальные поля интерфейса D288 — одни на страницу и тесты. */
+export const UI_DEFAULTS = {
+  paused: false,
+  speed: 1,
+  creature: null,
+  peek: null,
+  find: null,
+  detail: null,
+  routes: false,
+  buildLayer: false,
+  stack: [],
+  note: null,
+  layout: null,
+} satisfies Partial<UiState>;
 
 /**
  * Завести стор с начальным снимком.

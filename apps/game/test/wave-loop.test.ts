@@ -294,6 +294,45 @@ describe('T-0.5.5 · лок-степ волны в главном потоке',
     expect(lagged.ticks).toBeGreaterThan(1);
   });
 
+  it('скорость ×3 — три тика одним шагом, шаг один за кадр и долг не переносится (D288, D267, D109)', async () => {
+    // ×3 — пачка из трёх тиков на шаг: та же частота шагов, что у ×1, поэтому скорость честная на
+    // любой частоте кадров.
+    const fast = freshLoop().loop;
+    await fast.advance(TICK_FRAME_MS, 3);
+    expect(fast.tick, '×3: шаг — три тика').toBe(3);
+    await fast.advance(TICK_FRAME_MS, 2);
+    expect(fast.tick, '×2: шаг — два тика').toBe(5);
+
+    // 60 Гц с дрожью кадра: 16,66 мс — шаг на каждый третий кадр, а не на четвёртый через раз.
+    const steady = freshLoop().loop;
+    for (let i = 0; i < 3; i++) await steady.advance(16.66, 1);
+    expect(steady.tick, '×1: три кадра 60 Гц с дрожью — один тик, а не ноль').toBe(1);
+
+    // Длинный кадр на ×3 — всё равно один шаг, и следующий короткий кадр долга не отыгрывает.
+    const lagged = freshLoop().loop;
+    await lagged.advance(LONG_FRAME_MS, 3);
+    expect(lagged.tick, 'длинный кадр на ×3 — один шаг').toBe(3);
+    await lagged.advance(DISPLAY_FRAME_MS, 3);
+    expect(lagged.tick, 'долг длинного кадра не перенесён и на ×3').toBe(3);
+  });
+
+  it('пачка тиков интерполируется целиком: кадр посреди шага ×3 — посреди трёх тиков, а не последнего', async () => {
+    const { loop, pb } = freshLoop();
+    for (let i = 0; i < WARMUP_FRAMES; i++) await loop.advance(TICK_FRAME_MS);
+    let id = -1;
+    for (let i = 0; i < SCAN_IDS && id < 0; i++) if (pb.view(i) !== undefined) id = i;
+    expect(id, 'после разогрева на поле есть существо').toBeGreaterThanOrEqual(0);
+    await loop.advance(TICK_FRAME_MS, 3);
+    const start = posOf(pb, id);
+    await loop.advance(HALF_TICK_MS, 3);
+    const mid = posOf(pb, id);
+    await loop.advance(HALF_TICK_MS + 1, 3);
+    const end = posOf(pb, id);
+    expect(apart(start, end), 'за шаг существо сдвинулось').toBeGreaterThan(0);
+    expect(mid.x).toBeCloseTo((start.x + end.x) / 2, 6);
+    expect(mid.y).toBeCloseTo((start.y + end.y) / 2, 6);
+  });
+
   it('кадр ровно в шаг тика даёт тик', async () => {
     // Граница накопителя, и только она: 50 мс — номинальный кадр, к которому лок-степ и стремится
     // (§17.2, 20 Гц). Кадр короче тика не двигает симуляцию, кадр ровно в тик двигает. Сдвиг
