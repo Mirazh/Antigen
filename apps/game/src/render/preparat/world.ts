@@ -71,7 +71,7 @@ import {
   sparks,
   tipAim,
 } from './effects';
-import { PoseTrack, animateBody, phases } from './motion';
+import { PoseTrack, animateBody, phases, smooth01 } from './motion';
 import { splitFrame } from './split';
 import { fbm, rngFor } from './noise';
 import type { TissueFields, TissueInput } from './tissue';
@@ -82,6 +82,20 @@ const CELL = CELL_PX;
 
 /** Сколько живёт остаток гибели после окна гибели, с реального времени (D290). */
 const RESIDUE = 1.2;
+
+/** За сколько секунд после появления блуждание входит в полную силу (D291). */
+const WANDER_FADE_IN = 0.5;
+
+/** Сколько записей держит статистика проверок: хватает на минуту боя, дальше старые уходят. */
+const STATS_CAP = 512;
+
+/** Следы для проверок (этап 5 переноса): начала показанных вспышек и жизнь остатков гибели, в секундах `tr`. */
+export interface WorldStats {
+  /** Источник вспышки и время её начала: частота — не больше 2 Гц на источник (D290). */
+  flashes: [string, number][];
+  /** Остаток гибели: рождение и угасание — 1,2 с реального времени на любой скорости (D290). */
+  residues: [number, number][];
+}
 /** Окно гибели, с реального времени (ART, раздел 4.5). */
 const DYING = 0.9;
 /** Окно прорыва: тело гаснет у ворот, с. */
@@ -150,6 +164,8 @@ interface StainView extends PathogenView {
   py: number;
   h: number;
   dyn: { cv: HTMLCanvasElement; tex: Texture | null; K: number; w: number; h: number } | null;
+  /** Когда тело впервые поставлено на поле, `tr`; −1 — ещё не поставлено. */
+  bornT: number;
 }
 
 /** Выстрел по кадру. */
@@ -328,7 +344,11 @@ export class StainWorld {
    * @param pixels RGBA
    * @param base поля и карта областей растра 1×
    */
+  /** Плотность растра ткани, который сейчас на поле: 0 — ткани из Worker-а ещё нет (заглушка). */
+  tissueK = 0;
+
   setTissue(K: number, pixels: Uint8ClampedArray, base: { region: Uint8Array; F: TissueFields }): void {
+    this.tissueK = K;
     const { biome, pal, seed } = this.d;
     const W = biome.width * CELL;
     const H = biome.height * CELL;
@@ -638,6 +658,7 @@ export class StainWorld {
       py: 0,
       h: 0,
       dyn: null,
+      bornT: -1,
       tick: (_dt: number, s: CreatureViewState): void => {
         v.sx = s.x;
         v.sy = s.y;
@@ -659,10 +680,19 @@ export class StainWorld {
     return this.towers[slot];
   }
 
+  /** Следы для проверок: читает оснастка e2e и замеров, в кадре они только дописываются. */
+  readonly stats: WorldStats = { flashes: [], residues: [] };
+
+  private note<T>(list: T[], v: T): void {
+    list.push(v);
+    if (list.length > STATS_CAP) list.shift();
+  }
+
   private onShot(slot: number, targetId: number, typeCode: number): void {
     const t = this.towerAt(slot);
     if (t === undefined) return;
     if (!this.gate(`tower:${slot}`, this.tr)) return;
+    this.note(this.stats.flashes, [`tower:${slot}`, this.tr]);
     const dmg = DAMAGE_TYPES[typeCode];
     const target = this.d.registry.byId.get(targetId);
     const at = target ? { x: target.px, y: target.py } : { x: t.x, y: t.y };
@@ -721,7 +751,10 @@ export class StainWorld {
         sp: null,
       });
     const a = Math.atan2(c.py - this.organAt.y, c.px - this.organAt.x);
-    if (this.gate('breach', this.tr)) this.breaches.push({ a, t0: this.tr });
+    if (this.gate('breach', this.tr)) {
+      this.breaches.push({ a, t0: this.tr });
+      this.note(this.stats.flashes, ['breach', this.tr]);
+    }
     if (damage > 0) {
       const f = this.foci.get(c.entrance) ?? { sa: 0, n: 0, dmg: 0 };
       f.sa += a;
@@ -959,10 +992,14 @@ export class StainWorld {
     let x = v.sx;
     let y = v.sy;
     let weave = 0;
+    if (v.bornT < 0) v.bornT = this.tr;
     if (live) {
+      // Блуждание входит плавно за первые полсекунды: иначе в кадре после появления тело прыгало бы
+      // на всё смещение сразу (метрика скачка D291, этап 5).
+      const fade = smooth01((this.tr - v.bornT) / WANDER_FADE_IN);
       const w1 = TAU * 0.23;
       const w2 = TAU * 0.51;
-      let sw = 2 * Math.sin(w1 * t + v.ph[0]) + Math.sin(w2 * t + v.ph[1]);
+      let sw = fade * (2 * Math.sin(w1 * t + v.ph[0]) + Math.sin(w2 * t + v.ph[1]));
       // блуждание — в пределах просвета: чем ближе стенка, тем меньше
       const room = this.clearance(v.sx, v.sy) - rc;
       sw = Math.max(-room, Math.min(room, sw));
@@ -970,6 +1007,7 @@ export class StainWorld {
       if (G.kind === 'long') surge = 1.1 * Math.sin(TAU * 0.9 * t + v.ph[2]);
       else if (G.kind === 'split') surge = 2.2 * Math.sin(TAU * 0.7 * t + v.ph[3] - 0.6);
       else surge = 0.5 * Math.sin(TAU * 0.45 * t + v.ph[2]);
+      surge *= fade;
       const ch = Math.cos(h);
       const sh = Math.sin(h);
       x += ch * surge - sh * sw;
@@ -1128,6 +1166,7 @@ export class StainWorld {
       const s = this.residues[i];
       const k = (tr - s.t0) / RESIDUE;
       if (k > 1) {
+        this.note(this.stats.residues, [s.t0, tr]);
         this.residues.splice(i, 1);
         continue;
       }

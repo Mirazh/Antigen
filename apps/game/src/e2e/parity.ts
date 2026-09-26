@@ -243,6 +243,17 @@ export interface AntigenUiHook {
   field(): { x: number; y: number; s: number };
   /** Башни на поле: тип и центр в точке окна, CSS px. */
   towers(): { type: string; x: number; y: number }[];
+  /**
+   * Ручной ход кадров (`?frames=manual`): `frames` кадров по `dtMs`, каждый шаг волны дожидается
+   * ответа ядра. Без флага — отказ.
+   */
+  advance(frames: number, dtMs: number): Promise<void>;
+  /** Снимок сцены Pixi — base64 PNG: для сверки двух прогонов побайтно. */
+  snapshot(): Promise<string>;
+  /** Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля. */
+  poses(): { id: number; px: number; py: number; sx: number; sy: number }[];
+  /** Следы мира «Препарата»: вспышки и остатки гибели (D290); `null` у `infographic`. */
+  worldStats(): { flashes: [string, number][]; residues: [number, number][]; tissueK: number } | null;
 }
 
 declare global {

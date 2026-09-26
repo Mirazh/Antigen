@@ -160,11 +160,15 @@ export function resolveLook(search: string): 'stain' | 'infographic' {
   return new URLSearchParams(search).get('look') === 'infographic' ? 'infographic' : 'stain';
 }
 
-/** Флаги поля «Препарата»: проба оболочки (Q16, только отладка) и режим «меньше движения» (D291). */
+/**
+ * Флаги поля «Препарата»: проба оболочки (Q16, только отладка), режим «меньше движения» (D291) и
+ * ручной ход кадров для снимков и замеров (`?frames=manual`: тикер стоит, кадры даёт оснастка).
+ */
 export interface FieldFlags {
   layers: boolean;
   rigid: boolean;
   reduced: boolean;
+  manual: boolean;
 }
 
 /**
@@ -178,7 +182,7 @@ export function resolveFlags(search: string, prefersReduced: boolean): FieldFlag
   const q = new URLSearchParams(search);
   const shell = q.get('shell');
   const reduced = q.has('reduced') ? q.get('reduced') === '1' : prefersReduced;
-  return { layers: shell === 'layers', rigid: shell === 'rigid', reduced };
+  return { layers: shell === 'layers', rigid: shell === 'rigid', reduced, manual: q.get('frames') === 'manual' };
 }
 
 /** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
@@ -366,7 +370,9 @@ export function advanceOnFrames(
       // Пауза (D288): тик не идёт, и время кадра не копится — после паузы волна не прыгает вперёд.
       if (clock.paused()) return;
       stepping = true;
-      void loop.advance(frame.deltaMS, clock.speed()).then(
+      const step = loop.advance(frame.deltaMS, clock.speed());
+      clock.onStep?.(step);
+      void step.then(
         () => {
           stepping = false;
         },
@@ -384,6 +390,8 @@ export function advanceOnFrames(
 export interface WaveClock {
   paused(): boolean;
   speed(): number;
+  /** Шаг волны ушёл в ядро: ручной ход кадров дожидается ответа, прежде чем дать следующий кадр. */
+  onStep?(step: Promise<void>): void;
 }
 
 /** Без интерфейса — ×1 и без паузы: так волну крутят оснастка и тесты. */
@@ -405,6 +413,8 @@ export interface FrameLayers {
 interface CurrentWave {
   loop: WaveLoop | null;
   pb: Playback | null;
+  /** Шаг волны в полёте — для ручного хода кадров. */
+  step: Promise<void> | null;
 }
 
 /**
@@ -461,7 +471,13 @@ function playWaveWith(
     // Worker-е умирал на первой волне. Обе промиси ждутся вместе, чтобы отказ волны не остался
     // непойманным у второй.
     try {
-      const clock: WaveClock = { paused: () => store.get().paused, speed: () => store.get().speed };
+      const clock: WaveClock = {
+        paused: () => store.get().paused,
+        speed: () => store.get().speed,
+        onStep: (step) => {
+          current.step = step;
+        },
+      };
       const [, result] = await Promise.all([
         advanceOnFrames(layers.app.ticker, loop, layers, trace, clock),
         client.finish(),
@@ -546,6 +562,10 @@ function publishHook(deps: {
   registry: CreatureRegistry;
   layout: Layout;
   stage(): { x: number; y: number; s: number };
+  pixi: RenderApp;
+  world: StainWorld | null;
+  current: CurrentWave;
+  manual: boolean;
 }): void {
   const hook: AntigenRunHook = {
     ...hookRunView(deps.run.model),
@@ -596,7 +616,36 @@ function publishHook(deps: {
         y: f.y + (tw.y + 0.5) * CELL_PX * f.s,
       }));
     },
+    advance: async (frames, dtMs) => {
+      if (!deps.manual) throw new Error('advance: ручной ход кадров — только с `?frames=manual`');
+      const tk = deps.pixi.app.ticker;
+      for (let i = 0; i < frames; i++) {
+        manualNow += dtMs;
+        tk.update(manualNow);
+        // Шаг волны, ушедший в этом кадре, дожидается ответа: иначе следующий кадр его пропустил бы,
+        // и два прогона разошлись бы по тому, как быстро ответил Worker.
+        const step = deps.current.step;
+        deps.current.step = null;
+        if (step !== null) await step;
+      }
+    },
+    snapshot: () => deps.pixi.app.renderer.extract.base64(deps.pixi.app.stage),
+    poses: () => {
+      const pb = deps.current.pb;
+      if (pb === null) return [];
+      return [...deps.registry.live()]
+        .filter((c) => c.placed)
+        .map((c) => {
+          const v = pb.view(c.id) as unknown as { sx?: number; sy?: number } | undefined;
+          return { id: c.id, px: c.px, py: c.py, sx: v?.sx ?? c.x, sy: v?.sy ?? c.y };
+        });
+    },
+    worldStats: () =>
+      deps.world === null
+        ? null
+        : { flashes: deps.world.stats.flashes, residues: deps.world.stats.residues, tissueK: deps.world.tissueK },
   };
+  let manualNow = deps.pixi.app.ticker.lastTime > 0 ? deps.pixi.app.ticker.lastTime : 0;
   window.__antigen = { ...window.__antigen, frameStats: deps.frameStats, run: hook, ui };
 }
 
@@ -645,6 +694,8 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const hud = required<HTMLElement>('#hud');
   const toast = required<HTMLElement>('#toast');
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
+  // Ручной ход кадров: тикер стоит, кадры даёт оснастка (`window.__antigen.ui.advance`).
+  if (flags.manual) render.app.ticker.stop();
 
   // Поле на старте пустое: расстановку собирает сам игрок панелью строительства, тратя стартовый
   // капитал `tuning.economy.startAtp` (D9) и зарабатывая между волнами по формуле §11.2 (D278). Эталонная
@@ -668,7 +719,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   // Реестр существ — общий для обоих видов поля (D288). Мир «Препарата» — только при этом виде поля.
   const registry = new CreatureRegistry();
   // Идущая волна для кадра (время волны, нарисованные позиции) и перезапрос растра ткани под окно.
-  const current: CurrentWave = { loop: null, pb: null };
+  const current: CurrentWave = { loop: null, pb: null, step: null };
   let refitTissue = (): void => {};
   const world =
     look === 'stain'
@@ -870,6 +921,10 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
       const st = render.app.stage;
       return { x: st.position.x, y: st.position.y, s: st.scale.x };
     },
+    pixi: render,
+    world,
+    current,
+    manual: flags.manual,
   });
 
   const panelView = mountBuildPanel(panel, {

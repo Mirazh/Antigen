@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Антиген · замер кадра «Препарата»</title>
+    <link rel="stylesheet" href="/src/ui/layout.css" />
+  </head>
+  <!--
+    Стенд замера кадра поля «Препарата» (ART §4.4, этап 5 переноса): синтетическая толпа идёт по
+    просвету через тот же реестр, воспроизведение и мир, что в игре. Адрес: `?n=<существ>` (120 по
+    умолчанию), `?s=<секунд замера>` (5), `?t=<с>` — время косметики стоит, `?reduced=1`.
+    Итог — в `window.__bench` и в углу поля.
+  -->
+  <body data-antigen-page="bench">
+    <div id="app">
+      <canvas id="field"></canvas>
+      <div id="hud"></div>
+    </div>
+    <script type="module" src="/src/dev/bench.ts"></script>
+  </body>
+</html>
