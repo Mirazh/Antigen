@@ -33,6 +33,13 @@ const content = loadContent({
 const biome = content.biomes['biome:bloodstream'];
 const pal = loadPalette(paletteStainJson);
 
+/**
+ * Предел теста со вторым полным проходом растра. Проход идёт 3,4 с на машине разработчика и 6,1 с на
+ * раннере CI, где умолчание Vitest 5 с тест и уронило; предел — «сколько ждать, прежде чем признать
+ * счёт повисшим», а не «сколько он идёт».
+ */
+const FULL_PASS_TIMEOUT_MS = 30_000;
+
 describe('ткань «Препарата» по логической карте', () => {
   // Счёт полей 768×512 — несколько EDT и гауссов; одна сборка на весь файл.
   const F = tissueFields(biome, 1);
@@ -56,8 +63,12 @@ describe('ткань «Препарата» по логической карте
     expect(region[o.y * F.W + (o.x - 16)]).toBe(REGION.lumen);
   });
 
-  it('счёт детерминирован: второй проход даёт тот же растр', () => {
-    const again = shadeTissue(tissueFields(biome, 1), tissueColors(living.field), 1);
-    expect(again.region).toEqual(region);
-  });
+  it(
+    'счёт детерминирован: второй проход даёт тот же растр',
+    () => {
+      const again = shadeTissue(tissueFields(biome, 1), tissueColors(living.field), 1);
+      expect(again.region).toEqual(region);
+    },
+    FULL_PASS_TIMEOUT_MS,
+  );
 });
