@@ -33,7 +33,7 @@ import { CanvasSource, Container, DisplacementFilter, Graphics, Sprite, Texture 
 import { CELL_PX } from '../app';
 import type { RenderApp } from '../app';
 import type { CreatureInfo, CreatureRegistry } from '../creatures';
-import { carrierGroups } from '../creatures';
+import { carrierMap } from '../creatures';
 import type { Palette } from '../palette';
 import type { CreatureViewState, PathogenView } from '../pathogen';
 import type { BodySpec, BodyTexture, MicrobeTones, OrganState, Tex } from './bodies';
@@ -1008,13 +1008,12 @@ export class StainWorld {
     this.drawOrgan(ui, t, tr, reduced);
   }
 
-  /** Группы носителей выбранной угрозы (D289) или `null`, если угроза не выбрана. */
+  /** Группы носителей выбранной угрозы — все с её геномом (D289, D306) — или `null`, если угроза не выбрана. */
   private carrierSet(ui: WorldUi): Set<number> | null {
     if (ui.find === null) return null;
     const spec = this.d.registry.spec();
     if (spec === null) return new Set();
-    const g = carrierGroups(ui.cards, spec).get(ui.find);
-    return new Set(g === undefined ? [] : [g]);
+    return new Set(carrierMap(ui.cards, spec).get(ui.find) ?? []);
   }
 
   private poolSprite(pool: Sprite[], k: number): Sprite {

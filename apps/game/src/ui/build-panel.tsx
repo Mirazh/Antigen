@@ -24,7 +24,7 @@ import { createRoot } from 'react-dom/client';
 
 import { formatNumber, t } from '../i18n/index';
 import type { CreatureRegistry } from '../render/creatures';
-import { carrierGroups } from '../render/creatures';
+import { carrierGroups, carrierMap } from '../render/creatures';
 import { drawTowers } from '../render/field';
 import type { Palette } from '../render/palette';
 import type { Store, UiState } from '../state/store';
@@ -368,7 +368,9 @@ function ThreatCard(props: {
   const selected = s.creature === null ? undefined : deps.registry.byId.get(s.creature);
   const spec = deps.registry.spec();
   const linked =
-    selected !== undefined && spec !== null && carrierGroups(cards, spec).get(card.id) === selected.groupIndex;
+    selected !== undefined &&
+    spec !== null &&
+    (carrierMap(cards, spec).get(card.id)?.includes(selected.groupIndex) ?? false);
   const full = useRef<HTMLSpanElement | null>(null);
   const short = useRef<HTMLSpanElement | null>(null);
   const find = useRef<HTMLButtonElement | null>(null);

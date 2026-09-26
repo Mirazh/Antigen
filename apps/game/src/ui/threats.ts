@@ -13,7 +13,7 @@ import { GENE_IDS, quantizeForVisual, roundHalfUp, wildTypeGenome } from '@antig
 
 import { t } from '../i18n/index';
 import type { CreatureInfo, CreatureRegistry } from '../render/creatures';
-import { carrierGroups } from '../render/creatures';
+import { carrierMap } from '../render/creatures';
 
 /** Состояние счётчика носителей карты (D288, исследование v3-4). */
 export type CountKind = 'in_wave' | 'on_field' | 'not_out' | 'died' | 'leaked' | 'gone' | 'none';
@@ -43,17 +43,30 @@ export function cardCount(
   nextSpec: WaveSpec | null,
   registry: CreatureRegistry,
 ): CardCount {
+  // Носители — все группы с геномом обещанной (D306): счётчик считает то же множество, что флажки.
   if (build) {
-    if (nextSpec === null) return { kind: 'none', n: 0 };
-    const g = carrierGroups(cards, nextSpec).get(card.id);
-    return g === undefined ? { kind: 'none', n: 0 } : { kind: 'in_wave', n: nextSpec.groups[g].count };
+    const groups = nextSpec === null ? undefined : carrierMap(cards, nextSpec).get(card.id);
+    if (nextSpec === null || groups === undefined || groups.length === 0) return { kind: 'none', n: 0 };
+    let inWave = 0;
+    for (const g of groups) inWave += nextSpec.groups[g].count;
+    return { kind: 'in_wave', n: inWave };
   }
   const spec = registry.spec();
-  const g = spec === null ? undefined : carrierGroups(cards, spec).get(card.id);
-  const count = g === undefined ? undefined : registry.group(g);
-  if (g === undefined || count === undefined) return { kind: 'none', n: 0 };
+  const groups = spec === null ? undefined : carrierMap(cards, spec).get(card.id);
+  if (groups === undefined || groups.length === 0) return { kind: 'none', n: 0 };
+  // Итог «0 · …» — по всем таким группам вместе.
+  const count = { total: 0, spawned: 0, died: 0, leaked: 0 };
+  for (const g of groups) {
+    const one = registry.group(g);
+    if (one === undefined) continue;
+    count.total += one.total;
+    count.spawned += one.spawned;
+    count.died += one.died;
+    count.leaked += one.leaked;
+  }
+  const mine = new Set(groups);
   let n = 0;
-  for (const c of registry.live()) if (c.groupIndex === g && c.placed) n++;
+  for (const c of registry.live()) if (mine.has(c.groupIndex) && c.placed) n++;
   if (n > 0) return { kind: 'on_field', n };
   // Группа выходит по очереди (`intervalTicks`): первый погиб, а остальные ещё впереди — это «ещё не
   // вышли», а не «погибли», и «Найти» не запирается (D289).
@@ -220,7 +233,7 @@ export function vsTower(card: MutationCard): string | null {
 export type CreatureKind = { kind: 'carrier'; card: MutationCard } | { kind: 'wild' } | { kind: 'other' };
 
 /**
- * Носитель какой карты этот враг, дикий тип или другая линия.
+ * Носитель какой карты этот враг (по геному, D306), дикий тип или изменённый вне карт поколения.
  *
  * @param c существо
  * @param cards карты поколения
@@ -233,9 +246,10 @@ export function creatureKind(
   spec: WaveSpec | null,
   content: ContentIndex,
 ): CreatureKind {
+  // Носитель — по геному, а не по номеру группы (D306): та же карта, что у флажков и счётчика.
   if (spec !== null) {
-    for (const [id, g] of carrierGroups(cards, spec)) {
-      if (g !== c.groupIndex) continue;
+    for (const [id, groups] of carrierMap(cards, spec)) {
+      if (!groups.includes(c.groupIndex)) continue;
       const card = cards.find((q) => q.id === id);
       if (card !== undefined) return { kind: 'carrier', card };
     }

@@ -375,3 +375,43 @@ export function carrierGroups(cards: readonly MutationCard[], spec: WaveSpec): M
   }
   return out;
 }
+
+/**
+ * Совпадают ли два генома поген­но.
+ *
+ * @param a первый
+ * @param b второй
+ */
+export function sameGenome(a: Genome, b: Genome): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * Носители карт — по геному, а не по номеру группы (D306): враг — носитель карты, если его геном
+ * поген­но равен геному обещанной ею группы (D289), из какой бы группы волны он ни вышел, — шаг 2
+ * `composeWave` может снова вытянуть ту же элиту ниши в другую группу. Геномы двух карт совпали —
+ * группа отходит первой карте в порядке карт. Флажки «Найти», приглушение прочих, карточка врага и
+ * счётчик карточки угрозы читают одно это множество.
+ *
+ * @param cards карты поколения
+ * @param spec спека волны
+ * @returns id карты → индексы её групп по возрастанию; карты без обещанной группы здесь нет
+ */
+export function carrierMap(cards: readonly MutationCard[], spec: WaveSpec): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  const taken = new Array<boolean>(spec.groups.length).fill(false);
+  for (const [id, g] of carrierGroups(cards, spec)) {
+    const genome = spec.groups[g].genome;
+    const groups: number[] = [];
+    spec.groups.forEach((group, i) => {
+      if (!taken[i] && sameGenome(group.genome, genome)) {
+        taken[i] = true;
+        groups.push(i);
+      }
+    });
+    out.set(id, groups);
+  }
+  return out;
+}

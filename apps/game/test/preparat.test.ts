@@ -4,11 +4,15 @@
  *
  * Рисование Canvas2D под jsdom не исполняется — здесь проверяется то, что решает, ЧТО рисовать.
  */
-import type { MutationCard, WaveSpec } from '@antigen/core';
-import { EVENT_STRIDE, EventType } from '@antigen/core';
+import biomesJson from '@antigen/content/data/biomes.json';
+import genesJson from '@antigen/content/data/genes.json';
+import towersJson from '@antigen/content/data/towers.json';
+import tuningJson from '@antigen/content/data/tuning.json';
+import type { BiomeJson, GeneJson, MutationCard, TowerJson, TuningJson, WaveSpec } from '@antigen/core';
+import { EVENT_STRIDE, EventType, loadContent } from '@antigen/core';
 import { describe, expect, it } from 'vitest';
 
-import { CreatureRegistry, carrierGroups } from '../src/render/creatures';
+import { CreatureRegistry, carrierGroups, carrierMap } from '../src/render/creatures';
 import type { BodySpec } from '../src/render/preparat/bodies';
 import {
   HP_SPOT,
@@ -22,7 +26,7 @@ import {
 } from '../src/render/preparat/bodies';
 import { makeGate } from '../src/render/preparat/effects';
 import { PoseTrack } from '../src/render/preparat/motion';
-import { cardCount } from '../src/ui/threats';
+import { cardCount, creatureKind } from '../src/ui/threats';
 
 /** Спецификация тела дикого типа размера 1,0 с правками. */
 function spec(patch: Partial<BodySpec> = {}): BodySpec {
@@ -235,6 +239,62 @@ describe('счётчик носителей карты (D289)', () => {
     // Вышел и погиб второй — теперь вся группа погибла.
     feed([...rec(9, EventType.SPAWN, 11, 0, 0, 0), ...rec(10, EventType.DEATH, 11, 0, 0, 0)]);
     expect(cardCount(cards[0], cards, false, null, reg).kind).toBe('died');
+  });
+});
+
+const content = loadContent({
+  biomes: biomesJson as unknown as Record<string, BiomeJson>,
+  towers: towersJson as unknown as Record<string, TowerJson>,
+  genes: genesJson as unknown as Record<string, GeneJson>,
+  tuning: tuningJson as unknown as TuningJson,
+});
+
+describe('носитель карты — по геному, а не по номеру группы (D306)', () => {
+  it('два врага из разных групп с одинаковым геномом — оба носители, оба под флажком, счётчик считает обоих', () => {
+    // Группа 0 обещана первой карте; группа 2 — тот же геном ещё раз: шаг 2 `composeWave` может снова
+    // вытянуть ту же элиту ниши.
+    const spec = waveSpec(3);
+    spec.groups[2].genome = Int32Array.from(spec.groups[0].genome);
+    const cards = [card('w2-e0', 'T_RESIST'), card('w2-e1', 'T_SPEED')];
+    // Флажки мира и приглушение читают это множество групп.
+    expect([...carrierMap(cards, spec).entries()]).toEqual([
+      ['w2-e0', [0, 2]],
+      ['w2-e1', [1]],
+    ]);
+    // Строительство: «N в волне» — все группы с этим геномом.
+    const reg = new CreatureRegistry();
+    reg.begin(spec);
+    expect(cardCount(cards[0], cards, true, spec, reg)).toEqual({ kind: 'in_wave', n: 4 });
+    // Бой: один враг из обещанной группы, другой — из повтора.
+    const feed = (words: number[]): void => reg.apply(new Int32Array(words), words.length / EVENT_STRIDE);
+    feed([
+      ...rec(1, EventType.WAVE_START, 3, 0, 3, 0),
+      ...rec(1, EventType.SPAWN, 10, 0, 0, 0),
+      ...rec(1, EventType.SPAWN, 11, 2, 2, 0),
+      ...rec(1, EventType.MOVE, 10, 0, 1024, 1024),
+      ...rec(1, EventType.MOVE, 11, 0, 2048, 1024),
+    ]);
+    expect(cardCount(cards[0], cards, false, null, reg)).toEqual({ kind: 'on_field', n: 2 });
+    for (const id of [10, 11]) {
+      const c = reg.byId.get(id);
+      if (c === undefined) throw new Error(`существа ${id} нет`);
+      const who = creatureKind(c, cards, spec, content);
+      expect(who.kind, `враг ${id} — носитель`).toBe('carrier');
+      expect(who.kind === 'carrier' ? who.card.id : null).toBe('w2-e0');
+    }
+    // Итог «0 · …» — по всем таким группам вместе: погиб один из двух — остальные ещё впереди.
+    feed([...rec(2, EventType.DEATH, 10, 0, 0, 0), ...rec(2, EventType.DEATH, 11, 0, 0, 0)]);
+    expect(cardCount(cards[0], cards, false, null, reg).kind).toBe('not_out');
+  });
+
+  it('геномы двух карт совпали — враг принадлежит первой карте в порядке карт', () => {
+    const spec = waveSpec(2);
+    spec.groups[1].genome = Int32Array.from(spec.groups[0].genome);
+    const cards = [card('w2-e0', 'T_RESIST'), card('w2-e1', 'T_SPEED')];
+    expect([...carrierMap(cards, spec).entries()]).toEqual([
+      ['w2-e0', [0, 1]],
+      ['w2-e1', []],
+    ]);
   });
 });
 
