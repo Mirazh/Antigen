@@ -53,8 +53,9 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
  * @param page страница
  * @param extra добавка к адресу
  * @param speed скорость волны
+ * @param towers ставить ли три башни: без них враги доходят до ядра и идут дольше
  */
-async function startWave(page: Page, extra = '', speed = 1): Promise<void> {
+async function startWave(page: Page, extra = '', speed = 1, towers = true): Promise<void> {
   await page.goto(`/?seed=${SEED}&frames=manual${extra}`);
   await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.ui !== undefined);
   // Ткань из Worker-а — той плотности, которую она догоняет при нынешнем масштабе поля: иначе снимок
@@ -63,13 +64,15 @@ async function startWave(page: Page, extra = '', speed = 1): Promise<void> {
     const st = (globalThis as HookGlobal).__antigen?.ui?.worldStats();
     return st !== null && st !== undefined && st.tissueK > 0 && st.tissueK >= st.tissueTarget;
   });
-  await page.evaluate(() => {
+  await page.evaluate((build) => {
     const run = (globalThis as HookGlobal).__antigen?.run;
-    run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
-    run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
-    run?.build({ type: 'build', tower: 'tower:complement', cell: 3 * 24 + 8 });
+    if (build) {
+      run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
+      run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
+      run?.build({ type: 'build', tower: 'tower:complement', cell: 3 * 24 + 8 });
+    }
     void run?.ready();
-  });
+  }, towers);
   if (speed > 1) await page.click(`[data-hud="speed-${speed}"]`);
 }
 
@@ -144,6 +147,56 @@ test('«меньше движения»: тела идут ровно по св�
   // …и недалеко: до 3 px поперёк и до 2,2 px продольного хода (D291), а не на толщину тела у стенки.
   expect(live.off, 'наибольший отход нарисованного тела от хода ядра, px поля').toBeLessThan(4);
   expect(reduced.pausedSame && live.pausedSame, 'на паузе кадр не меняется в обоих режимах').toBe(true);
+});
+
+test('тело качается и после поворота — на строме, а не только в сосуде у входа (D291; ART, раздел 4.5)', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // Враги почти весь путь идут по строме, а не по сосуду; блуждание, ограниченное стенкой сосуда, там
+  // гасло в ноль, и тело после первого поворота плыло ровно (баг, найденный владельцем). Башен нет:
+  // враги идут до ядра, и после поворота у каждого есть секунды пути.
+  await startWave(page, '', 1, false);
+  const spans = await page.evaluate(async (dt) => {
+    const ui = (globalThis as HookGlobal).__antigen?.ui;
+    if (ui === undefined) return [];
+    const track = new Map<
+      number,
+      { prev: { sx: number; sy: number } | null; dir: number | null; turned: boolean; lat: number[] }
+    >();
+    for (let f = 0; f < 1500; f++) {
+      await ui.advance(1, dt);
+      for (const p of ui.poses()) {
+        let tr = track.get(p.id);
+        if (tr === undefined) {
+          tr = { prev: null, dir: null, turned: false, lat: [] };
+          track.set(p.id, tr);
+        }
+        if (tr.prev !== null) {
+          const dx = p.sx - tr.prev.sx;
+          const dy = p.sy - tr.prev.sy;
+          if (Math.hypot(dx, dy) > 0.05) {
+            const a = Math.atan2(dy, dx);
+            if (tr.dir !== null && Math.abs(Math.atan2(Math.sin(a - tr.dir), Math.cos(a - tr.dir))) > 1.2)
+              tr.turned = true;
+            tr.dir = a;
+            // боковой отход нарисованного тела от хода ядра — само покачивание
+            if (tr.turned) tr.lat.push(-(p.px - p.sx) * Math.sin(a) + (p.py - p.sy) * Math.cos(a));
+          }
+        }
+        tr.prev = { sx: p.sx, sy: p.sy };
+      }
+      if ((globalThis as HookGlobal).__antigen?.run?.state !== 'wave' && f > 10) break;
+    }
+    const out: number[] = [];
+    for (const tr of track.values()) if (tr.lat.length >= 240) out.push(Math.max(...tr.lat) - Math.min(...tr.lat));
+    return out;
+  }, FRAME_MS);
+  // Проверка не пустая: тела прошли поворот и шли после него не меньше 4 с.
+  expect(spans.length, 'тел, долго шедших после поворота').toBeGreaterThan(5);
+  // Блуждание — до 3 px в обе стороны (D291): за 4 с и больше размах почти всегда больше 3 px.
+  const still = spans.filter((s) => s < 2);
+  expect(still, 'тела, которые после поворота почти не качаются (размах < 2 px)').toEqual([]);
 });
 
 test('без скачков на ×1: за кадр тело уходит от своего хода меньше чем на 0,8 px поля', async ({ page }) => {

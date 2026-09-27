@@ -280,7 +280,7 @@ export class StainWorld {
   private simT = 0;
   private readonly organAt: { x: number; y: number };
   private readonly coreHpStart: number;
-  private fields: Pick<TissueFields, 'W' | 'H' | 'sdL0'> | null = null;
+  private fields: Pick<TissueFields, 'W' | 'H' | 'sdWalk'> | null = null;
   private readonly pinPool: Sprite[] = [];
   private readonly retPool: Sprite[] = [];
   private flowDir: Int8Array | null = null;
@@ -1046,10 +1046,10 @@ export class StainWorld {
       const w1 = TAU * 0.23;
       const w2 = TAU * 0.51;
       let sw = fade * (2 * Math.sin(w1 * t + v.ph[0]) + Math.sin(w2 * t + v.ph[1]));
-      // блуждание — в пределах просвета: чем ближе стенка, тем меньше; тело, которое ход ядра уже
-      // прижал к стенке, не блуждает вовсе. Отрицательный запас сдвигал бы тело вбок на всю толщину.
-      const room = this.wanderRoom(v.sx, v.sy, rc);
-      sw = Math.max(-room, Math.min(room, sw));
+      // блуждание — в пределах просвета, и прижатое к стенке тело уходит только внутрь (ART, раздел
+      // 4.5): у каждой стороны от хода свой предел, до стенки с этой стороны.
+      const [lo, hi] = this.wanderLimits(v.sx, v.sy, h, rc);
+      sw = Math.max(lo, Math.min(hi, sw));
       let surge: number;
       if (G.kind === 'long') surge = 1.1 * Math.sin(TAU * 0.9 * t + v.ph[2]);
       else if (G.kind === 'split') surge = 2.2 * Math.sin(TAU * 0.7 * t + v.ph[3] - 0.6);
@@ -1109,19 +1109,36 @@ export class StainWorld {
   }
 
   /**
-   * Запас блуждания поперёк хода, px: от края тела до стенки просвета (по логической границе), не
-   * меньше нуля; до растра ткани стенки не знают, и запас — полные 3 px блуждания (D291).
+   * Пределы блуждания поперёк хода, px (D291; ART, раздел 4.5: «в пределах просвета: тело, уже
+   * прижатое к стенке, уходит только внутрь»). Просвет здесь — проходимая область: враги идут не
+   * только по сосуду, но и напрямик по строме, и их стенка — плотная ткань (поле `sdWalk`). У каждой
+   * стороны от хода свой предел: тело отходит к ней не дальше, чем до стенки с этой стороны за вычетом
+   * полутолщины, и не дальше 3 px; прижатое к стенке с одной стороны качается к другой. Прежний
+   * общий запас до стенки сосуда гасил блуждание в ноль у всех, кто шёл по строме, — то есть почти
+   * везде после первого поворота. До растра ткани стенок не знают — ±3 px.
    *
    * @param x место тела по ходу ядра
    * @param y место тела по ходу ядра
+   * @param h курс тела: смещение блуждания идёт по нормали (−sin h, cos h)
    * @param rc полутолщина тела поперёк хода
+   * @returns нижний (≤ 0) и верхний (≥ 0) пределы смещения по нормали
    */
-  private wanderRoom(x: number, y: number, rc: number): number {
+  private wanderLimits(x: number, y: number, h: number, rc: number): [number, number] {
     const f = this.fields;
-    if (f === null) return WANDER_MAX;
-    const xi = Math.max(0, Math.min(f.W - 1, Math.round(x)));
-    const yi = Math.max(0, Math.min(f.H - 1, Math.round(y)));
-    return Math.max(0, -f.sdL0[yi * f.W + xi] - rc);
+    if (f === null) return [-WANDER_MAX, WANDER_MAX];
+    const nx = -Math.sin(h);
+    const ny = Math.cos(h);
+    const far = Math.ceil(rc + WANDER_MAX);
+    // Сколько тело может отойти в сторону `sign`: шаг в 1 px по нормали до первой клетки вне прохода.
+    const reach = (sign: number): number => {
+      for (let s = 0; s <= far; s++) {
+        const xi = Math.max(0, Math.min(f.W - 1, Math.round(x + sign * nx * s)));
+        const yi = Math.max(0, Math.min(f.H - 1, Math.round(y + sign * ny * s)));
+        if (f.sdWalk[yi * f.W + xi] >= 0) return Math.max(0, s - rc);
+      }
+      return WANDER_MAX;
+    };
+    return [-Math.min(WANDER_MAX, reach(-1)), Math.min(WANDER_MAX, reach(1))];
   }
 
   private dynTex(v: { dyn?: StainView['dyn'] }, paint: (cv: HTMLCanvasElement) => BodyTexture): Texture {
