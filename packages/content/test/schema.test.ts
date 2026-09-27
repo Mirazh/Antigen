@@ -121,6 +121,7 @@ const tuning = tuningJson as unknown as {
     lifetimeNormTicks: Record<string, number>;
   };
   worker: { deadlineMs: number; stepBudgetMs: number };
+  movement: { stromaPathPreferencePermille: number };
 };
 
 /**
@@ -512,6 +513,8 @@ describe('tuning.json', () => {
       'difficulty.carrier.leakTargetPermille',
       'difficulty.outbreak.leakTargetPermille',
       'difficulty.pandemic.leakTargetPermille',
+      // Порог стромы 0 ‰ — строма открыта каждому классу, как до D309: порог, а не знаменатель.
+      'movement.stromaPathPreferencePermille',
     ].includes(key);
   }
 
@@ -668,6 +671,18 @@ describe('tuning.json', () => {
       expect(validate(withValue(['economy', key], 1001)), `${key}: больше 1000 ‰`).toBe(false);
       expect(validate(withValue(['economy', key], 1000)), `${key}: ровно 1000 ‰`).toBe(true);
     }
+  });
+
+  it('схема держит порог стромы в границах 0…1000 ‰ (D309)', () => {
+    // Порог сравнивается с |path_preference| в промилле (C5: −1…+1 = ±1000): отрицательный открыл бы
+    // строму всем молча, больше 1000 ‰ — не открыл бы никому. Границы включительны.
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['movement', 'stromaPathPreferencePermille'];
+    expect(tuning.movement.stromaPathPreferencePermille).toBe(500);
+    expect(validate(withValue(path, -1)), 'меньше нуля').toBe(false);
+    expect(validate(withValue(path, 1001)), 'больше 1000 ‰').toBe(false);
+    expect(validate(withValue(path, 0)), 'ровно ноль').toBe(true);
+    expect(validate(withValue(path, 1000)), 'ровно 1000 ‰').toBe(true);
   });
 
   it('схема держит диапазон числа ниш 3–5', () => {
@@ -879,6 +894,8 @@ describe('tuning.json', () => {
       },
       // C2 и §8.12: дедлайн 5 с от входа в `report`, срез главного потока 4 мс (D201).
       worker: { deadlineMs: 5000, stepBudgetMs: 4 },
+      // D309: строму проходит класс с |path_preference| ≥ 0,5 (или `tower_fear` > 0).
+      movement: { stromaPathPreferencePermille: 500 },
     });
   });
 });

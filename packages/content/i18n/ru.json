@@ -161,7 +161,7 @@
   "ui.card.danger.resist_oxidative": "огонь ранит слабее",
   "ui.card.danger.resist_enzymatic": "кислота ранит слабее",
   "ui.card.danger.group_size": "идут группами",
-  "ui.card.danger.path_preference": "выбирают другой путь",
+  "ui.card.danger.path_preference": "ходят и по ткани, не только по сосудам",
   "ui.card.danger.choke_pause": "ждут у узких мест и прорываются группой",
   "ui.card.danger.generic": "линия закрепила признак",
   "ui.card.more": "Подробнее",

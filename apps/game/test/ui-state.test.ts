@@ -9,7 +9,7 @@ import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import ruJson from '@antigen/content/i18n/ru.json';
-import type { BiomeJson, GeneJson, MutationCard, TowerJson, TuningJson } from '@antigen/core';
+import type { BiomeJson, GeneJson, MutationCard, TowerJson, TuningJson, WaveSpec } from '@antigen/core';
 import { GENE, loadContent, wildTypeGenome } from '@antigen/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -31,7 +31,7 @@ import {
   toggleRoutes,
   unwind,
 } from '../src/ui/selection';
-import { changeText, dangerText, geneLines, lookText } from '../src/ui/threats';
+import { carrierGenome, changeText, dangerText, geneLines, lookText } from '../src/ui/threats';
 
 const content = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -312,12 +312,73 @@ describe('строки карточек и карточки врага (D238, D2
   });
 
   it('последствие своё только у роста гена; закрепление пишет свой шаблон вместо «+0»', () => {
-    expect(dangerText(card(GENE.resist_oxidative, 200))).toBe(ru['ui.card.danger.resist_oxidative']);
-    expect(dangerText(card(GENE.speed, -150))).toBe(ru['ui.card.danger.generic']);
+    expect(dangerText(card(GENE.resist_oxidative, 200), content)).toBe(ru['ui.card.danger.resist_oxidative']);
+    expect(dangerText(card(GENE.speed, -150), content)).toBe(ru['ui.card.danger.generic']);
     const fixed = card(GENE.resist_oxidative, 0, 'T_CONSOLIDATE');
     fixed.params = { gen: 2, niche_name: 'niche:generic', gene_name: 'gene:resist_oxidative' };
     expect(changeText(fixed, content)).toBe(t('card.T_CONSOLIDATE', fixed.params));
-    expect(dangerText(fixed)).toBe(ru['ui.card.danger.generic']);
+    expect(dangerText(fixed, content)).toBe(ru['ui.card.danger.generic']);
+  });
+
+  it('последствие «Предпочтения пути» — по значению гена у носителя от порога стромы, а не по знаку дельты (D309)', () => {
+    // Строму проходит класс с |`path_preference`| не меньше порога из контента
+    // (`tuning.movement.stromaPathPreferencePermille`) любого знака: «ходят и по ткани» верно, пока
+    // ген у носителя от порога, — и при дельте вниз. Ниже порога линия идёт только по сосудам.
+    const threshold = content.tuning.movement.stromaPathPreferencePermille;
+    const carrier = (value: number): Int32Array => {
+      const g = wildTypeGenome(content);
+      g[GENE.path_preference] = value;
+      return g;
+    };
+    const own = ru['ui.card.danger.path_preference'];
+    const generic = ru['ui.card.danger.generic'];
+    expect(dangerText(card(GENE.path_preference, 300), content, carrier(threshold))).toBe(own);
+    expect(dangerText(card(GENE.path_preference, -300), content, carrier(-threshold))).toBe(own);
+    expect(dangerText(card(GENE.path_preference, 200), content, carrier(1000))).toBe(own);
+    // Дельта вниз, а ген у носителя всё ещё от порога: линия по-прежнему ходит по ткани.
+    expect(dangerText(card(GENE.path_preference, -200), content, carrier(threshold + 100))).toBe(own);
+    // Ниже порога — на единицу и на 0,3 — строма закрыта, как у дикого типа (D309): своей строки нет.
+    expect(dangerText(card(GENE.path_preference, 300), content, carrier(threshold - 1))).toBe(generic);
+    expect(dangerText(card(GENE.path_preference, -300), content, carrier(-(threshold - 1)))).toBe(generic);
+    expect(dangerText(card(GENE.path_preference, 300), content, carrier(300))).toBe(generic);
+    // Рост от −0,3 до нуля: дельта положительна, но линия снова ходит только по сосудам.
+    expect(dangerText(card(GENE.path_preference, 300), content, carrier(0))).toBe(generic);
+    // Носителя нет (карта без группы в волне) — значения не знаем и последствия не обещаем.
+    expect(dangerText(card(GENE.path_preference, 300), content)).toBe(generic);
+    // Остальные гены — как были: своя строка у роста, носитель их не меняет.
+    expect(dangerText(card(GENE.resist_oxidative, 200), content, carrier(0))).toBe(
+      ru['ui.card.danger.resist_oxidative'],
+    );
+    expect(dangerText(card(GENE.speed, -150), content, carrier(threshold))).toBe(generic);
+  });
+
+  it('носитель карты — обещанная ею группа спеки, по порядку карт без закрепления (D289)', () => {
+    const wild = wildTypeGenome(content);
+    const first = Int32Array.from(wild);
+    first[GENE.path_preference] = -400;
+    const second = Int32Array.from(wild);
+    second[GENE.speed] = 1300;
+    const spec: WaveSpec = {
+      wave: 3,
+      biomassBudget: 200,
+      fallback: false,
+      groups: [
+        { genome: first, count: 2, spawnIndex: 0, delayTicks: 0 },
+        { genome: second, count: 2, spawnIndex: 1, delayTicks: 0 },
+        { genome: wild, count: 2, spawnIndex: 0, delayTicks: 30 },
+      ],
+    };
+    const a = { ...card(GENE.path_preference, -400), id: 'w2-e0' };
+    const fixed = { ...card(GENE.hp, 0, 'T_CONSOLIDATE'), id: 'w2-e1' };
+    const b = { ...card(GENE.speed, 300), id: 'w2-e2' };
+    const cards = [a, fixed, b];
+    expect(carrierGenome(a, cards, spec)).toBe(first);
+    expect(carrierGenome(b, cards, spec)).toBe(second);
+    expect(carrierGenome(fixed, cards, spec)).toBeNull();
+    expect(carrierGenome(a, cards, null)).toBeNull();
+    expect(dangerText(a, content, carrierGenome(a, cards, spec))).toBe(ru['ui.card.danger.generic']);
+    first[GENE.path_preference] = -content.tuning.movement.stromaPathPreferencePermille;
+    expect(dangerText(a, content, carrierGenome(a, cards, spec))).toBe(ru['ui.card.danger.path_preference']);
   });
 });
 

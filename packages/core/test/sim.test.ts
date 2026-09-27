@@ -40,7 +40,9 @@ import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/conte
 import { loadContent } from '../src/content/index';
 import type { Genome } from '../src/genome/genome';
 import { GENE, wildTypeGenome } from '../src/genome/genome';
-import { CellType, applyLayout, makeGrid } from '../src/grid/grid';
+import { flowFieldClass } from '../src/genome/phenotype';
+import { passableFor } from '../src/flowfield/flowfield';
+import { CellType, applyLayout, makeGrid, neighbor } from '../src/grid/grid';
 import { canPlace } from '../src/grid/can-place';
 import type { Action } from '../src/sim/actions';
 import type { BarrierInstance, Layout, Lvl, TargetPriority, TowerInstance } from '../src/sim/layout';
@@ -1388,7 +1390,12 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
       ]),
       SEED,
     );
-    for (let i = 0; i < 410; i++) stepWave(state, [], 1);
+    // Окно, где все пять различны и утечка уже есть, — тики 413–417: первая утечка на 413-м, вторая на
+    // 418-м; берётся его середина. Окно сдвигалось дважды. D309: дикий тип идёт по сосуду (ряд 2 →
+    // столбец 20), а не срезает через строму, путь длиннее — 410 → 423 (окно 421–425). D310: после
+    // поворота тело стягивается к оси столбца 20, и последний шаг на восток, в ядро, начинается с
+    // середины клетки (20, 7), а не с её западной кромки, — на восемь тиков короче: 423 → 415.
+    for (let i = 0; i < 415; i++) stepWave(state, [], 1);
 
     const counters = [state.alive, state.spawnedBiomass, state.leakedBiomass, state.killed, state.pendingGroups];
     expect(counters).toEqual([3, 60, 10, 2, 1]);
@@ -1968,5 +1975,277 @@ describe('T-0.2.6 · simulateWave, WaveResult и эталонная расста
     expect(waveOver(before), 'за тик до потолка волна продолжается').toBe(false);
 
     expect(finishWave(state).ticks).toBe(cap);
+  });
+});
+
+/**
+ * D309 на волне: класс без генов маршрута ни разу не стоит на строме, а класс с геном маршрута по
+ * ней ходит. Проверяется клетка существа после каждого тика — та, что входит в хэш, — а не поле:
+ * поле проверено в `flowfield.test.ts`, здесь — что движение ему следует и на поворотах не съезжает
+ * в строму (диагональный шаг пересекает ортогональные клетки угла).
+ */
+describe('D309 · враги без генов маршрута ходят только по сосудам', () => {
+  it('дикий тип и линия ниже порога на волне не заходят в строму, линия от порога — заходит', () => {
+    // Порог — `tuning.movement.stromaPathPreferencePermille` (0,5): `path_preference` 0,3 строму не
+    // открывает, 0,5 — открывает (D309). Порог читается из контента, а не литералом.
+    const threshold = content.tuning.movement.stromaPathPreferencePermille;
+    const wild = wildTypeGenome(content);
+    const routed = genomeWith({ [GENE.path_preference]: threshold });
+    const fearful = genomeWith({ [GENE.tower_fear]: 500 });
+    const below = genomeWith({ [GENE.path_preference]: 300 });
+    const spec: WaveSpec = {
+      wave: 1,
+      biomassBudget: 400,
+      groups: [
+        { genome: wild, count: 4, spawnIndex: 0, delayTicks: 0 },
+        { genome: wild, count: 4, spawnIndex: 1, delayTicks: 0 },
+        { genome: routed, count: 2, spawnIndex: 0, delayTicks: 40 },
+        { genome: fearful, count: 2, spawnIndex: 1, delayTicks: 40 },
+        { genome: below, count: 2, spawnIndex: 0, delayTicks: 80 },
+      ],
+      fallback: false,
+    };
+    // Без башен: никто не гибнет, и каждое существо проходит путь до ядра целиком.
+    const state = startWave(content, layoutOf([]), spec, SEED);
+    const columns = state.creatures.columns;
+    const onStroma = [0, 0, 0, 0, 0];
+    const cap = bloodstream.waveCapTicks;
+    while (state.tick < cap && (state.alive > 0 || state.pendingGroups > 0)) {
+      stepWave(state, [], 1);
+      for (let slot = 0; slot < state.creatures.count; slot++) {
+        if (state.occupied[slot] === 0) continue;
+        if (state.grid.cells[columns[CreatureColumn.cell][slot]] === CellType.buildable) {
+          onStroma[columns[CreatureColumn.groupIndex][slot]]++;
+        }
+      }
+    }
+
+    expect(state.leakedCount, 'все четырнадцать дошли до ядра').toBe(14);
+    expect(onStroma[0], 'дикий тип северного входа').toBe(0);
+    expect(onStroma[1], 'дикий тип южного входа').toBe(0);
+    expect(onStroma[2], 'path_preference на пороге 0,5').toBeGreaterThan(0);
+    expect(onStroma[3], 'tower_fear 0,5').toBeGreaterThan(0);
+    expect(onStroma[4], 'path_preference 0,3 — ниже порога').toBe(0);
+  });
+});
+
+/**
+ * D311 · узкое место гена `choke_pause` — свойство карты, а не класса.
+ *
+ * Соседей следующей клетки `chokeAhead` считает по проходимости без генома (`walkable`: сосуд,
+ * строма, вход, ядро), как до D309. Сосуд шириной в клетку, окружённый стромой, узким местом не
+ * становится, хотя враг без генов маршрута по строме не ходит: по проходимости его класса почти
+ * каждая клетка такого сосуда была бы узким местом (два соседа — сосуд до и после), и враг с
+ * `choke_pause` тормозил бы на каждом шаге.
+ */
+describe('D311 · узкое место choke_pause считается по карте, а не по классу', () => {
+  /** Прогнать одно существо с `choke_pause` 1,0 с от северного входа до ядра; клетки входа в `waiting`. */
+  function chokyRun(barriers: BarrierInstance[]): { waits: number[]; path: number[]; leaked: number } {
+    const choky = genomeWith({ [GENE.choke_pause]: 1000 });
+    const state = startWave(
+      content,
+      layoutOf([], barriers),
+      {
+        wave: 1,
+        biomassBudget: 400,
+        groups: [{ genome: choky, count: 1, spawnIndex: 0, delayTicks: 0 }],
+        fallback: false,
+      },
+      SEED,
+    );
+    const columns = state.creatures.columns;
+    const waits: number[] = [];
+    const path: number[] = [];
+    while (state.tick < bloodstream.waveCapTicks && (state.alive > 0 || state.pendingGroups > 0)) {
+      const slice = stepWave(state, [], 1);
+      for (let at = 0; at + EVENT_STRIDE <= slice.length; at += EVENT_STRIDE) {
+        if (slice[at + 1] === EventType.STATE_CHANGE && slice[at + 5] === CreatureState.waiting) {
+          waits.push(columns[CreatureColumn.cell][0]);
+        }
+      }
+      if (state.alive > 0) {
+        const cell = columns[CreatureColumn.cell][0];
+        if (path[path.length - 1] !== cell) path.push(cell);
+      }
+    }
+    return { waits, path, leaked: state.leakedCount };
+  }
+
+  it('клетка сосуда шириной в одну клетку среди стромы не узкое место для класса без генов маршрута', () => {
+    // Класс без генов маршрута строму не проходит (D309): у клетки (5, 2) сосуда ряда 2 для него
+    // проходимы ровно два соседа из восьми — (4, 2) и (6, 2), — а по карте восемь (ряды 1 и 3 — строма).
+    const grid = makeGrid(bloodstream);
+    const k = flowFieldClass(content, genomeWith({ [GENE.choke_pause]: 1000 }));
+    let byClass = 0;
+    let byMap = 0;
+    for (let o = 0; o < 8; o++) {
+      const j = neighbor(grid, cellOf(5, 2), o);
+      if (passableFor(grid, j, k)) byClass++;
+      if (j >= 0 && grid.cells[j] !== CellType.wall) byMap++;
+    }
+    expect(byClass, 'соседей (5, 2) по проходимости класса').toBe(2);
+    expect(byMap, 'соседей (5, 2) по карте').toBe(8);
+
+    // На волне существо с `choke_pause` идёт весь сосуд до ядра без единого ожидания.
+    const open = chokyRun([]);
+    expect(open.leaked, 'дошло до ядра').toBe(1);
+    expect(open.path, 'шло по сосуду ряда 2').toContain(cellOf(5, 2));
+    expect(open.waits, 'клетки, где существо ушло в ожидание').toEqual([]);
+  });
+
+  it('узкое место по карте существо с choke_pause видит: барьеры сужают столбец 20', () => {
+    // Контроль, что проверка выше не пуста: барьеры игрока на строме (19, 3) и (21, 3) оставляют у
+    // клетки (20, 4) два проходимых по карте соседа — (20, 3) и (20, 5), — и существо ждёт перед ней,
+    // на (20, 3). Барьер — не `walkable` (§5.2), и путь класса без `burrow` он не меняет.
+    const narrowed = chokyRun([barrier(0, 19, 3, 400, 0), barrier(1, 21, 3, 400, 0)]);
+    expect(narrowed.leaked).toBe(1);
+    expect(narrowed.waits).toEqual([cellOf(20, 3)]);
+  });
+});
+
+/**
+ * D310 · стягивание к оси на ортогональном ходу.
+ *
+ * D74 двигает существо по табличному вектору направления и к центру клетки не ведёт: вошедшее в
+ * клетку поворота у кромки шло дальше вдоль кромки — в столбце 20 `bloodstream` в 1,3 px от стенки
+ * при ширине сосуда 32 px. D310 дополняет D74: на ортогональном ходу поперечная координата за тик
+ * сдвигается к середине клетки существа на `min(|отступ|, скорость)`, вдоль хода — по-прежнему
+ * `trunc(speed × dir / 1024)`; на диагональном ходу стягивания нет, и из клетки оно не выводит.
+ *
+ * «Его клетка» для поперечной оси — одна и та же до сдвига вдоль хода и после: ортогональный сдвиг
+ * меняет только продольную координату, а середина клетки поперёк хода задаётся поперечной. На
+ * повороте это столбец (ряд) самой клетки поворота — то есть ось сосуда, в который существо
+ * поворачивает; проверяется последним тестом блока на настоящей волне.
+ */
+describe('D310 · на ортогональном ходу тело стягивается к оси клетки', () => {
+  /** Середина столбца 20 — ось вертикального сосуда `bloodstream`: 20 × 1024 + 512. */
+  const AXIS_20 = 20 * 1024 + 512;
+
+  /**
+   * Существо дикого типа в клетке (`cx`, `cy`) с заданными координатами и скоростью; волна пустая,
+   * своя группа выпускается через тысячу тиков. Поле класса — настоящее поле дикого типа.
+   */
+  function scene(
+    cx: number,
+    cy: number,
+    x: number,
+    y: number,
+    speed: number,
+    towers: TowerInstance[] = [],
+  ): { state: SimState; slot: number } {
+    const state = startWave(
+      content,
+      layoutOf(towers),
+      {
+        wave: 1,
+        biomassBudget: 400,
+        groups: [{ genome: wildTypeGenome(content), count: 1, spawnIndex: 0, delayTicks: 1000 }],
+        fallback: false,
+      },
+      SEED,
+    );
+    const slot = place(state, 0, cx, cy, 100);
+    const columns = state.creatures.columns;
+    columns[CreatureColumn.x][slot] = x;
+    columns[CreatureColumn.y][slot] = y;
+    columns[CreatureColumn.speed][slot] = speed;
+    return { state, slot };
+  }
+
+  it('вдоль хода — D74, поперёк — к середине клетки на скорость за тик, без перелёта через середину', () => {
+    // Клетка (20, 3), поле дикого типа ведёт на юг. Тело у западной кромки: x = 20 × 1024 + 40, отступ
+    // от оси −472. Скорость 61: за тик +61 вдоль хода (y) и +61 к оси (x); восьмой тик добирает
+    // остаток 45 и ставит тело ровно на ось — не дальше.
+    const { state, slot } = scene(20, 3, 20 * 1024 + 40, 3 * 1024 + 512, 61);
+    const columns = state.creatures.columns;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      stepWave(state, [], 1);
+      xs.push(columns[CreatureColumn.x][slot]);
+      ys.push(columns[CreatureColumn.y][slot]);
+    }
+    expect(xs).toEqual([20581, 20642, 20703, 20764, 20825, 20886, 20947, AXIS_20, AXIS_20, AXIS_20]);
+    expect(ys).toEqual([3645, 3706, 3767, 3828, 3889, 3950, 4011, 4072, 4133, 4194]);
+    // Клетка пересчитана по D74 после сдвига: на девятом тике тело перешло в (20, 4), на оси.
+    expect(columns[CreatureColumn.cell][slot]).toBe(cellOf(20, 4));
+  });
+
+  it('стягивание симметрично: с восточной стороны тело идёт к оси с той же скоростью', () => {
+    // Отступ +488 = 8 × 61: ровно восемь тиков по 61 к западу, дальше тело стоит на оси.
+    const { state, slot } = scene(20, 3, 20 * 1024 + 1000, 3 * 1024 + 512, 61);
+    for (let i = 0; i < 8; i++) stepWave(state, [], 1);
+    expect(state.creatures.columns[CreatureColumn.x][slot]).toBe(AXIS_20);
+    stepWave(state, [], 1);
+    expect(state.creatures.columns[CreatureColumn.x][slot]).toBe(AXIS_20);
+  });
+
+  it('отступ меньше скорости снимается за один тик ровно до середины, из клетки не выводит', () => {
+    // Скорость 300 больше отступа 100: `min(|отступ|, скорость)` = 100 — тело на оси, а не за ней.
+    const { state, slot } = scene(20, 3, AXIS_20 - 100, 3 * 1024 + 512, 300);
+    stepWave(state, [], 1);
+    expect(state.creatures.columns[CreatureColumn.x][slot]).toBe(AXIS_20);
+    expect(state.creatures.columns[CreatureColumn.y][slot]).toBe(3 * 1024 + 512 + 300);
+  });
+
+  it('замедленное тело стягивается к оси не быстрее, чем идёт вперёд: скорость — та же, что вдоль хода', () => {
+    // Тучная клетка на строме (19, 3) накрывает (20, 3) полем замедления 350 ‰ (C5 ген 0, D82):
+    // скорость дикого типа там trunc(61 × 650 / 1000) = 39. Вдоль хода тело проходит 39 — и к оси
+    // смещается на те же 39, а не на собственные 61: «не быстрее скорости» (C3) — скорости этого тика.
+    const { state, slot } = scene(20, 3, 20 * 1024 + 40, 3 * 1024 + 512, 61, [tower(0, 'tower:mast_cell', 19, 3)]);
+    stepWave(state, [], 1);
+    expect(state.creatures.columns[CreatureColumn.y][slot]).toBe(3 * 1024 + 512 + 39);
+    expect(state.creatures.columns[CreatureColumn.x][slot]).toBe(20 * 1024 + 40 + 39);
+  });
+
+  it('на диагональном ходу стягивания нет: обе координаты — табличный вектор D74', () => {
+    // Клетка (10, 7) — строма; направление класса в ней подменяется на юго-восток (индекс 4, вектор
+    // (724, 724)). Тело не в середине клетки, и стягивать его диагональный ход не должен:
+    // trunc(61 × 724 / 1024) = 43 по обеим осям.
+    const { state, slot } = scene(10, 7, 10 * 1024 + 100, 7 * 1024 + 900, 61);
+    const cell = cellOf(10, 7);
+    state.flow[(0 * FLOW_VARIANTS + FLOW_VARIANT.withBarrier) * state.grid.cells.length + cell] = 4;
+    stepWave(state, [], 1);
+    expect(state.creatures.columns[CreatureColumn.x][slot]).toBe(10 * 1024 + 100 + 43);
+    expect(state.creatures.columns[CreatureColumn.y][slot]).toBe(7 * 1024 + 900 + 43);
+  });
+
+  it('на волне враг без генов маршрута после поворота идёт по оси сосуда столбца 20, а не у кромки', () => {
+    // Дикий тип северного входа: ряд 2 на восток, поворот на юг в (20, 2), столбец 20 до ядра. Ряд
+    // 2 он проходит по оси (y = 2 × 1024 + 512: вход — центр клетки, ход ортогональный), а после
+    // поворота x стягивается к оси столбца 20. До D310 тело шло у западной кромки: x = 20 × 1024
+    // плюс остаток хода, на котором оно пересекло границу клетки.
+    const wild = wildTypeGenome(content);
+    const state = startWave(
+      content,
+      layoutOf([]),
+      {
+        wave: 1,
+        biomassBudget: 400,
+        groups: [{ genome: wild, count: 1, spawnIndex: 0, delayTicks: 0 }],
+        fallback: false,
+      },
+      SEED,
+    );
+    const columns = state.creatures.columns;
+    const offAxisInRow2: number[] = [];
+    const xInColumn: number[] = [];
+    while (state.alive > 0 || state.pendingGroups > 0) {
+      stepWave(state, [], 1);
+      if (state.alive === 0) break;
+      const cell = columns[CreatureColumn.cell][0];
+      const cx = cell % W;
+      const cy = Math.trunc(cell / W);
+      if (cy === 2 && cx < 20 && columns[CreatureColumn.y][0] !== 2 * 1024 + 512) offAxisInRow2.push(cell);
+      if (cx === 20 && cy >= 4 && cy <= 6) xInColumn.push(columns[CreatureColumn.x][0]);
+    }
+    expect(state.leakedCount).toBe(1);
+    expect(offAxisInRow2, 'клетки ряда 2, где тело не на оси').toEqual([]);
+    // Проверка не пустая: тело прошло клетки (20, 4)–(20, 6), и на каждом тике там оно на оси.
+    expect(xInColumn.length).toBeGreaterThan(30);
+    expect(
+      xInColumn.every((x) => x === AXIS_20),
+      `x в столбце 20: ${xInColumn.join(', ')}`,
+    ).toBe(true);
   });
 });

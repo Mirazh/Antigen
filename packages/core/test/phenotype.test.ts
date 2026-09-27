@@ -516,12 +516,14 @@ describe('genome', () => {
     // Четыре промилле формулы `cost_k` плюс два поля, которые T-0.2.4 добавила вместе с
     // `expectedDamage`: сам геном (стойкости и оболочка для `dpsEffective`, §5.3) и скорость
     // класса (`crossTicks = 1024 / speedUnitsPerTick`). Скорость обязана совпадать с полем
-    // фенотипа: выражение §7.6 у них общее.
+    // фенотипа: выражение §7.6 у них общее. Порог стромы (D309) — не из генома, а из контента:
+    // `flowFieldClass` — единственное место, где он попадает в класс.
     expect(flowFieldClass(content, g)).toEqual({
       burrowPermille: 400,
       resistSignalPermille: 300,
       towerFearPermille: 200,
       pathPreferencePermille: -600,
+      stromaPathPreferencePermille: 500,
       genome: g,
       speedUnitsPerTick: 61,
     });

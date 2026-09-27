@@ -24,14 +24,24 @@ import { createRoot } from 'react-dom/client';
 
 import { formatNumber, t } from '../i18n/index';
 import type { CreatureRegistry } from '../render/creatures';
-import { carrierGroups, carrierMap } from '../render/creatures';
+import { carrierMap } from '../render/creatures';
 import { drawTowers } from '../render/field';
 import type { Palette } from '../render/palette';
 import type { Store, UiState } from '../state/store';
 import type { PanelPainters } from './icons';
 import { useStoreExcept } from './use-store';
 import { closeDetail, detailTop, selectTower, toggleDetail, toggleFind } from './selection';
-import { answerText, answerTower, cardCount, changeText, countText, dangerText, lookText, nicheOf } from './threats';
+import {
+  answerText,
+  answerTower,
+  cardCount,
+  carrierGenome,
+  changeText,
+  countText,
+  dangerText,
+  lookText,
+  nicheOf,
+} from './threats';
 
 /** Прозрачность призрака постройки на поле `infographic`: намерение, а не стоящая башня. */
 const GHOST_ALPHA = 0.5;
@@ -367,6 +377,9 @@ function ThreatCard(props: {
   // Выбранный враг — носитель этой карты: пунктир вокруг карточки (связь «враг → угроза»).
   const selected = s.creature === null ? undefined : deps.registry.byId.get(s.creature);
   const spec = deps.registry.spec();
+  // Носитель для последствия (D309) — та же спека, что у подробностей карты: в фазе строительства —
+  // следующей волны, в бою — идущей.
+  const carrierSpec = s.run === null ? null : s.run.state === 'build' ? s.run.waveSpec : spec;
   const linked =
     selected !== undefined &&
     spec !== null &&
@@ -413,7 +426,7 @@ function ThreatCard(props: {
           <b>{changeText(card, deps.content)}</b>
           <span className="card__gen">{t('ui.card.change.gen', { gen: card.gen })}</span>
         </div>
-        <div className="card__danger">{dangerText(card)}</div>
+        <div className="card__danger">{dangerText(card, deps.content, carrierGenome(card, cards, carrierSpec))}</div>
         <button
           type="button"
           tabIndex={0}
@@ -527,8 +540,7 @@ function CardDetail(props: { deps: BuildPanelDeps; s: Readonly<UiState>; card: M
   const { deps, s, card } = props;
   const run = s.run;
   const spec = run === null ? null : run.state === 'build' ? run.waveSpec : deps.registry.spec();
-  const g = spec === null ? undefined : carrierGroups(run?.cards ?? [], spec).get(card.id);
-  const after = g === undefined || spec === null ? null : spec.groups[g].genome;
+  const after = carrierGenome(card, run?.cards ?? [], spec);
   const before = after === null ? null : Int32Array.from(after);
   if (before !== null) before[card.gene] -= card.delta;
   return (

@@ -137,7 +137,9 @@ it('contentHash меняется при изменении любого знач
     { what: 'id', hash: hashWith((b) => (b.id = 'biome:other')) },
     // Ряд 1 — `##++…`; правка третьего символа меняет одну клетку и не трогает длину ряда.
     { what: 'map', hash: hashWith((b) => (b.map[1] = `###${b.map[1].slice(3)}`)) },
-    { what: 'spawns', hash: hashWith((b) => (b.spawns[0].y = 3)) },
+    // Вход сдвигается по своему сосуду на клетку (0, 2) → (1, 2): вход в стене роняет загрузку —
+    // у него нет пути к ядру по сосудам (D309), — и сравнивать было бы нечего.
+    { what: 'spawns', hash: hashWith((b) => (b.spawns[0].x = 1)) },
     { what: 'core', hash: hashWith((b) => (b.core.x = 20)) },
     { what: 'routeTagRules', hash: hashWith((b) => (b.routeTagRules[0].tag = 4)) },
     { what: 'waveCapTicks', hash: hashWith((b) => (b.waveCapTicks = 2401)) },
@@ -325,6 +327,39 @@ describe('loadContent', () => {
     const broken = cloneBloodstream();
     broken.map[1] = broken.map[1].replace('+', '?');
     expect(() => indexFrom(broken)).toThrow(/неизвестный символ/);
+  });
+
+  it('роняет биом, у которого от входа до ядра нет пути по сосудам без стромы (D309)', () => {
+    // D309: враг без генов маршрута ходит только по `tissue`, `spawn_vessel` и ядру. Если сосуды не
+    // доводят вход до ядра, дикий тип молча стоит на входе с `dir = −1` до потолка волны (D102), и
+    // это попадает в хэш. Такой биом — испорченный контент, а не игровое правило: отказ загрузки.
+    //
+    // Клетка (10, 2) сосуда северного входа становится стромой: путь от (0, 2) к ядру по-прежнему
+    // есть — через строму рядов 1 и 3, — но только по ней. Южный вход не тронут, и отказ называет
+    // именно северный.
+    const cut = cloneBloodstream();
+    cut.map[2] = `${cut.map[2].slice(0, 10)}+${cut.map[2].slice(11)}`;
+    expect(cut.map[2]).toBe('S.........+............#');
+    expect(() => indexFrom(cut)).toThrow(
+      new Error(
+        'content: у биома biome:bloodstream от входа (0, 2) до ядра нет пути по сосудам, минуя строму (D309): враг без генов маршрута не выйдет со входа',
+      ),
+    );
+
+    // Путь по строме при этом есть: проверка — про сосуды, а не про связность карты вообще.
+    const loaded = loadBiome(cut as unknown as BiomeJson);
+    expect(buildDistBase(loaded)[2 * loaded.width]).toBeLessThan(0x7fffffff);
+
+    // Обратная сторона: данные пакета проходят, и вход, поставленный в другую клетку сосуда, — тоже.
+    expect(() => loadContent(baseFiles)).not.toThrow();
+    const moved = cloneBloodstream();
+    moved.spawns[0].x = 1;
+    expect(() => indexFrom(moved)).not.toThrow();
+
+    // Порог стромы 0 законен — строма открыта каждому классу, и путь через неё проверку проходит:
+    // проверка берёт ту же норму и тот же порог, что и поле направлений.
+    const open = { ...otherFiles, tuning: { ...otherFiles.tuning, movement: { stromaPathPreferencePermille: 0 } } };
+    expect(() => loadContent({ biomes: { [cut.id]: cut }, ...open })).not.toThrow();
   });
 
   it('не держит ссылок на исходный JSON', () => {
@@ -645,7 +680,7 @@ describe('ветка tuning целиком', () => {
     return JSON.parse(JSON.stringify(otherFiles.tuning)) as TuningJson;
   }
 
-  it('доводит до индекса все девять разделов §24.3', () => {
+  it('доводит до индекса все разделы §24.3 и раздел movement (D309)', () => {
     const tuning = loadContent(baseFiles).tuning;
 
     expect(tuning.version).toBe(1);
@@ -683,6 +718,35 @@ describe('ветка tuning целиком', () => {
     expect(tuning.fitnessWeights.coreDamage).toBe(4500);
     expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
     expect(tuning.fitnessWeights.capPenalty).toBe(3000);
+    // D309: строму проходит класс с |path_preference| ≥ 0,5 — порог в промилле живёт в контенте, а
+    // не литералом в `passableFor` (§18.5).
+    expect(tuning.movement.stromaPathPreferencePermille).toBe(500);
+  });
+
+  it('держит порог стромы в границах 0…1000 ‰ (D309)', () => {
+    // Порог сравнивается с |path_preference| в промилле (C5: −1…+1 = ±1000). Отрицательный порог и
+    // порог выше 1000 ‰ — одно и то же молча: первый открывает строму всем, второй — никому, и ни
+    // один не читается как настройка. Границы включительны: 0 — строма открыта каждому классу (как
+    // до D309), 1000 — только гену на пределе. Схема держит те же границы, но `apps/game` грузит
+    // контент без `ajv`, поэтому защита рантайма — здесь.
+    const what = 'movement.stromaPathPreferencePermille';
+    for (const value of [-1, 1001]) {
+      const broken = cloneTuning();
+      broken.movement.stromaPathPreferencePermille = value;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), String(value)).toThrow(
+        new Error(`content: ${what} в tuning.json должен быть 0…1000 ‰, а равен ${value}`),
+      );
+    }
+    const fraction = cloneTuning();
+    fraction.movement.stromaPathPreferencePermille = 500.5;
+    expect(() => loadContent({ ...baseFiles, tuning: fraction })).toThrow(
+      new Error(`content: ${what} в tuning.json — не целое: 500.5`),
+    );
+    for (const value of [0, 1000]) {
+      const edge = cloneTuning();
+      edge.movement.stromaPathPreferencePermille = value;
+      expect(loadContent({ ...baseFiles, tuning: edge }).tuning.movement.stromaPathPreferencePermille).toBe(value);
+    }
   });
 
   it('не теряет, не переименовывает и не досочиняет ни одной ручки файла', () => {
@@ -742,6 +806,9 @@ describe('ветка tuning целиком', () => {
     walkFreeNumbers(root, [], (owner, key) => {
       owner[key] = next--;
     });
+    // Порог стромы (D309) загрузчик держит в 0…1000 ‰, и число из девятой тысячи он законно
+    // отвергнет. Ему достаётся своё различимое значение в границах — ниже всех прочих.
+    distinct.movement.stromaPathPreferencePermille = 999;
 
     // Свойство копии, ради которого она и делается: одинаковых чисел в ней не осталось. Без этой
     // сверки сломанный обход дал бы зелёную проверку, ничего не проверяющую.
@@ -1122,6 +1189,9 @@ describe('ветка tuning целиком', () => {
     'fitnessWeights.lifetime',
     'fitnessWeights.progress',
     'fitnessWeights.stuckPenalty',
+    // Порог стромы (D309): ноль — строма открыта каждому классу, законная настройка; границу
+    // 0…1000 ‰ держит своя проверка загрузчика, и её отказ звучит иначе, чем «≥ 1».
+    'movement.stromaPathPreferencePermille',
     // Версия файла ручек: её сверяет ключ кэша (§17.11), а не арифметика ядра.
     'version',
   ];
@@ -1218,11 +1288,11 @@ describe('ветка tuning целиком', () => {
   });
 
   /**
-   * Все места, где загрузчик зовёт `tuningBranch`: восемь разделов §24.3 и шесть вложенных веток
-   * внутри них. `what` — имя, которым отказ обязан назвать раздел.
+   * Все места, где загрузчик зовёт `tuningBranch`: разделы §24.3, раздел `movement` (D309) и
+   * вложенные ветки внутри них. `what` — имя, которым отказ обязан назвать раздел.
    *
-   * Перечислены все до одного, а не пример-другой: ветка `tuningBranch` — общая, но зовут её
-   * шестнадцать раз, и пропущенный вызов виден только на своём разделе.
+   * Перечислены все до одного, а не пример-другой: ветка `tuningBranch` — общая, но зовут её на
+   * каждом разделе, и пропущенный вызов виден только на своём разделе.
    */
   const TUNING_BRANCHES: readonly { what: string; path: readonly string[] }[] = [
     { what: 'economy', path: ['economy'] },
@@ -1240,6 +1310,7 @@ describe('ветка tuning целиком', () => {
     { what: 'timers', path: ['timers'] },
     { what: 'fitnessWeights', path: ['fitnessWeights'] },
     { what: 'fitnessWeights.lifetimeNormTicks', path: ['fitnessWeights', 'lifetimeNormTicks'] },
+    { what: 'movement', path: ['movement'] },
     { what: 'worker', path: ['worker'] },
   ];
 

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "antigen://schema/tuning.schema.json",
-  "title": "Ручки настройки баланса (D96, редакция D201)",
+  "title": "Ручки настройки баланса (D96, редакция D201; раздел movement — D309)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,7 +13,8 @@
     "run",
     "timers",
     "fitnessWeights",
-    "worker"
+    "worker",
+    "movement"
   ],
   "properties": {
     "version": {
@@ -110,6 +111,22 @@
             "type": "integer",
             "minimum": 1
           }
+        }
+      }
+    },
+    "movement": {
+      "type": "object",
+      "description": "проходимость по классу генома (C3, D309)",
+      "additionalProperties": false,
+      "required": [
+        "stromaPathPreferencePermille"
+      ],
+      "properties": {
+        "stromaPathPreferencePermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "порог |path_preference|, промилле: класс с |path_preference| не меньше порога (или с tower_fear > 0) проходит строимую ткань buildable, прочие идут только по tissue, spawn_vessel и ядру (D309); 0 — строма открыта каждому классу"
         }
       }
     },

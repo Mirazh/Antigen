@@ -29,7 +29,10 @@ export const CellType = {
   wall: 0,
   /** Ткань: гарантированный проход, не строима. */
   tissue: 1,
-  /** Строимая ткань: проходима, пока пуста. */
+  /**
+   * Строимая ткань (на поле «Препарата» — строма): пока пуста, проходима по §5.2 (`walkable`), а
+   * существу — только классу с геном маршрута от порога (D309, `walksStroma`).
+   */
   buildable: 2,
   /** Сосуд-вход. */
   spawn_vessel: 3,
@@ -193,8 +196,9 @@ export function neighbor(grid: Grid, i: number, o: number): number {
  *
  * Проходимость здесь — `walkable`, то есть без класса генома, ровно как в §5.2. Необязательный
  * четвёртый параметр `k` — форма вызова из §5.3 (`cutsCorner(grid, i, o, k)`), добавленная
- * T-0.1.6: с ним угол считается проходимым и по `barrier`, если класс норный. Без него правило
- * остаётся правилом §5.2, поэтому `canPlace` и все вызовы фазы строительства не меняются.
+ * T-0.1.6: с ним угол проходим по проходимости класса — по `barrier`, если класс норный, и по строме
+ * `buildable`, только если класс её проходит (`walksStroma`, D309). Без него правило остаётся
+ * правилом §5.2, поэтому `canPlace` и все вызовы фазы строительства не меняются.
  *
  * Тип параметра — `ClassParams` из `flowfield`, импортированный только как тип: при
  * `verbatimModuleSyntax` такой импорт стирается, и рантайм-зависимости сетки от flow-field не
@@ -209,15 +213,47 @@ export function cutsCorner(grid: Grid, i: number, o: number, k?: ClassParams): b
 }
 
 /**
- * Ортогональная клетка угла проходима. Правило то же, что у `passableFor` (T-0.1.6), и повторено
- * здесь одной строкой намеренно: `passableFor` живёт в `flowfield`, который импортирует сетку, и
- * обратный импорт замкнул бы модули в цикл. Единственная норма, которая тут дублируется, —
- * «`barrier` проходим только для класса с `burrow` > 0» (C3); меняется она в обоих местах сразу,
- * и это закреплено тестом `flowfield.test.ts`.
+ * Класс проходит строму `buildable` (D309): |`path_preference`| не меньше порога класса
+ * (`stromaPathPreferencePermille`, из `tuning.movement` через `flowFieldClass`) — знак не важен —
+ * или положительный `tower_fear`. `tower_fear` приходит уже через правило 9 (`flowFieldClass`,
+ * D226), поэтому подпороговый ген строму не открывает; отрицательный — тоже (ненормализованный
+ * геном фаззинга дня 9).
+ *
+ * Одно место на обе проходимости класса — клетки (`passableFor` в `flowfield`) и угла
+ * (`cornerPassable` ниже): живёт здесь, в сетке, потому что `flowfield` импортирует сетку, а
+ * обратный импорт замкнул бы модули в цикл. Порог приходит в параметрах класса, а не из модуля: в
+ * ядре чисел игры нет (§18.5).
+ */
+export function walksStroma(k: ClassParams): boolean {
+  return Math.abs(k.pathPreferencePermille) >= k.stromaPathPreferencePermille || k.towerFearPermille > 0;
+}
+
+/**
+ * Клетка проходима для класса `k` (C3): сосуд, вход и ядро — всем; строма `buildable` — классу, у
+ * которого `walksStroma` (D309); `barrier` — классу с `burrow` > 0; стенка и башня — никому.
+ *
+ * Единственное место этой нормы: её берут и Дейкстра поля (`passableFor` во `flowfield`), и правило
+ * углов (`cutsCorner`), и проверка путей по сосудам при загрузке биома. Живёт она здесь, а не во
+ * `flowfield`, потому что сетка не импортирует поле направлений, а поле — сетку.
+ *
+ * @param grid сетка
+ * @param j индекс клетки или `−1`
+ * @param k параметры класса
+ */
+export function passableForClass(grid: Grid, j: number, k: ClassParams): boolean {
+  if (j < 0) return false;
+  const t = grid.cells[j];
+  if (t === CellType.buildable) return walksStroma(k);
+  if (t === CellType.barrier) return k.burrowPermille > 0;
+  return walkable(grid, j);
+}
+
+/**
+ * Ортогональная клетка угла проходима: без класса — правило §5.2 (`walkable`), с классом — норма
+ * `passableForClass`.
  */
 function cornerPassable(grid: Grid, j: number, k?: ClassParams): boolean {
-  if (walkable(grid, j)) return true;
-  return k !== undefined && k.burrowPermille > 0 && j >= 0 && grid.cells[j] === CellType.barrier;
+  return k === undefined ? walkable(grid, j) : passableForClass(grid, j, k);
 }
 
 /**
