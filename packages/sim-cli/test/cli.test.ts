@@ -95,7 +95,7 @@ describe('sim-cli bench', () => {
 
   it('ниже порога — ненулевой код возврата', () => {
     const io = collectIo();
-    // 20 мс на прогон в 591 тик — 29 550 тиков/с против порога 360 000 (D194).
+    // 20 мс на прогон в 598 тиков — 29 900 тиков/с против порога 360 000 (D194).
     const code = main(['bench', ...FAST, '--out', tmpFile('slow.json')], { io, now: scriptedClock(20, 4) });
     expect(code).toBe(1);
     expect(io.errors.join('\n')).toContain(String(TICKS_PER_SEC_THRESHOLD));
@@ -117,7 +117,7 @@ describe('sim-cli bench', () => {
 
     const report = JSON.parse(readFileSync(out, 'utf8')) as BenchReport;
     expect(report.result.msPerRun).toBe(1);
-    expect(report.result.ticksPerRun).toBe(591);
+    expect(report.result.ticksPerRun).toBe(598);
     expect(report.fixture.creatures).toBe(30);
     expect(report.threshold.ticksPerSec).toBe(TICKS_PER_SEC_THRESHOLD);
     // `contentHash` — один проход FNV-1a по канонизированным файлам (D159): 8 hex, а не 16 (§17.4).

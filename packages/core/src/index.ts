@@ -48,6 +48,7 @@ export {
   neighbor,
   shift,
   walkable,
+  walksStroma,
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
@@ -85,6 +86,7 @@ export type {
   TuningEvolution,
   TuningFitnessWeights,
   TuningJson,
+  TuningMovement,
   TuningRun,
   TuningSpawnInterval,
   TuningTimers,

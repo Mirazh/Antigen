@@ -264,6 +264,9 @@ export function flowFieldClass(content: ContentIndex, g: Genome): ClassParams {
     resistSignalPermille: g[GENE.resist_signal],
     towerFearPermille: effectiveGeneValue(g, content.genes[GENE.tower_fear]),
     pathPreferencePermille: g[GENE.path_preference],
+    // Порог стромы D309 — ручка контента, а не ген: класс несёт его, чтобы обе проходимости класса
+    // (клетки и угла) читали его из одного места (`walksStroma`), а не литералом в ядре (§18.5).
+    stromaPathPreferencePermille: content.tuning.movement.stromaPathPreferencePermille,
     // Два поля ниже дописала T-0.2.4 вместе с `expectedDamage`: §5.3 считает ожидаемый урон как
     // `dpsEffective(tower, genome_k) × crossTicks / 20`, то есть цене клетки нужны и сам геном
     // (стойкости, оболочка), и скорость класса. Скорость берётся тем же выражением §7.6, что и в

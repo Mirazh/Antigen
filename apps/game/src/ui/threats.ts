@@ -9,11 +9,11 @@
  * группа в `WaveSpec.groups` (D289, `carrierGroups`) → `groupIndex` записи `SPAWN`.
  */
 import type { ContentIndex, CounterHint, Genome, MutationCard, WaveSpec } from '@antigen/core';
-import { GENE_IDS, quantizeForVisual, roundHalfUp, wildTypeGenome } from '@antigen/core';
+import { GENE_IDS, flowFieldClass, quantizeForVisual, roundHalfUp, walksStroma, wildTypeGenome } from '@antigen/core';
 
 import { t } from '../i18n/index';
 import type { CreatureInfo, CreatureRegistry } from '../render/creatures';
-import { carrierMap } from '../render/creatures';
+import { carrierGroups, carrierMap } from '../render/creatures';
 
 /** Состояние счётчика носителей карты (D288, исследование v3-4). */
 export type CountKind = 'in_wave' | 'on_field' | 'not_out' | 'died' | 'leaked' | 'gone' | 'none';
@@ -160,14 +160,57 @@ const DANGER_GENES = new Set([
 const LOOK_GENES = new Set(['speed', 'hp', 'resist_kinetic', 'resist_oxidative', 'resist_enzymatic']);
 
 /**
+ * Носитель ходит и по ткани (D309) — по тому же правилу ядра `walksStroma`, по которому поле
+ * направлений открывает ему строму: |`path_preference`| не меньше порога `tuning.movement`
+ * (знак не важен) или `tower_fear` > 0. Это последствие карты «Предпочтение пути» (§14.2), и говорит
+ * оно о значении гена у носителя, а не о росте: строка верна и при дельте вниз, пока ген от порога,
+ * и неверна при росте, не дотянувшем до порога. Своего сравнения с порогом здесь нет — строка карты
+ * не может разойтись с тем, куда враг на самом деле идёт.
+ *
+ * @param carrier геном носителя или `null`, если носителя нет
+ * @param content контент: порог стромы
+ */
+function walksTissue(carrier: Genome | null, content: ContentIndex): boolean {
+  return carrier !== null && walksStroma(flowFieldClass(content, carrier));
+}
+
+/**
+ * Геном носителя карты — её обещанной группы в спеке волны (D289, `carrierGroups`): в фазе
+ * строительства — спеки следующей волны, в бою — идущей.
+ *
+ * @param card карта
+ * @param cards все карты поколения (порядок задаёт группы)
+ * @param spec спека волны; `null` — её нет
+ * @returns геном группы или `null`, если спеки нет или у карты нет группы (закрепление, чемпион)
+ */
+export function carrierGenome(
+  card: MutationCard,
+  cards: readonly MutationCard[],
+  spec: WaveSpec | null,
+): Genome | null {
+  if (spec === null) return null;
+  const g = carrierGroups(cards, spec).get(card.id);
+  return g === undefined ? null : spec.groups[g].genome;
+}
+
+/**
  * Последствие изменения: «огонь ранит слабее». Строки последствий написаны для роста гена; у дельты
  * вниз и у закрепления последствие общее — «линия закрепила признак».
  *
+ * Исключение — `path_preference`: его строка «ходят и по ткани» говорит о значении гена у носителя,
+ * и она своя, когда носитель проходит строму (`walksTissue`, D309), в том числе при дельте вниз. Без
+ * носителя значение неизвестно, и строка общая.
+ *
  * @param card карта
+ * @param content контент: порог стромы для `path_preference`
+ * @param carrier геном носителя карты (`carrierGenome`) или `null`
  */
-export function dangerText(card: MutationCard): string {
+export function dangerText(card: MutationCard, content: ContentIndex, carrier: Genome | null = null): string {
   const name = bareGene(card.gene);
-  const own = name !== undefined && DANGER_GENES.has(name) && card.delta > 0 && card.template !== 'T_CONSOLIDATE';
+  if (name === undefined || !DANGER_GENES.has(name) || card.template === 'T_CONSOLIDATE') {
+    return t('ui.card.danger.generic');
+  }
+  const own = name === 'path_preference' ? walksTissue(carrier, content) : card.delta > 0;
   return t(own ? `ui.card.danger.${name}` : 'ui.card.danger.generic');
 }
 

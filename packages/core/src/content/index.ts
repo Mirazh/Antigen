@@ -16,7 +16,8 @@
 // полями индекса: §8.17 и контракт T-0.2.2 записаны индексацией `GENE_RANGE[i]`, и собрать их надо
 // один раз — при загрузке контента. Обратной зависимости нет: `genome/genome.ts` берёт отсюда
 // только типы (`import type`), поэтому цикла в рантайме не возникает.
-import { buildDistBase } from '../flowfield/flowfield';
+import { buildDistBase, passableFor, routelessClass } from '../flowfield/flowfield';
+import { coreCells, makeGrid } from '../grid/grid';
 import type { GeneTables } from '../genome/genome';
 import { buildGeneTables } from '../genome/genome';
 import { fnv1a32Str } from '../hash/fnv';
@@ -87,8 +88,9 @@ export interface ContentIndex extends GeneTables {
    */
   genes: GeneData[];
   /**
-   * Ручки настройки (§18.5) — девять разделов §24.3 в редакции D201. Раздел `run` перенесён в
-   * день 2 (D179: оттуда `startWave` берёт начальное HP ядра), остальные восемь пришли с T-0.3.1.
+   * Ручки настройки (§18.5) — разделы §24.3 в редакции D201 и раздел `movement` (D309). Раздел `run`
+   * перенесён в день 2 (D179: оттуда `startWave` берёт начальное HP ядра), остальные разделы §24.3
+   * пришли с T-0.3.1, `movement` — с порогом стромы D309.
    */
   tuning: Tuning;
   /**
@@ -613,9 +615,25 @@ export interface TuningWorker {
 }
 
 /**
+ * Раздел `movement` — проходимость по классу генома (C3, D309).
+ *
+ * Отдельный раздел, а не ручка в `evolution`: порог — правило движения существа, его читает
+ * `flowFieldClass` при сборке класса поля, а не эволюция.
+ */
+export interface TuningMovement {
+  /**
+   * Порог |`path_preference`|, промилле: класс с |`path_preference`| не меньше него (или с
+   * `tower_fear` > 0) проходит строимую ткань `buildable`, прочие идут только по `tissue`,
+   * `spawn_vessel` и ядру (D309). 0 — строма открыта каждому классу. Границы 0…1000 держат схема и
+   * загрузчик (`tuningPermille`).
+   */
+  stromaPathPreferencePermille: number;
+}
+
+/**
  * Ручки настройки баланса — единственный файл параметров игры (§18.5: «ядро чисел не содержит»).
  *
- * Девять разделов §24.3 в редакции D201. Имя типа — `Tuning`, а не `TuningData`: карточки называют
+ * Разделы §24.3 в редакции D201 и раздел `movement` (D309). Имя типа — `Tuning`, а не `TuningData`: карточки называют
  * второе, но D201 оставляет действующее («Имя типа остаётся `Tuning`»), и переименование стоило бы
  * правки трёх мест кода ради одного слова в документе.
  *
@@ -632,6 +650,7 @@ export interface Tuning {
   timers: TuningTimers;
   fitnessWeights: TuningFitnessWeights;
   worker: TuningWorker;
+  movement: TuningMovement;
 }
 
 /**
@@ -686,6 +705,7 @@ export interface TuningJson {
     lifetimeNormTicks: Record<string, number>;
   };
   worker: TuningWorker;
+  movement: TuningMovement;
 }
 
 /**
@@ -706,6 +726,23 @@ function tuningInt(value: number, what: string): number {
 function tuningPositive(value: number, what: string): number {
   const int = tuningInt(value, what);
   if (int < 1) throw new Error(`content: ${what} в tuning.json должен быть ≥ 1, а равен ${int}`);
+  return int;
+}
+
+/** Верх доли в промилле: целое (§17.2). Единица измерения, а не ручка баланса. */
+const PERMILLE_WHOLE = 1000;
+
+/**
+ * Доля в промилле с обеими границами, 0…1000 включительно. Отрицательная доля и доля больше целого
+ * меняют смысл ручки молча (порог стромы ниже нуля открыл бы её всем, выше 1000 — не открыл бы
+ * никому), поэтому отказ — здесь, а не в ядре посреди волны. Схема держит те же границы, но
+ * `apps/game` грузит контент без `ajv`.
+ */
+function tuningPermille(value: number, what: string): number {
+  const int = tuningInt(value, what);
+  if (int < 0 || int > PERMILLE_WHOLE) {
+    throw new Error(`content: ${what} в tuning.json должен быть 0…${PERMILLE_WHOLE} ‰, а равен ${int}`);
+  }
   return int;
 }
 
@@ -960,6 +997,14 @@ export function loadTuning(json: TuningJson): Tuning {
     stepBudgetMs: tuningPositive(workerJson.stepBudgetMs, 'worker.stepBudgetMs'),
   };
 
+  const movementJson = tuningBranch(json.movement, 'movement');
+  const movement: TuningMovement = {
+    stromaPathPreferencePermille: tuningPermille(
+      movementJson.stromaPathPreferencePermille,
+      'movement.stromaPathPreferencePermille',
+    ),
+  };
+
   return {
     version: tuningInt(json.version, 'version'),
     economy,
@@ -970,6 +1015,7 @@ export function loadTuning(json: TuningJson): Tuning {
     timers,
     fitnessWeights,
     worker,
+    movement,
   };
 }
 
@@ -1224,12 +1270,16 @@ export function loadContent(files: RawContentFiles): ContentIndex {
   // Таблицы генов — производные того же `genes.json`, поэтому собираются здесь, один раз на
   // индекс: контракт T-0.2.2 требует индексируемых `GENE_RANGE[i]` и `GENE_INT[i]`, собранных
   // «при загрузке контента».
+  // Пути по сосудам проверяются после ручек: порог стромы D309 — в `tuning.movement`.
+  const tuning = loadTuning(files.tuning);
+  for (const id of biomeIds) checkVesselPaths(biomes[id], tuning.movement.stromaPathPreferencePermille);
+
   return {
     biomes,
     distBase,
     towers,
     genes,
-    tuning: loadTuning(files.tuning),
+    tuning,
     ...buildGeneTables(genes),
     contentHash: hashContentFiles(files),
   };
@@ -1252,5 +1302,65 @@ function checkRouteLandmarks(biome: BiomeData): void {
   for (let i = 0; i < biome.spawns.length; i++) {
     const spawn = biome.spawns[i];
     routeLandmark(biome, biome.routeTag[spawn.y * biome.width + spawn.x]);
+  }
+}
+
+/**
+ * Проверка при загрузке (D309): от каждого входа биома до ядра доходит класс без генов маршрута —
+ * так, как ходит дикий тип первой волны. Проходимость — та же норма, что у поля направлений
+ * (`passableFor` с классом `routelessClass` и порогом стромы из контента): при пороге 500 это путь
+ * только по сосудам, при законном пороге 0 строма открыта, и проверка это видит.
+ *
+ * Биом без такого пути оставил бы дикий тип на входе с `dir = −1` до потолка волны (D102), молча и с
+ * этим в хэше. Постройки путь не рвут: они ставятся только на строму (`canPlace`), а барьеров в карте
+ * биома нет. Поэтому ошибка в геометрии обязана быть отказом загрузки, как у ориентиров маршрута
+ * (D233), а не волной, в которой никто не вышел.
+ *
+ * Обход — в ширину от клеток ядра (`coreCells`), как Дейкстра `buildFlowField`, по четырём соседям.
+ * Этого достаточно: диагональ правило углов (§5.2) пускает, только если обе ортогональные клетки угла
+ * проходимы, то есть есть и прямой путь из двух шагов. Считается один раз на биом при загрузке,
+ * поэтому аллокация здесь допустима.
+ *
+ * @param biome биом
+ * @param stromaPathPreferencePermille порог стромы `tuning.movement`
+ */
+function checkVesselPaths(biome: BiomeData, stromaPathPreferencePermille: number): void {
+  const grid = makeGrid(biome);
+  const routeless = routelessClass(stromaPathPreferencePermille);
+  const width = biome.width;
+  const reached = new Uint8Array(biome.cells.length);
+  const queue = new Int32Array(biome.cells.length);
+  let head = 0;
+  let tail = 0;
+  const sources = coreCells(grid);
+  for (let s = 0; s < sources.length; s++) {
+    const i = sources[s];
+    if (reached[i] === 1) continue;
+    reached[i] = 1;
+    queue[tail++] = i;
+  }
+  while (head < tail) {
+    const i = queue[head++];
+    const x = i % width;
+    const y = Math.trunc(i / width);
+    // Соседи по возрастанию индекса: север, запад, восток, юг.
+    const next = [
+      y > 0 ? i - width : -1,
+      x > 0 ? i - 1 : -1,
+      x < width - 1 ? i + 1 : -1,
+      y < biome.height - 1 ? i + width : -1,
+    ];
+    for (const j of next) {
+      if (j < 0 || reached[j] === 1 || !passableFor(grid, j, routeless)) continue;
+      reached[j] = 1;
+      queue[tail++] = j;
+    }
+  }
+  for (let s = 0; s < biome.spawns.length; s++) {
+    const spawn = biome.spawns[s];
+    if (reached[spawn.y * width + spawn.x] === 1) continue;
+    throw new Error(
+      `content: у биома ${biome.id} от входа (${spawn.x}, ${spawn.y}) до ядра нет пути по сосудам, минуя строму (D309): враг без генов маршрута не выйдет со входа`,
+    );
   }
 }

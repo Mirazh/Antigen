@@ -27,7 +27,7 @@ import {
   EventType,
   GENE,
   buildFlowField,
-  derivePhenotype,
+  flowFieldClass,
   loadContent,
   makeGrid,
   wildTypeGenome,
@@ -138,18 +138,7 @@ function along(pts: [number, number][], d: number): [number, number] | null {
 const grid = makeGrid(biome);
 const wild = wildTypeGenome(content);
 const ff: FlowField = { dist: new Int32Array(grid.cells.length), dir: new Int8Array(grid.cells.length) };
-buildFlowField(
-  grid,
-  {
-    burrowPermille: 0,
-    resistSignalPermille: 0,
-    towerFearPermille: 0,
-    pathPreferencePermille: 0,
-    genome: wild,
-    speedUnitsPerTick: derivePhenotype(wild, content).speedUnitsPerTick,
-  },
-  ff,
-);
+buildFlowField(grid, flowFieldClass(content, wild), ff);
 /** Пути от входов к ядру; вход, у которого поле направлений не ведёт никуда, пути не даёт. */
 const paths = biome.spawns.map((s) => pathFrom(ff, s.x, s.y)).filter((pts) => pts.length > 2);
 const pathLen = paths.map((pts) =>

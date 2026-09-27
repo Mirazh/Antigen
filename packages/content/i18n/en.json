@@ -161,7 +161,7 @@
   "ui.card.danger.resist_oxidative": "fire hurts less",
   "ui.card.danger.resist_enzymatic": "acid hurts less",
   "ui.card.danger.group_size": "move in groups",
-  "ui.card.danger.path_preference": "choose another path",
+  "ui.card.danger.path_preference": "walk the tissue, not only the vessels",
   "ui.card.danger.choke_pause": "wait at chokepoints and break through together",
   "ui.card.danger.generic": "the line has fixed a trait",
   "ui.card.more": "Details",

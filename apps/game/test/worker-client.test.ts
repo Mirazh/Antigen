@@ -451,6 +451,7 @@ function connected(): CoreClient {
  * @param ticks тиков на шаг: 1, 2 или 3 (§17.7)
  * @param actions действия игрока волны целиком; нужные тику отбирает `stepWave` ядра (D190)
  * @param coreHp перенесённый остаток HP ядра (D260); без него волна берёт `tuning.run.coreHp`
+ * @param spec состав волны; без него — `testSpec()`
  */
 async function playWave(
   client: CoreClient,
@@ -458,8 +459,9 @@ async function playWave(
   ticks: 1 | 2 | 3 = 1,
   actions: Action[] = [],
   coreHp?: number,
+  spec: WaveSpec = testSpec(),
 ): Promise<{ result: WaveResult; steps: number }> {
-  client.startWave(protoLayout(content, biome), testSpec(), seed, coreHp);
+  client.startWave(protoLayout(content, biome), spec, seed, coreHp);
   const finished = client.finish();
   let ended = false;
   void finished.then(() => {
@@ -968,15 +970,20 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // присланных трёх, прошли бы набор целиком. `ticks` — это скорости ×2 и ×3 (§17.7), `actions` —
     // единственное, что игрок делает внутри волны в фазе 0 (§6.3, D190).
     const client = connected();
-    const runner = simulateWave(content, protoLayout(content, biome), testSpec(), SEED);
-
     // Фикстура обязана кончаться на кратном трём тике. Условие продолжения §8.17 проверяется МЕЖДУ
     // сообщениями, а не внутри шага: волна, кончившаяся посреди тройки, доиграла бы ещё тик-другой
     // вхолостую, и `state.tick` внутри `hashState` увёл бы хэш. Это свойство протокола, а не теста,
     // и здесь оно объявлено, чтобы красная строка называла причину.
+    //
+    // `testSpec()` кончалась на 456-м тике; после D310 — на 448-м (тело на последнем повороте идёт к
+    // ядру от оси столбца 20, а не от его кромки). Поэтому здесь выпуск всех групп сдвинут на два
+    // тика: волна та же, кончается на 450-м.
+    const base = testSpec();
+    const spec: WaveSpec = { ...base, groups: base.groups.map((g) => ({ ...g, delayTicks: g.delayTicks + 2 })) };
+    const runner = simulateWave(content, protoLayout(content, biome), spec, SEED);
     expect(runner.ticks % TRIPLE_SPEED, 'волна фикстуры кончается на тике, кратном трём').toBe(0);
 
-    const fast = await playWave(client, SEED, TRIPLE_SPEED);
+    const fast = await playWave(client, SEED, TRIPLE_SPEED, [], undefined, spec);
     expect(fast.steps, 'втрое больше тиков на шаг — втрое меньше шагов').toBe(runner.ticks / TRIPLE_SPEED);
     expect(fast.result.ticks).toBe(runner.ticks);
     expect(fast.result.hash, 'скорость волну не меняет: тот же сид — тот же хэш').toBe(runner.hash);
