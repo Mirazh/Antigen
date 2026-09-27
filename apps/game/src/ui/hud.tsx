@@ -302,13 +302,9 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
 
   return {
     frame,
-    // Видна ли подсказка — по тем же условиям, что и в CSS: нажата, под указателем или в фокусе, и не
-    // спрятана шагом «назад». Вычисленный стиль спрашивать нельзя: без таблицы стилей он всегда «виден».
-    infoVisible: (): boolean => {
-      const info = refs.info.current;
-      if (info === null || info.dataset.dismissed === 'true') return false;
-      return info.dataset.open === 'true' || info.matches(':hover') || info.matches(':focus-within');
-    },
+    // Видна ли подсказка — по тому же условию, что и в CSS: открыта нажатием (D307). Вычисленный стиль
+    // спрашивать нельзя: без таблицы стилей он всегда «виден».
+    infoVisible: (): boolean => refs.info.current?.dataset.open === 'true',
     closeInfo: (): void => {
       // Через состояние компонента, а не мимо него: иначе React и DOM расходятся, и следующее нажатие
       // на «i» ничего не открывает.
@@ -567,17 +563,11 @@ function uiTransform(L: UiLayout | null): string {
  */
 function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): ReactElement {
   const { deps, refs, s } = props;
+  // Подсказка «i» открывается и закрывается только нажатием — мышью или Enter (D307): всплывающее по
+  // наведению или фокусу пришлось бы закрывать с клавиатуры (WCAG 1.4.13), а Esc — пауза (D293).
   const [open, setOpen] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
   // Шаг «назад» (правая кнопка, D293) прячет подсказку через состояние компонента (`closeInfo` HUD).
-  refs.closeInfo.current = (): void => {
-    setOpen(false);
-    setDismissed(true);
-  };
-  // Спрятанная подсказка снова видна, когда указатель или фокус пришли на «i» или ушли с неё (WCAG
-  // 1.4.13). Прячет её правая кнопка по полю (D293), то есть указатель в этот миг не на «i», и
-  // следующее наведение обязано её показать.
-  const undismiss = (): void => setDismissed(false);
+  refs.closeInfo.current = (): void => setOpen(false);
   const ticks = [deps.thresholds.damagedBelowPermille, deps.thresholds.criticalAtOrBelowPermille];
   return (
     <div className="top bar" style={place(s.layout, (L) => L.top)} data-hud="top">
@@ -637,16 +627,7 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
         >
           <span>{t('ui.layer.build')}</span> <span className="kbd">{t('ui.layer.build_key')}</span>
         </button>
-        <div
-          className="info"
-          ref={refs.info}
-          data-open={open}
-          data-dismissed={dismissed}
-          onMouseEnter={undismiss}
-          onMouseLeave={undismiss}
-          onFocus={undismiss}
-          onBlur={undismiss}
-        >
+        <div className="info" ref={refs.info} data-open={open}>
           <button
             type="button"
             tabIndex={0}
@@ -655,10 +636,7 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
             aria-label={t('ui.info.aria')}
             aria-expanded={open}
             aria-controls="hud-info"
-            onClick={(): void => {
-              undismiss();
-              setOpen(!open);
-            }}
+            onClick={(): void => setOpen(!open)}
           >
             {t('ui.info.button')}
           </button>

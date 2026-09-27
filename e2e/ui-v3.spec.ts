@@ -325,9 +325,19 @@ test.describe('ввод и фокус, 1280×720', () => {
     expect(audit.low, 'контраст ниже 4,5:1').toEqual([]);
   });
 
-  test('подсказка «i» не закрыта панелью: её текст сверху', async ({ page }) => {
+  test('подсказка «i» открывается только нажатием и не закрыта панелью: её текст сверху (D307)', async ({ page }) => {
     await openRun(page);
+    // Наведение и фокус подсказку не открывают (D307): её открывает и закрывает нажатие.
     await page.hover('[data-hud="info"]');
+    await expect(page.locator('#hud-info')).toBeHidden();
+    await page.focus('[data-hud="info"]');
+    await expect(page.locator('#hud-info')).toBeHidden();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#hud-info')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#hud-info')).toBeHidden();
+    await page.click('[data-hud="info"]');
+    await expect(page.locator('#hud-info')).toBeVisible();
     const top = await page.evaluate<boolean>(`(() => {
       const tip = document.getElementById('hud-info');
       const r = tip.getBoundingClientRect();
@@ -372,9 +382,14 @@ test.describe('ввод и фокус, 1280×720', () => {
     await page.mouse.click(center.x, center.y, { button: 'right' });
     await expect(page.locator('#hud-info')).toBeHidden();
     expect((await uiState(page))?.stack, 'выбор цел').toEqual(['build', 'routes', 'tower']);
-    // И по фокусу — так же.
+    // Открытая Enter — так же; Esc её не прячет, а ставит паузу (D293, D307).
     await page.focus('[data-hud="info"]');
+    await page.keyboard.press('Enter');
     await expect(page.locator('#hud-info')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#hud-info')).toBeVisible();
+    expect((await uiState(page))?.paused, 'Esc — пауза').toBe(true);
+    await page.keyboard.press('Escape');
     await page.mouse.click(center.x, center.y, { button: 'right' });
     await expect(page.locator('#hud-info')).toBeHidden();
     expect((await uiState(page))?.stack, 'выбор цел').toEqual(['build', 'routes', 'tower']);

@@ -108,11 +108,7 @@ body {
 }
 /* Подсказка «i» опускается на колонку панели: пока она видна, слой HUD поднимается над панелью, иначе
  * карточки угроз её закрывают. Полосы HUD панель не перекрывают, так что больше ничего не меняется. */
-#hud:has(
-    .info:hover:not([data-dismissed='true']),
-    .info:focus-within:not([data-dismissed='true']),
-    .info[data-open='true']
-  ) {
+#hud:has(.info[data-open='true']) {
   z-index: 25;
 }
 
@@ -348,22 +344,13 @@ button[aria-pressed='true'] .kbd {
 .info__seed {
   font-family: var(--font-mono);
 }
-/* подсказка видна по наведению, фокусу или нажатию; правая кнопка по полю прячет её (D293) */
-.info:hover .info__tip,
-.info:focus-within .info__tip,
+/* подсказка видна, только пока открыта нажатием (D307); правая кнопка прячет её (D293) */
 .info[data-open='true'] .info__tip {
   display: block;
 }
-.info[data-dismissed='true'] .info__tip {
-  display: none;
-}
 /* Масштаб делает верхнюю полосу своим контекстом наложения (D303): пока подсказка видна, полоса
  * поднимается над подписями и карточкой врага на поле, как подсказка стояла над ними и без масштаба. */
-.top:has(
-    .info:hover:not([data-dismissed='true']),
-    .info:focus-within:not([data-dismissed='true']),
-    .info[data-open='true']
-  ) {
+.top:has(.info[data-open='true']) {
   z-index: 1;
 }
 .small .top {
