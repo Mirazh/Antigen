@@ -375,7 +375,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
     // `camouflage` заперт на 0 → alpha 1,0 (ART §4.1, GDD §7.7).
     const cases: { name: string; genes: Partial<Record<GeneName, number>>; drawing: string[] }[] = [
       {
-        name: 'диск «1,5–2,5» = 0,60r, сектор на треть, на две трети и целиком',
+        name: 'диск «1,5–2,5» = 0,66r (D284), сектор на треть, на две трети и целиком',
         genes: { hp: 2000, resist_kinetic: 200, resist_oxidative: 400, resist_enzymatic: 600 },
         drawing: [
           'fill circle(0,0,10) enemy a1',
@@ -385,7 +385,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
           'stroke moveTo(10,0)+arc(0,0,10,0,40) kinetic a1 w1',
           'stroke moveTo(-5,8.660254)+arc(0,0,10,120,200) oxidative a1 w1',
           'stroke moveTo(-5,-8.660254)+arc(0,0,10,240,360) enzymatic a1 w1',
-          'fill moveTo(undefined,undefined)+circle(0,0,6) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,6.6) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -400,13 +400,13 @@ describe('T-0.5.3 · спрайт патогена', () => {
         ],
       },
       {
-        name: 'диск «>2,5» = 0,75r, стойкость ≥0,55 — весь сектор',
+        name: 'диск «>2,5» = 0,80r (D284), стойкость ≥0,55 — весь сектор',
         genes: { hp: 4000, resist_kinetic: 800 },
         drawing: [
           'fill circle(0,0,10) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1',
           'stroke moveTo(10,0)+arc(0,0,10,0,120) kinetic a1 w1',
-          'fill moveTo(undefined,undefined)+circle(0,0,7.5) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,8) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -427,7 +427,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
         drawing: [
           'fill circle(0,0,10) enemy a0.8',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1',
-          'fill moveTo(0,0)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(0,0)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -437,7 +437,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
         drawing: [
           'fill circle(0,0,10) enemy a0.6',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1',
-          'fill moveTo(0,0)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(0,0)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -447,7 +447,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
         drawing: [
           'fill circle(0,0,10) enemy a0.5',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1',
-          'fill moveTo(0,0)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(0,0)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -466,7 +466,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
           'fill circle(0,0,10) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w2',
           'stroke moveTo(10,0)+arc(0,0,10,0,120) kinetic a1 w2',
-          'fill moveTo(undefined,undefined)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -477,7 +477,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
           'fill circle(0,0,10) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w3.5',
           'stroke moveTo(10,0)+arc(0,0,10,0,120) kinetic a1 w3.5',
-          'fill moveTo(undefined,undefined)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
@@ -488,14 +488,14 @@ describe('T-0.5.3 · спрайт патогена', () => {
           'fill circle(0,0,10) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w5',
           'stroke moveTo(10,0)+arc(0,0,10,0,120) kinetic a1 w5',
-          'fill moveTo(undefined,undefined)+circle(0,0,4.5) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,4.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,10) enemyDark a1 w1.5',
         ],
       },
       {
         // Все размеры ART записаны при `size = 1,0` и «масштабируются с `r`»: при `size` 2,0 радиус
         // тела 20 px, и вместе с ним удваиваются толщина кольца (и секторов) и радиус диска
-        // `0,60r` = 12. На дикого типа этот перевод единиц не наблюдаем — `size` заперт §7.7.
+        // `0,66r` = 13,2 (D284). На дикого типа этот перевод единиц не наблюдаем — `size` заперт §7.7.
         name: 'при size 2,0 кольцо, секторы и диск масштабируются вместе с телом',
         genes: { size: 2000, hp: 2000, resist_kinetic: 200, resist_oxidative: 400, resist_enzymatic: 600 },
         drawing: [
@@ -504,7 +504,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
           'stroke moveTo(20,0)+arc(0,0,20,0,40) kinetic a1 w2',
           'stroke moveTo(-10,17.320508)+arc(0,0,20,120,200) oxidative a1 w2',
           'stroke moveTo(-10,-17.320508)+arc(0,0,20,240,360) enzymatic a1 w2',
-          'fill moveTo(undefined,undefined)+circle(0,0,12) enemy a1',
+          'fill moveTo(undefined,undefined)+circle(0,0,13.2) enemy a1',
           'stroke moveTo(0,0)+circle(0,0,20) enemyDark a1 w3',
         ],
       },
@@ -536,14 +536,14 @@ describe('T-0.5.3 · спрайт патогена', () => {
   });
 
   it('число, длина и наклон жгутиков читаются по узлу appendages', () => {
-    // ART §4.1: `speed` 1,3 — корзина «1,2–1,6», три жгутика; длина `6 + 6·(1,3−0,6)` = 10,2 px;
-    // `path_preference` +0,4 — наклон `15°·0,4` = 6°. Жгутики расходятся от тела радиуса 10 px.
-    const three = buildPathogenView(genome({ speed: 1300, path_preference: 400 }), pal, 0);
-    const parts = flagella(node(three, 'appendages'));
-    expect(parts).toHaveLength(3);
-    for (const [i, expected] of [6, 126, 246].entries()) {
+    // ART §4.1 и D283: `speed` 1,3 — корзина «1,15–1,4», два жгутика; длина `7,2 + 7,2·(1,3−0,6)` =
+    // 12,24 px; `path_preference` +0,4 — наклон `15°·0,4` = 6°. Жгутики расходятся от тела радиуса 10 px.
+    const two = buildPathogenView(genome({ speed: 1300, path_preference: 400 }), pal, 0);
+    const parts = flagella(node(two, 'appendages'));
+    expect(parts).toHaveLength(2);
+    for (const [i, expected] of [6, 186].entries()) {
       expect(parts[i].baseRadius, 'жгутик растёт от обода тела').toBeCloseTo(10, 6);
-      expect(parts[i].length, 'длина 6 + 6·(v−0,6)').toBeCloseTo(10.2, 6);
+      expect(parts[i].length, 'длина 7,2 + 7,2·(v−0,6)').toBeCloseTo(12.24, 6);
       expect(parts[i].angleDeg, 'наклон 15°·v от местного нуля').toBeCloseTo(expected, 6);
       // Стиль отростка проверяется теми же литералами, что и запечённый контур: тело патогена
       // красится ролью «Враг», а его контур и отростки — тёмным тоном врага (D250, ART §4.3).
@@ -556,30 +556,21 @@ describe('T-0.5.3 · спрайт патогена', () => {
     // сердцевина → иконки», приоритеты слоёв GDD §9.2). Метки выписаны строками: по ним T-0.5.4 и
     // T-0.11.4 находят узлы. Сердцевина в фазе 0 пуста, но узел обязан стоять на своём месте —
     // ради этого он и заведён, и `getChildByLabel` к порядку безразличен.
-    expect(three.root.children.map((one) => one.label)).toEqual(['body', 'appendages', 'nucleus']);
+    expect(two.root.children.map((one) => one.label)).toEqual(['body', 'appendages', 'nucleus']);
 
-    // `speed` 0,8 — корзина «<0,9», один жгутик длиной `6 + 6·0,2` = 7,2 px; `path_preference` −1,0 —
-    // наклон −15°, то есть 345° в приведённом виде.
-    const one = buildPathogenView(genome({ speed: 800, path_preference: -1000 }), pal, 0);
-    const single = flagella(node(one, 'appendages'));
-    expect(single).toHaveLength(1);
-    expect(single[0].length).toBeCloseTo(7.2, 6);
-    expect(single[0].angleDeg).toBeCloseTo(345, 6);
+    // `speed` 0,8 — корзина «<1,15»: у дикого типа и медленнее жгутиков нет (D283), узел остаётся пустым.
+    const none = buildPathogenView(genome({ speed: 800, path_preference: -1000 }), pal, 0);
+    expect(flagella(node(none, 'appendages'))).toHaveLength(0);
 
-    // Ряд ART §4.1 «<0,9: 1 жгутик · 0,9–1,2: 2 · 1,2–1,6: 3 · ≥1,6: 4» — ВСЕ четыре корзины, а не
-    // два конца. Одна корзина на тест не наблюдает ни таблицу, ни формулу числа: `min(q + 1, 3)`
-    // ломает только верхнюю корзину, `q === 1 ? 1 : q + 1` — только вторую, и обе подсадки живут,
-    // пока середина ряда не проверена. `speed` не заперт (гены 0–7 мутируют, §7.7) и по D95 доходит
-    // до 2,0, то есть до верхней корзины: это главный канал существа на поле.
-    //
-    // Значения взяты НИЖНИМИ границами отрезков ART, поэтому сдвиг самой границы виден тоже, а
-    // длина `6 + 6·(v − 0,6)` считается на каждой из них: перестановка ряда длин или правка
-    // множителя красит ту же таблицу. Углы — равномерный развод по ободу при нулевом наклоне.
+    // Ряд D283 «<1,15: 0 · 1,15–1,4: 2 · 1,4–1,6: 3 · ≥1,6: 4» — ВСЕ четыре корзины, а не два
+    // конца: одна корзина на тест не наблюдает ни таблицу, ни формулу числа. Значения взяты НИЖНИМИ
+    // границами отрезков, поэтому сдвиг самой границы виден тоже, а длина `7,2 + 7,2·(v − 0,6)`
+    // считается на каждой из них. Углы — равномерный развод по ободу при нулевом наклоне.
     const bySpeed: { name: string; speed: number; length: number; angles: number[] }[] = [
-      { name: '«<0,9»: 1 жгутик, длина 6', speed: 600, length: 6, angles: [0] },
-      { name: '«0,9–1,2»: 2 жгутика, длина 7,8', speed: 900, length: 7.8, angles: [0, 180] },
-      { name: '«1,2–1,6»: 3 жгутика, длина 9,6', speed: 1200, length: 9.6, angles: [0, 120, 240] },
-      { name: '«≥1,6»: 4 жгутика, длина 12', speed: 1600, length: 12, angles: [0, 90, 180, 270] },
+      { name: '«<1,15»: без жгутиков', speed: 600, length: 0, angles: [] },
+      { name: '«1,15–1,4»: 2 жгутика, длина 11,16', speed: 1150, length: 11.16, angles: [0, 180] },
+      { name: '«1,4–1,6»: 3 жгутика, длина 12,96', speed: 1400, length: 12.96, angles: [0, 120, 240] },
+      { name: '«≥1,6»: 4 жгутика, длина 14,4', speed: 1600, length: 14.4, angles: [0, 90, 180, 270] },
     ];
     for (const row of bySpeed) {
       const grown = flagella(node(buildPathogenView(genome({ speed: row.speed }), pal, 0), 'appendages'));
@@ -591,8 +582,7 @@ describe('T-0.5.3 · спрайт патогена', () => {
     }
 
     // Нижняя граница отрезка `speed` — не литерал теста, а `gene:speed.min` контента: то же число
-    // стоит константой формулы ART §4.1 `6 + 6·(v − 0,6)`, и разъехаться молча они не должны.
-    // Сдвиг `min` в балансе обязан красить строку выше, а не менять длину жгутиков всей популяции.
+    // стоит константой формулы ART §4.1 `7,2 + 7,2·(v − 0,6)`, и разъехаться молча они не должны.
     expect(
       toStorage(content.genes[GENE.speed].min, content.genes[GENE.speed].scale),
       'нижняя граница `speed` контента — та же, от которой ART отсчитывает длину',
@@ -600,21 +590,21 @@ describe('T-0.5.3 · спрайт патогена', () => {
 
     // Отростки живут на ЭКЗЕМПЛЯРЕ, а не в общем контексте: у пары геномов одной корзины ключ и
     // запечённое тело совпадают, а длина жгутика берётся из сырого гена и остаётся разной.
-    const slow = buildPathogenView(genome({ speed: 1000 }), pal, 0);
-    const fast = buildPathogenView(genome({ speed: 1100 }), pal, 0);
+    const slow = buildPathogenView(genome({ speed: 1200 }), pal, 0);
+    const fast = buildPathogenView(genome({ speed: 1300 }), pal, 0);
     expect(slow.key).toBe(fast.key);
     expect(node(slow, 'body').context).toBe(node(fast, 'body').context);
-    expect(flagella(node(slow, 'appendages'))[0].length).toBeCloseTo(8.4, 6);
-    expect(flagella(node(fast, 'appendages'))[0].length).toBeCloseTo(9, 6);
+    expect(flagella(node(slow, 'appendages'))[0].length).toBeCloseTo(11.52, 6);
+    expect(flagella(node(fast, 'appendages'))[0].length).toBeCloseTo(12.24, 6);
 
     // Длина и толщина отростка записаны ART при `size = 1,0` и масштабируются вместе с телом: при
-    // `size` 2,0 радиус 20 px, длина 10,2 · 2 = 20,4 px, линия 2 px. Без этого множителя жгутики
+    // `size` 2,0 радиус 20 px, длина 12,24 · 2 = 24,48 px, линия 2 px. Без этого множителя жгутики
     // остались бы прежними и у крупного существа начали бы визуально пропадать.
     const big = flagella(node(buildPathogenView(genome({ size: 2000, speed: 1300 }), pal, 0), 'appendages'));
-    expect(big).toHaveLength(3);
-    for (const [i, expected] of [0, 120, 240].entries()) {
+    expect(big).toHaveLength(2);
+    for (const [i, expected] of [0, 180].entries()) {
       expect(big[i].baseRadius, 'жгутик растёт от обода тела r = 20').toBeCloseTo(20, 6);
-      expect(big[i].length, 'длина масштабируется вместе с телом').toBeCloseTo(20.4, 6);
+      expect(big[i].length, 'длина масштабируется вместе с телом').toBeCloseTo(24.48, 6);
       expect(big[i].width, 'толщина линии масштабируется вместе с телом').toBe(2);
       expect(big[i].angleDeg, 'наклон 15°·v от местного нуля').toBeCloseTo(expected, 6);
     }

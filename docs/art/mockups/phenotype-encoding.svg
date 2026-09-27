@@ -19,28 +19,24 @@
 <symbol id="drop" viewBox="-7 -8 14 16" overflow="visible"><path d="M0,-7.5 C3.5,-3 6,0.5 6,3 A6,6 0 1,1 -6,3 C-6,0.5 -3.5,-3 0,-7.5 Z" fill="#7B3FBF"/></symbol>
 <g id="ghost"><circle r="15.5" fill="#D9532B" fill-opacity="0.12" stroke="#D9532B" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3"/><circle r="6" fill="#D9532B" fill-opacity="0.35"/></g>
 <g id="icon-burrow"><circle r="12" fill="#1E2430" stroke="#F7F4EE" stroke-width="2"/><line x1="0" y1="-6.5" x2="0" y2="4" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/><polyline points="-4.5,0 0,4.5 4.5,0" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><line x1="-5.5" y1="7.5" x2="5.5" y2="7.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/></g>
-<path id="flag50" d="M0,0 C-6,-7.5 -7.5,-14 0,-21.5 S7,-35.5 0,-43" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
-<path id="flag60" d="M0,0 C-6,-8.5 -7.5,-17 0,-25.5 S7,-43 0,-51.5" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
-<path id="flag80" d="M0,0 C-6,-11.5 -7.5,-22.5 0,-34.5 S7,-57 0,-68.5" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round"/>
-<rect id="trail-seg" x="-7.5" y="-11" width="15" height="22" rx="5" fill="#D9532B"/>
 <path id="quatrefoil" d="M52.5,0 A37.5,37.5 0 0 1 0,52.5 A37.5,37.5 0 0 1 -52.5,0 A37.5,37.5 0 0 1 0,-52.5 A37.5,37.5 0 0 1 52.5,0 Z"/>
 <circle id="badge" r="8.5" class="badge"/>
 </defs>
 <rect width="1280" height="720" fill="#F7F4EE"/>
 <g id="header">
 <text x="24" y="30" class="h" font-size="22">Как читаются гены: один патоген, четыре генома</text>
-<text x="24" y="50" class="t mu" font-size="12">Одна схема слоёв: тело → оболочка (кольцо) → паттерн → отростки → сердцевина → иконка поведения → шлейф · стиль infographic · масштаб 6× (r = 60 px при size 1,0)</text>
+<text x="24" y="50" class="t mu" font-size="12">Одна схема слоёв: тело → оболочка (кольцо) → паттерн → жгутики → пятно живучести → иконка поведения · форма и пятно — по D283 и D284 · стиль infographic · масштаб 6× (r = 60 px при size 1,0)</text>
 <text x="1256" y="30" text-anchor="end" class="m mu" font-size="11">docs/art/mockups/phenotype-encoding.svg · ANTIGEN_ART.md §4</text>
 </g>
 <g id="arrows">
 <line x1="312" y1="84" x2="312" y2="482" stroke="#E4DCCB" stroke-width="1"/>
 <circle cx="312" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
 <polyline points="309,305 315,310 309,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="312" y="70" text-anchor="middle" class="s acc" font-size="11.5">+сектор рёбер, +жгутик, +шлейф</text>
+<text x="312" y="70" text-anchor="middle" class="s acc" font-size="11.5">вытянутое тело, 3 жгутика, +сектор рёбер</text>
 <line x1="608" y1="84" x2="608" y2="482" stroke="#E4DCCB" stroke-width="1"/>
 <circle cx="608" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
 <polyline points="605,305 611,310 605,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="608" y="70" text-anchor="middle" class="s acc" font-size="11.5">+кольцо, +сектор шестиугольников</text>
+<text x="608" y="70" text-anchor="middle" class="s acc" font-size="11.5">круг, +кольцо, +шестиугольники, пятно больше</text>
 <line x1="904" y1="84" x2="904" y2="482" stroke="#E4DCCB" stroke-width="1"/>
 <circle cx="904" cy="310" r="11" fill="#FFFFFF" stroke="#B9AE9B" stroke-width="1.5"/>
 <polyline points="901,305 907,310 901,315" fill="none" stroke="#159A8E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -57,50 +53,38 @@
 <g id="pA-pattern">
 </g>
 <g id="pA-appendages">
-<use href="#flag60" transform="translate(-61.5,15.5) rotate(256)"/>
-<use href="#flag60" transform="translate(-61.5,-15.5) rotate(284)"/>
 </g>
 <g id="pA-nucleus">
-<circle r="27" fill="#C2461F"/>
-<circle r="8.5" fill="#6E2410"/>
+<path d="M9.7,7.6 Q8.7,12.6 6,16.2 Q3.3,19.8 2.1,23.9 Q1,28 -2.3,32.2 Q-5.5,36.3 -11.1,37.9 Q-16.8,39.5 -22.9,38.7 Q-28.9,37.9 -33.1,34.1 Q-37.4,30.4 -38.4,25.5 Q-39.5,20.7 -40.6,16.6 Q-41.8,12.6 -42.1,8 Q-42.3,3.4 -39.1,-0.2 Q-35.8,-3.8 -31.4,-6.4 Q-27.1,-8.9 -22,-10.9 Q-16.8,-12.9 -11.1,-12.1 Q-5.4,-11.3 -0.5,-8.5 Q4.3,-5.8 7.5,-1.5 Q10.8,2.7 9.7,7.6 Z" fill="#6E2410"/>
 </g>
 </g>
-<g id="pB" transform="translate(474,200)">
-<g id="pB-trail">
-<use href="#trail-seg" transform="translate(-76,0) scale(1,1)" opacity="0.35"/>
-<use href="#trail-seg" transform="translate(-91.5,0) scale(1,1)" opacity="0.2"/>
-<use href="#trail-seg" transform="translate(-107.5,0) scale(1,1)" opacity="0.1"/>
-</g>
-<g id="pB-body">
-<circle r="60" fill="#D9532B"/>
+<g id="pB" transform="translate(492,200)">
+<g id="pB-appendages">
+<path d="M-67.4,-14.1 Q-73.1,-15.2 -76,-15.7 Q-78.9,-16.2 -81.8,-16.5 Q-84.8,-16.7 -87.7,-16.6 Q-90.7,-16.5 -93.7,-16.3 Q-96.7,-16.1 -99.6,-16.1 Q-102.6,-16.2 -105.4,-16.9 Q-108.3,-17.6 -111.1,-19.1 Q-113.8,-20.6 -116.5,-22.5 Q-119.2,-24.4 -121.9,-26.1 Q-124.6,-27.7 -127.5,-28.5 Q-130.4,-29.2 -133.4,-28.5 Q-136.5,-27.8 -139.7,-26 Q-142.9,-24.1 -146.2,-21.9 L-149.5,-19.7" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M-83.1,0 Q-89,-0.3 -91.9,-0.3 Q-94.8,-0.4 -97.8,-0.2 Q-100.7,0.1 -103.6,0.6 Q-106.6,1.1 -109.5,1.7 Q-112.4,2.3 -115.4,2.5 Q-118.3,2.7 -121.2,2.2 Q-124.2,1.8 -127.1,0.6 Q-130,-0.6 -133,-2.1 Q-135.9,-3.5 -138.8,-4.6 Q-141.8,-5.7 -144.7,-5.7 Q-147.6,-5.7 -150.5,-4.3 Q-153.5,-3 -156.4,-0.6 Q-159.3,1.8 -162.3,4.3 L-165.2,6.8" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M-67.4,14.1 Q-73.2,14.7 -76.1,15.1 Q-79,15.4 -81.9,16.1 Q-84.7,16.8 -87.6,17.7 Q-90.4,18.7 -93.2,19.6 Q-96.1,20.5 -99,21 Q-101.8,21.5 -104.8,21.3 Q-107.8,21.1 -110.9,20.3 Q-114,19.4 -117.1,18.5 Q-120.2,17.5 -123.2,17 Q-126.2,16.6 -129.1,17.3 Q-131.9,18 -134.6,20 Q-137.3,22 -139.9,24.9 Q-142.4,27.7 -145,30.4 L-147.6,33.1" fill="none" stroke="#8F3418" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="5.6" y1="-47" x2="40" y2="-86" class="link"/>
+<use href="#ghost" transform="translate(40,-86)"/>
+<line x1="5.6" y1="58" x2="70" y2="84" class="link"/>
+<use href="#ghost" transform="translate(70,84)"/>
 </g>
 <g id="pB-shell">
-<circle r="63" fill="none" stroke="#8F3418" stroke-width="6"/>
+<path d="M85.9,1.4 Q86,0 85.9,-1.4 Q85.8,-2.9 85.5,-4.3 Q85.3,-5.7 84.8,-7.1 Q84.3,-8.5 83.7,-9.9 Q83.1,-11.3 82.2,-12.6 Q81.4,-13.9 80.4,-15.2 Q79.4,-16.5 78.3,-17.8 Q77.1,-19 75.8,-20.2 Q74.5,-21.4 73,-22.6 Q71.5,-23.8 69.9,-24.9 Q68.2,-26 66.4,-27.1 Q64.7,-28.2 62.7,-29.2 Q60.8,-30.2 58.8,-31.2 Q56.7,-32.2 54.5,-33.1 Q52.3,-34 50.1,-34.9 Q47.8,-35.8 45.4,-36.6 Q43,-37.4 40.5,-38.1 Q38,-38.8 35.5,-39.5 Q32.9,-40.1 30.3,-40.7 Q27.6,-41.3 24.9,-41.8 Q22.3,-42.3 19.5,-42.7 Q16.8,-43 14,-43.3 Q11.2,-43.6 8.4,-43.8 Q5.6,-44 2.8,-44 Q0,-44.1 -2.8,-44 Q-5.6,-44 -8.4,-43.8 Q-11.2,-43.6 -14,-43.3 Q-16.8,-43 -19.5,-42.5 Q-22.3,-42 -24.9,-41.5 Q-27.6,-40.9 -30.3,-40.1 Q-32.9,-39.4 -35.5,-38.6 Q-38,-37.7 -40.5,-36.8 Q-43,-35.8 -45.4,-34.7 Q-47.8,-33.6 -50.1,-32.5 Q-52.3,-31.3 -54.5,-30 Q-56.7,-28.8 -58.8,-27.4 Q-60.8,-26.1 -62.7,-24.7 Q-64.7,-23.4 -66.4,-22 Q-68.2,-20.6 -69.9,-19.1 Q-71.5,-17.7 -73,-16.3 Q-74.5,-15 -75.8,-13.6 Q-77.1,-12.3 -78.3,-11 Q-79.4,-9.7 -80.4,-8.5 Q-81.4,-7.3 -82.2,-6.2 Q-83.1,-5.1 -83.7,-4.2 Q-84.3,-3.3 -84.8,-2.5 Q-85.3,-1.7 -85.5,-1.1 Q-85.8,-0.6 -85.9,-0.3 Q-86,0 -85.9,0.3 Q-85.8,0.6 -85.5,1.1 Q-85.3,1.7 -84.8,2.5 Q-84.3,3.3 -83.7,4.2 Q-83.1,5.1 -82.2,6.2 Q-81.4,7.3 -80.4,8.5 Q-79.4,9.7 -78.3,11 Q-77.1,12.3 -75.8,13.6 Q-74.5,15 -73,16.3 Q-71.5,17.7 -69.9,19.1 Q-68.2,20.6 -66.4,22 Q-64.7,23.4 -62.7,24.7 Q-60.8,26.1 -58.8,27.4 Q-56.7,28.8 -54.5,30 Q-52.3,31.3 -50.1,32.5 Q-47.8,33.6 -45.4,34.7 Q-43,35.8 -40.5,36.8 Q-38,37.7 -35.5,38.6 Q-32.9,39.4 -30.3,40.1 Q-27.6,40.9 -24.9,41.5 Q-22.3,42 -19.5,42.5 Q-16.8,43 -14,43.3 Q-11.2,43.6 -8.4,43.8 Q-5.6,44 -2.8,44 Q0,44.1 2.8,44 Q5.6,44 8.4,43.8 Q11.2,43.6 14,43.3 Q16.8,43 19.5,42.7 Q22.3,42.3 24.9,41.8 Q27.6,41.3 30.3,40.7 Q32.9,40.1 35.5,39.5 Q38,38.8 40.5,38.1 Q43,37.4 45.4,36.6 Q47.8,35.8 50.1,34.9 Q52.3,34 54.5,33.1 Q56.7,32.2 58.8,31.2 Q60.8,30.2 62.7,29.2 Q64.7,28.2 66.4,27.1 Q68.2,26 69.9,24.9 Q71.5,23.8 73,22.6 Q74.5,21.4 75.8,20.2 Q77.1,19 78.3,17.8 Q79.4,16.5 80.4,15.2 Q81.4,13.9 82.2,12.6 Q83.1,11.3 83.7,9.9 Q84.3,8.5 84.8,7.1 Q85.3,5.7 85.5,4.3 Q85.8,2.9 85.9,1.4 Z" fill="none" stroke="#8F3418" stroke-width="12" stroke-linejoin="round"/>
+</g>
+<g id="pB-body">
+<path d="M85.9,1.4 Q86,0 85.9,-1.4 Q85.8,-2.9 85.5,-4.3 Q85.3,-5.7 84.8,-7.1 Q84.3,-8.5 83.7,-9.9 Q83.1,-11.3 82.2,-12.6 Q81.4,-13.9 80.4,-15.2 Q79.4,-16.5 78.3,-17.8 Q77.1,-19 75.8,-20.2 Q74.5,-21.4 73,-22.6 Q71.5,-23.8 69.9,-24.9 Q68.2,-26 66.4,-27.1 Q64.7,-28.2 62.7,-29.2 Q60.8,-30.2 58.8,-31.2 Q56.7,-32.2 54.5,-33.1 Q52.3,-34 50.1,-34.9 Q47.8,-35.8 45.4,-36.6 Q43,-37.4 40.5,-38.1 Q38,-38.8 35.5,-39.5 Q32.9,-40.1 30.3,-40.7 Q27.6,-41.3 24.9,-41.8 Q22.3,-42.3 19.5,-42.7 Q16.8,-43 14,-43.3 Q11.2,-43.6 8.4,-43.8 Q5.6,-44 2.8,-44 Q0,-44.1 -2.8,-44 Q-5.6,-44 -8.4,-43.8 Q-11.2,-43.6 -14,-43.3 Q-16.8,-43 -19.5,-42.5 Q-22.3,-42 -24.9,-41.5 Q-27.6,-40.9 -30.3,-40.1 Q-32.9,-39.4 -35.5,-38.6 Q-38,-37.7 -40.5,-36.8 Q-43,-35.8 -45.4,-34.7 Q-47.8,-33.6 -50.1,-32.5 Q-52.3,-31.3 -54.5,-30 Q-56.7,-28.8 -58.8,-27.4 Q-60.8,-26.1 -62.7,-24.7 Q-64.7,-23.4 -66.4,-22 Q-68.2,-20.6 -69.9,-19.1 Q-71.5,-17.7 -73,-16.3 Q-74.5,-15 -75.8,-13.6 Q-77.1,-12.3 -78.3,-11 Q-79.4,-9.7 -80.4,-8.5 Q-81.4,-7.3 -82.2,-6.2 Q-83.1,-5.1 -83.7,-4.2 Q-84.3,-3.3 -84.8,-2.5 Q-85.3,-1.7 -85.5,-1.1 Q-85.8,-0.6 -85.9,-0.3 Q-86,0 -85.9,0.3 Q-85.8,0.6 -85.5,1.1 Q-85.3,1.7 -84.8,2.5 Q-84.3,3.3 -83.7,4.2 Q-83.1,5.1 -82.2,6.2 Q-81.4,7.3 -80.4,8.5 Q-79.4,9.7 -78.3,11 Q-77.1,12.3 -75.8,13.6 Q-74.5,15 -73,16.3 Q-71.5,17.7 -69.9,19.1 Q-68.2,20.6 -66.4,22 Q-64.7,23.4 -62.7,24.7 Q-60.8,26.1 -58.8,27.4 Q-56.7,28.8 -54.5,30 Q-52.3,31.3 -50.1,32.5 Q-47.8,33.6 -45.4,34.7 Q-43,35.8 -40.5,36.8 Q-38,37.7 -35.5,38.6 Q-32.9,39.4 -30.3,40.1 Q-27.6,40.9 -24.9,41.5 Q-22.3,42 -19.5,42.5 Q-16.8,43 -14,43.3 Q-11.2,43.6 -8.4,43.8 Q-5.6,44 -2.8,44 Q0,44.1 2.8,44 Q5.6,44 8.4,43.8 Q11.2,43.6 14,43.3 Q16.8,43 19.5,42.7 Q22.3,42.3 24.9,41.8 Q27.6,41.3 30.3,40.7 Q32.9,40.1 35.5,39.5 Q38,38.8 40.5,38.1 Q43,37.4 45.4,36.6 Q47.8,35.8 50.1,34.9 Q52.3,34 54.5,33.1 Q56.7,32.2 58.8,31.2 Q60.8,30.2 62.7,29.2 Q64.7,28.2 66.4,27.1 Q68.2,26 69.9,24.9 Q71.5,23.8 73,22.6 Q74.5,21.4 75.8,20.2 Q77.1,19 78.3,17.8 Q79.4,16.5 80.4,15.2 Q81.4,13.9 82.2,12.6 Q83.1,11.3 83.7,9.9 Q84.3,8.5 84.8,7.1 Q85.3,5.7 85.5,4.3 Q85.8,2.9 85.9,1.4 Z" fill="#D9532B"/>
 </g>
 <g id="pB-pattern">
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(52.5,35) rotate(124)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(46.5,42) rotate(132)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(40.5,48.5) rotate(140)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(33.5,53.5) rotate(148)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(25.5,57.5) rotate(156)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(17.5,60.5) rotate(164)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(8.5,62.5) rotate(172)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(0,63) rotate(180)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(-8.5,62.5) rotate(188)"/>
-<use href="#rib" x="-5.5" y="-10.5" width="11" height="21" transform="translate(-17.5,60.5) rotate(196)"/>
-</g>
-<g id="pB-appendages">
-<use href="#flag80" transform="translate(-59,21.5) rotate(250)"/>
-<use href="#flag80" transform="translate(-63,0) rotate(270)"/>
-<use href="#flag80" transform="translate(-59,-21.5) rotate(290)"/>
-<line x1="51.5" y1="-42" x2="92.5" y2="-75.5" class="link"/>
-<use href="#ghost" transform="translate(92.5,-75.5)"/>
-<line x1="58.5" y1="31.5" x2="97.5" y2="53" class="link"/>
-<use href="#ghost" transform="translate(97.5,53)"/>
+<line x1="-13.1" y1="35.8" x2="-15.6" y2="56.7" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="-2.6" y1="36.5" x2="-3.1" y2="57.5" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="8" y1="36.3" x2="9.3" y2="57.3" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="18.5" y1="35.2" x2="21.4" y2="56" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="28.7" y1="33.4" x2="33.2" y2="53.9" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="40.7" y1="30.2" x2="47" y2="50.3" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
+<line x1="51.6" y1="26.2" x2="59.8" y2="45.6" stroke="#E39B1B" stroke-width="4" stroke-linecap="round"/>
 </g>
 <g id="pB-nucleus">
-<circle r="27" fill="#C2461F"/>
-<circle r="8.5" fill="#6E2410"/>
+<path d="M-9.4,6.1 Q-10.2,9.7 -12.2,12.3 Q-14.2,15 -15,18 Q-15.9,20.9 -18.3,24 Q-20.7,27 -25,28.2 Q-29.2,29.3 -33.8,28.7 Q-38.3,28.1 -41.4,25.4 Q-44.6,22.7 -45.4,19.1 Q-46.2,15.6 -47,12.7 Q-47.9,9.7 -48.1,6.4 Q-48.3,3 -45.9,0.4 Q-43.4,-2.3 -40.2,-4.1 Q-36.9,-5.9 -33.1,-7.4 Q-29.2,-8.8 -25,-8.3 Q-20.7,-7.7 -17.1,-5.7 Q-13.4,-3.6 -11,-0.6 Q-8.6,2.5 -9.4,6.1 Z" fill="#6E2410"/>
 </g>
 </g>
 <g id="pC" transform="translate(764,200)">
@@ -120,11 +104,9 @@
 <use href="#hex" x="80.5" y="-42.5" width="14" height="14"/>
 </g>
 <g id="pC-appendages">
-<use href="#flag50" transform="translate(-94.5,0) rotate(270)"/>
 </g>
 <g id="pC-nucleus">
-<circle r="50.5" fill="#AE330D"/>
-<circle r="11.5" fill="#6E2410"/>
+<path d="M41.4,-37.5 Q39.6,-29.3 35.2,-23.2 Q30.7,-17.2 28.7,-10.4 Q26.8,-3.6 21.4,3.4 Q16.1,10.4 6.6,13 Q-2.9,15.7 -13,14.3 Q-23,12.9 -30.1,6.7 Q-37.1,0.4 -38.9,-7.6 Q-40.7,-15.7 -42.6,-22.5 Q-44.5,-29.3 -44.9,-36.9 Q-45.4,-44.5 -39.9,-50.6 Q-34.4,-56.6 -27.2,-60.8 Q-20,-65 -11.4,-68.3 Q-2.9,-71.7 6.6,-70.4 Q16.2,-69.1 24.3,-64.4 Q32.3,-59.8 37.7,-52.8 Q43.1,-45.8 41.4,-37.5 Z" fill="#6E2410"/>
 </g>
 </g>
 <g id="pD" transform="translate(1030,200)">
@@ -137,16 +119,13 @@
 <g id="pD-pattern">
 </g>
 <g id="pD-appendages">
-<use href="#flag60" transform="translate(-54,13.5) rotate(256)"/>
-<use href="#flag60" transform="translate(-54,-13.5) rotate(284)"/>
 <line x1="58.5" y1="-5" x2="103" y2="-8.5" class="link"/>
 <use href="#ghost" transform="translate(103,-8.5)"/>
 <line x1="53.5" y1="24.5" x2="115.5" y2="53" class="link"/>
 <use href="#ghost" transform="translate(115.5,53)"/>
 </g>
 <g id="pD-nucleus">
-<circle r="27" fill="#C2461F"/>
-<circle r="8.5" fill="#6E2410"/>
+<path d="M9.7,7.6 Q8.7,12.6 6,16.2 Q3.3,19.8 2.1,23.9 Q1,28 -2.3,32.2 Q-5.5,36.3 -11.1,37.9 Q-16.8,39.5 -22.9,38.7 Q-28.9,37.9 -33.1,34.1 Q-37.4,30.4 -38.4,25.5 Q-39.5,20.7 -40.6,16.6 Q-41.8,12.6 -42.1,8 Q-42.3,3.4 -39.1,-0.2 Q-35.8,-3.8 -31.4,-6.4 Q-27.1,-8.9 -22,-10.9 Q-16.8,-12.9 -11.1,-12.1 Q-5.4,-11.3 -0.5,-8.5 Q4.3,-5.8 7.5,-1.5 Q10.8,2.7 9.7,7.6 Z" fill="#6E2410"/>
 </g>
 <g id="pD-icon"><use href="#icon-burrow" transform="translate(8.5,-79)"/></g>
 </g>
@@ -158,11 +137,11 @@
 <g transform="scale(0.42)" opacity="0.4">
 <use href="#quatrefoil" fill="#D9532B"/>
 <use href="#quatrefoil" fill="none" stroke="#8F3418" stroke-width="6" stroke-dasharray="12 8.5"/>
-<circle r="27" fill="#C2461F"/>
+<path d="M9.7,7.6 Q8.7,12.6 6,16.2 Q3.3,19.8 2.1,23.9 Q1,28 -2.3,32.2 Q-5.5,36.3 -11.1,37.9 Q-16.8,39.5 -22.9,38.7 Q-28.9,37.9 -33.1,34.1 Q-37.4,30.4 -38.4,25.5 Q-39.5,20.7 -40.6,16.6 Q-41.8,12.6 -42.1,8 Q-42.3,3.4 -39.1,-0.2 Q-35.8,-3.8 -31.4,-6.4 Q-27.1,-8.9 -22,-10.9 Q-16.8,-12.9 -11.1,-12.1 Q-5.4,-11.3 -0.5,-8.5 Q4.3,-5.8 7.5,-1.5 Q10.8,2.7 9.7,7.6 Z" fill="#6E2410"/>
 </g></g>
 <text x="1154" y="131" text-anchor="middle" class="t mu" font-size="11">под тканью: пунктир, alpha 0,4</text>
 </g>
-<text x="567" y="99" text-anchor="middle" class="t mu" font-size="11">связи: 1 с после спавна</text>
+<text x="532" y="92" text-anchor="middle" class="t mu" font-size="11">связи: 1 с после спавна</text>
 <text x="1146" y="290" text-anchor="middle" class="t mu" font-size="11">связи роя (≤3 соседа)</text>
 <g id="columns">
 <g id="col-A">
@@ -171,54 +150,59 @@
 <line x1="256" y1="112" x2="207" y2="158" class="lead"/>
 <circle cx="207" cy="158" r="2.5" fill="#1E2430"/>
 <use href="#badge" x="256" y="112"/><text x="256" y="116" class="bt">1</text>
-<line x1="260" y1="264" x2="179.5" y2="212" class="lead"/>
-<circle cx="179.5" cy="212" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="260" y="264"/><text x="260" y="268" class="bt">2</text>
+<line x1="80" y1="292" x2="147.2" y2="212.6" class="lead"/>
+<circle cx="147.2" cy="212.6" r="2.5" fill="#FFFFFF"/>
+<use href="#badge" x="80" y="292"/><text x="80" y="296" class="bt">2</text>
 <line x1="224" y1="308" x2="167.5" y2="263.5" class="lead"/>
 <circle cx="167.5" cy="263.5" r="2.5" fill="#1E2430"/>
 <use href="#badge" x="224" y="308"/><text x="224" y="312" class="bt">3</text>
 <line x1="94" y1="108" x2="119.5" y2="159" class="lead"/>
 <circle cx="119.5" cy="159" r="2.5" fill="#1E2430"/>
 <use href="#badge" x="94" y="108"/><text x="94" y="112" class="bt">4</text>
-<line x1="69" y1="270" x2="74" y2="219" class="lead"/>
-<circle cx="74" cy="219" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="69" y="270"/><text x="69" y="274" class="bt">5</text>
+<line x1="48" y1="200" x2="101" y2="200" class="lead"/>
+<circle cx="101" cy="200" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="48" y="200"/><text x="48" y="204" class="bt">5</text>
 <use href="#badge" x="33" y="370"/><text x="33" y="374" class="bt">1</text>
 <text x="48" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">size</tspan> = 1,0 → тело r 60 px (10 px × 6)</text>
 <use href="#badge" x="33" y="387"/><text x="33" y="391" class="bt">2</text>
-<text x="48" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 1,0 → внутренний диск 0,45 r</text>
+<text x="48" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 1,0 → пятно 0,42 r, к заднему краю</text>
 <use href="#badge" x="33" y="404"/><text x="33" y="408" class="bt">3</text>
 <text x="48" y="408" class="t" font-size="11.5"><tspan class="m" font-size="11">armor_shell</tspan> = 0 → базовое кольцо 1 px</text>
 <use href="#badge" x="33" y="421"/><text x="33" y="425" class="bt">4</text>
 <text x="48" y="425" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_*</tspan> = 0 → три сектора кольца пусты</text>
 <use href="#badge" x="33" y="438"/><text x="33" y="442" class="bt">5</text>
-<text x="48" y="442" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,0 → 2 жгутика, без шлейфа</text>
+<text x="48" y="442" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,0 → круг, жгутиков нет</text>
 <use href="#badge" x="33" y="455"/><text x="33" y="459" class="bt">6</text>
 <text x="48" y="459" class="t" font-size="11.5"><tspan class="m" font-size="11">group_size</tspan> = 2 → на теле ничего · с волны 1</text>
 </g>
 <g id="col-B">
 <text x="320" y="338" class="h" font-size="14">B · Огнестойкие бегуны</text>
 <text x="320" y="354" class="m mu" font-size="11">runner_fireproof</text>
-<line x1="396" y1="104" x2="373" y2="196.5" class="lead"/>
-<circle cx="373" cy="196.5" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="396" y="104"/><text x="396" y="108" class="bt">1</text>
-<line x1="544" y1="308" x2="496.5" y2="262" class="lead"/>
-<circle cx="496.5" cy="262" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="544" y="308"/><text x="544" y="312" class="bt">2</text>
-<line x1="470" y1="100" x2="535.5" y2="150" class="lead"/>
-<circle cx="535.5" cy="150" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="470" y="100"/><text x="470" y="104" class="bt">3</text>
+<line x1="352" y1="104" x2="378.2" y2="179.4" class="lead"/>
+<circle cx="378.2" cy="179.4" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="352" y="104"/><text x="352" y="108" class="bt">1</text>
+<line x1="520" y1="305" x2="511.9" y2="245.6" class="lead"/>
+<circle cx="511.9" cy="245.6" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="520" y="305"/><text x="520" y="309" class="bt">2</text>
+<line x1="430" y1="104" x2="514.8" y2="133.5" class="lead"/>
+<circle cx="514.8" cy="133.5" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="430" y="104"/><text x="430" y="108" class="bt">3</text>
+<line x1="380" y1="300" x2="462.8" y2="209.7" class="lead"/>
+<circle cx="462.8" cy="209.7" r="2.5" fill="#FFFFFF"/>
+<use href="#badge" x="380" y="300"/><text x="380" y="304" class="bt">4</text>
 <use href="#badge" x="329" y="370"/><text x="329" y="374" class="bt">1</text>
-<text x="344" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,5 → 3 жгутика длиннее, шлейф 8 px</text>
-<use href="#badge" x="329" y="387"/><text x="329" y="391" class="bt">2</text>
-<text x="344" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_oxidative</tspan> = 0,5 → сектор 120–240°</text>
-<text x="344" y="404" class="t" font-size="11.5">заполнен на 2/3: янтарные рёбра</text>
-<use href="#badge" x="329" y="417"/><text x="329" y="421" class="bt">3</text>
-<text x="344" y="421" class="t" font-size="11.5"><tspan class="m" font-size="11">group_size</tspan> = 4 → связи 1 с после спавна</text>
-<use href="#badge" x="329" y="434"/><text x="329" y="438" class="bt">4</text>
-<text x="344" y="438" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan>, size, кольцо — как у дикого типа</text>
-<use href="#badge" x="329" y="451"/><text x="329" y="455" class="bt">5</text>
-<text x="344" y="455" class="t" font-size="11.5">Σ отклонений 1,27 → достижимо с волны 4</text>
+<text x="344" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 1,5 → тело вытянуто, k 1,95</text>
+<text x="344" y="387" class="t" font-size="11.5">(площадь — как у круга r); 3 жгутика</text>
+<text x="344" y="400" class="t" font-size="11.5">сзади по 13,7 px (×6 = 82,1), шлейфа нет</text>
+<use href="#badge" x="329" y="413"/><text x="329" y="417" class="bt">2</text>
+<text x="344" y="417" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_oxidative</tspan> = 0,5 → сектор 120–240°</text>
+<text x="344" y="430" class="t" font-size="11.5">по часам тела на 2/3: янтарные рёбра</text>
+<use href="#badge" x="329" y="443"/><text x="329" y="447" class="bt">3</text>
+<text x="344" y="447" class="t" font-size="11.5"><tspan class="m" font-size="11">group_size</tspan> = 4 → связи 1 с после спавна</text>
+<use href="#badge" x="329" y="460"/><text x="329" y="464" class="bt">4</text>
+<text x="344" y="464" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 1,0 → пятно 0,42 полуширины, к хвосту</text>
+<use href="#badge" x="329" y="477"/><text x="329" y="481" class="bt">5</text>
+<text x="344" y="481" class="t" font-size="11.5">Σ отклонений 1,27 → достижимо с волны 4</text>
 </g>
 <g id="col-C">
 <text x="616" y="338" class="h" font-size="14">C · Панцирные</text>
@@ -229,27 +213,27 @@
 <line x1="639" y1="300" x2="687" y2="254" class="lead"/>
 <circle cx="687" cy="254" r="2.5" fill="#1E2430"/>
 <use href="#badge" x="639" y="300"/><text x="639" y="304" class="bt">2</text>
-<line x1="646" y1="108" x2="742.5" y2="178.5" class="lead"/>
-<circle cx="742.5" cy="178.5" r="2.5" fill="#1E2430"/>
+<line x1="646" y1="108" x2="761.1" y2="170.7" class="lead"/>
+<circle cx="761.1" cy="170.7" r="2.5" fill="#FFFFFF"/>
 <use href="#badge" x="646" y="108"/><text x="646" y="112" class="bt">3</text>
 <line x1="886" y1="118" x2="836" y2="139" class="lead"/>
 <circle cx="836" cy="139" r="2.5" fill="#1E2430"/>
 <use href="#badge" x="886" y="118"/><text x="886" y="122" class="bt">4</text>
-<line x1="639" y1="150" x2="657" y2="196.5" class="lead"/>
-<circle cx="657" cy="196.5" r="2.5" fill="#1E2430"/>
-<use href="#badge" x="639" y="150"/><text x="639" y="154" class="bt">5</text>
+<line x1="636" y1="200" x2="670" y2="200" class="lead"/>
+<circle cx="670" cy="200" r="2.5" fill="#1E2430"/>
+<use href="#badge" x="636" y="200"/><text x="636" y="204" class="bt">5</text>
 <use href="#badge" x="625" y="370"/><text x="625" y="374" class="bt">1</text>
 <text x="640" y="374" class="t" font-size="11.5"><tspan class="m" font-size="11">size</tspan> = 1,4 → тело r 84 px (не чемпион: &lt; 1,6)</text>
 <use href="#badge" x="625" y="387"/><text x="625" y="391" class="bt">2</text>
 <text x="640" y="391" class="t" font-size="11.5"><tspan class="m" font-size="11">armor_shell</tspan> = 18 → кольцо 3,5 px</text>
-<text x="640" y="404" class="t" font-size="11.5">(корзина 10–19 толщины кольца)</text>
-<use href="#badge" x="625" y="417"/><text x="625" y="421" class="bt">3</text>
-<text x="640" y="421" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 2,2 → диск 0,60 r, насыщеннее +20 %</text>
+<use href="#badge" x="625" y="404"/><text x="625" y="408" class="bt">3</text>
+<text x="640" y="408" class="t" font-size="11.5"><tspan class="m" font-size="11">hp</tspan> = 2,2 → пятно 0,66 r, но у кольца 3,5 px —</text>
+<text x="640" y="421" class="t" font-size="11.5">не больше ½ внутреннего радиуса</text>
 <use href="#badge" x="625" y="434"/><text x="625" y="438" class="bt">4</text>
 <text x="640" y="438" class="t" font-size="11.5"><tspan class="m" font-size="11">resist_kinetic</tspan> = 0,45 → сектор 0–120°</text>
 <text x="640" y="451" class="t" font-size="11.5">заполнен на 2/3: стальные шестиугольники</text>
 <use href="#badge" x="625" y="464"/><text x="625" y="468" class="bt">5</text>
-<text x="640" y="468" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 0,8 → 1 короткий жгутик, без шлейфа</text>
+<text x="640" y="468" class="t" font-size="11.5"><tspan class="m" font-size="11">speed</tspan> = 0,8 → круг: замедление не видно</text>
 <use href="#badge" x="625" y="481"/><text x="625" y="485" class="bt">6</text>
 <text x="640" y="485" class="t" font-size="11.5">Σ 1,95; hp × size = 3,08 ≤ 6 → с волны 7</text>
 </g>
@@ -301,7 +285,7 @@
 <text x="400" y="570" text-anchor="end" class="t mu" font-size="11">форма</text>
 <text x="434" y="570" text-anchor="end" class="m" font-size="11">1</text>
 <text x="40" y="586" class="m" font-size="11">hp</text>
-<text x="158" y="586" class="t" font-size="11.5">радиус диска 0,30–0,75 r</text>
+<text x="158" y="586" class="t" font-size="11.5">пятно 0,30–0,80 r, смещено</text>
 <text x="400" y="586" text-anchor="end" class="t mu" font-size="11">форма</text>
 <text x="434" y="586" text-anchor="end" class="m" font-size="11">2</text>
 <text x="40" y="602" class="m" font-size="11">resist_kinetic</text>
@@ -340,8 +324,8 @@
 <text x="808" y="586" text-anchor="end" class="t mu" font-size="11">цвет</text>
 <text x="842" y="586" text-anchor="end" class="m" font-size="11">3</text>
 <text x="448" y="602" class="m" font-size="11">speed</text>
-<text x="566" y="602" class="t" font-size="11.5">жгутики 1–4, шлейф 0–16 px</text>
-<text x="808" y="602" text-anchor="end" class="t mu" font-size="11">движение</text>
+<text x="566" y="602" class="t" font-size="11.5">вытянутость, жгутики 0 / 2 / 3 / 4</text>
+<text x="808" y="602" text-anchor="end" class="t mu" font-size="11">форма</text>
 <text x="842" y="602" text-anchor="end" class="m" font-size="11">4</text>
 <text x="448" y="618" class="m" font-size="11">path_preference</text>
 <text x="566" y="618" class="t" font-size="11.5">наклон жгутиков 15°·v</text>

@@ -144,6 +144,16 @@ function number_(name: string, value: number): string {
 }
 
 /**
+ * Голое число в записи языка — цена в строке магазина, где имя и цена стоят в разных ячейках (D288).
+ * Слов здесь нет, поэтому и ключа нет: запись та же, что `t()` даёт числовому плейсхолдеру.
+ *
+ * @param value число
+ */
+export function formatNumber(value: number): string {
+  return number_('', value);
+}
+
+/**
  * Имя сущности в форме, которой требует шаблон (D247, D239).
  *
  * @param key ключ шаблона

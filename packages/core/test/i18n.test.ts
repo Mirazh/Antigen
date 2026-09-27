@@ -79,10 +79,9 @@ const COUNTER_NAME_PREFIX = 'counter_name';
  *   `{route_name}`, у `choke_pause` — текст без единого плейсхолдера. Вторая запись стоит списком
  *   явно, хотя совпадает с умолчанием: ключ назван карточкой, и молчание о нём читалось бы как
  *   «про него забыли».
- * - `ui.panel.selected` и `ui.shop.item` — две строки панели строительства, которые несут
- *   подстановку (D252, T-0.5.7): «ВЫБРАНО: {tower_name} ({x},{y})» и «{tower_name} {price}»
- *   вайрфрейма §14.2. Их наполняет панель, а не `buildParams`, и `{tower_name}` в них печатается
- *   именительным — форма, не названная таблицей D247.
+ * - `ui.shop.item` — строка магазина с подстановкой (D252, T-0.5.7): «{tower_name} {price}»
+ *   вайрфрейма §14.2. `{tower_name}` в ней печатается именительным — форма, не названная таблицей
+ *   D247. «ВЫБРАНО: …» ушло вместе со старой панелью (D288).
  * - `ui.hud.atp`, `ui.hud.wave`, `ui.hud.generation`, `ui.hud.core` и `ui.hud.seed` — верхняя
  *   полоса HUD (D252, T-0.6.5): «АТФ 118», «Волна 7/20», «Поколение 7», «Ядро 1000» и сид
  *   «#3A7F19C2». Значение стоит В САМОЙ подписи, поэтому у них шаблон, а не голое слово: §14.6
@@ -101,7 +100,6 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'card.counter.two': ['counter_name', 'price', 'counter_name_2'],
   'behavior.path_preference.hint': ['route_name'],
   'behavior.choke_pause.hint': [],
-  'ui.panel.selected': ['tower_name', 'x', 'y'],
   'ui.shop.item': ['tower_name', 'price'],
   'ui.hud.atp': ['atp'],
   'ui.hud.wave': ['wave', 'waves'],
@@ -110,6 +108,41 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'ui.hud.seed': ['seed'],
   'ui.hud.defeat': ['wave', 'waves'],
   'ui.hud.victory': ['waves'],
+  // Строки интерфейса D288 с подстановкой (§14.2, таблица строк вайрфреймов): их наполняет интерфейс
+  // забега из снимка, стора и контента; имена сущностей — id с префиксом, печатаются именительным.
+  'ui.hud.value.atp': ['atp'],
+  'ui.hud.value.core': ['hp'],
+  'ui.hud.value.core_max': ['max'],
+  'ui.hud.value.wave': ['wave', 'waves'],
+  'ui.hud.value.time': ['minutes', 'seconds'],
+  'ui.hud.core_aria': ['hp', 'max'],
+  'ui.panel.threats': ['gen'],
+  'ui.card.count.in_wave': ['n'],
+  'ui.card.count.on_field': ['n'],
+  'ui.card.find_aria': ['niche_name'],
+  'ui.card.change.pp': ['gene_name', 'delta_signed'],
+  'ui.card.change.plain': ['gene_name', 'delta_signed'],
+  'ui.card.change.gen': ['gen'],
+  'ui.card.more_aria': ['niche_name'],
+  'ui.card.show_aria': ['tower_name'],
+  'ui.detail.title': ['niche_name'],
+  'ui.detail.tower_title': ['tower_name', 'price'],
+  'ui.detail.tower_type': ['damage_name', 'range'],
+  'ui.shop.item_title': ['tower_name', 'role', 'price'],
+  'ui.hud.progress_aria': ['wave'],
+  'ui.button.speed': ['k'],
+  'ui.button.speed_aria': ['k'],
+  'ui.status.creature': ['niche_name'],
+  'ui.status.placing': ['tower_name'],
+  'ui.status.tower': ['tower_name'],
+  'ui.status.detail': ['niche_name'],
+  'ui.status.card': ['niche_name'],
+  'ui.creature.carrier': ['niche_name'],
+  'ui.creature.carrier_sub': ['gen'],
+  'ui.creature.other_sub': ['gen'],
+  'ui.creature.gene.pct': ['gene_name', 'value'],
+  'ui.creature.gene.plain': ['gene_name', 'value'],
+  'ui.creature.gene.sec': ['gene_name', 'value'],
 };
 
 /** Ключ строки шаблона по его id из `TEMPLATE_IDS`. */

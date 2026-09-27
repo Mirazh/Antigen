@@ -31,12 +31,15 @@ import { describe, expect, it } from 'vitest';
 
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
+import paletteStainJson from '@antigen/content/data/palette-stain.json';
 import paletteJson from '@antigen/content/data/palette.json';
+import presentationJson from '@antigen/content/data/presentation.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import biomeSchema from '@antigen/content/schema/biome.schema.json';
 import geneSchema from '@antigen/content/schema/gene.schema.json';
 import paletteSchema from '@antigen/content/schema/palette.schema.json';
+import presentationSchema from '@antigen/content/schema/presentation.schema.json';
 import towerSchema from '@antigen/content/schema/tower.schema.json';
 import tuningSchema from '@antigen/content/schema/tuning.schema.json';
 
@@ -132,6 +135,17 @@ const tuning = tuningJson as unknown as {
 const palette = paletteJson as unknown as Record<string, unknown> & { derived: Record<string, unknown> };
 
 /**
+ * Палитра живого поля «Препарат» (D281, D282): те же одиннадцать ролей D139 против той же схемы, плюс объект
+ * `living` — тона ткани, крови, органа и микроба, которых среди ролей нет.
+ */
+const paletteStain = paletteStainJson as unknown as Record<string, unknown> & { derived: Record<string, unknown> };
+
+/** Числа представления вне `contentHash` (D286, D159): пороги состояний органа-ядра. */
+const presentation = presentationJson as unknown as {
+  coreStates: { damagedBelowPermille: number; criticalAtOrBelowPermille: number };
+};
+
+/**
  * Одиннадцать ролей D139 в порядке таблицы ART §2.1. Список выписан здесь, а не взят из ключей
  * файла: сверять файл с ним же самим бессмысленно, а роль, удалённая из `palette.json`, обязана
  * ронять этот тест.
@@ -202,26 +216,44 @@ it('каждый файл data проходит свою схему', () => {
   expect(tuning.run.coreHpRestore).toBe(true);
   expect(tuning.run.leakDamageDivisor).toBe(1);
 
-  // `palette.json` — тоже файл-объект (см. комментарий у константы `palette`). Ветка дописана
-  // T-0.5.2: список `validators` выше обходит агрегаты `{ id: запись }`, а палитра — не агрегат.
+  // Палитры — файлы-объекты (см. комментарий у константы `palette`). Ветка дописана T-0.5.2: список
+  // `validators` выше обходит агрегаты `{ id: запись }`, а палитра — не агрегат. Палитр две: эталон
+  // `infographic` и живое поле «Препарат» (D281); обе идут против одной схемы.
   const validatePalette = ajv.compile(paletteSchema);
-  const paletteOk = validatePalette(palette);
-  expect(
-    paletteOk,
-    `palette.json:\n${paletteOk ? '' : ajv.errorsText(validatePalette.errors, { separator: '\n' })}`,
-  ).toBe(true);
-  // D139: ролей ровно одиннадцать, ни одной сверх. Схема ловит и лишнюю роль
-  // (`additionalProperties: false`), и потерянную (`required`), — здесь то же сказано поимённо,
-  // чтобы отчёт называл виновную роль, а не «файл не прошёл схему».
-  for (const role of PALETTE_ROLES) {
-    expect(palette[role], `palette.json: нет роли «${role}» (D139)`).toBeTypeOf('string');
+  for (const [name, file] of [
+    ['palette.json', palette],
+    ['palette-stain.json', paletteStain],
+  ] as const) {
+    const ok = validatePalette(file);
+    expect(ok, `${name}:\n${ok ? '' : ajv.errorsText(validatePalette.errors, { separator: '\n' })}`).toBe(true);
+    // D139: одиннадцать ролей. Схема ловит и лишнюю роль (`additionalProperties: false`), и
+    // потерянную (`required`), — здесь то же сказано поимённо, чтобы отчёт называл виновную роль, а не
+    // «файл не прошёл схему».
+    for (const role of PALETTE_ROLES) {
+      expect(file[role], `${name}: нет роли «${role}» (D139)`).toBeTypeOf('string');
+    }
+    // Производный тон стенки обязателен (ART §2.1): он есть у всех направлений, и барьеры красятся им
+    // же. `panel` необязателен, и у `infographic` его нет. Тона интерфейса вне ролей (D282) нужны обеим
+    // палитрам: интерфейс один на любое поле.
+    expect(file.derived.wall, `${name}: нет производного тона derived.wall`).toBeTypeOf('string');
+    expect(file.interface, `${name}: нет объекта interface (D282)`).toBeTypeOf('object');
   }
-  expect(sortedKeys(palette), 'palette.json: одиннадцать ролей D139 плюс derived').toHaveLength(
-    PALETTE_ROLES.length + 1,
+  // Сверх ролей — ровно объекты D282: `derived`, `interface`, а у живого поля ещё `living`.
+  expect(sortedKeys(palette), 'palette.json: роли D139, derived и interface').toHaveLength(PALETTE_ROLES.length + 2);
+  expect(sortedKeys(paletteStain), 'palette-stain.json: роли D139, derived, interface и living').toHaveLength(
+    PALETTE_ROLES.length + 3,
   );
-  // Производный тон стенки обязателен (ART §2.1): он есть у всех пяти направлений, и барьеры
-  // красятся им же. `panel` необязателен, и у `infographic` его нет.
-  expect(palette.derived.wall, 'palette.json: нет производного тона derived.wall').toBeTypeOf('string');
+  // Тона интерфейса одинаковы у обеих палитр (D282): интерфейс не меняется вместе с полем.
+  expect(paletteStain.interface).toEqual(palette.interface);
+
+  // Числа представления (D286): пороги состояний ядра — промилле, критическое строго ниже повреждения.
+  const validatePresentation = ajv.compile(presentationSchema);
+  const presentationOk = validatePresentation(presentation);
+  expect(
+    presentationOk,
+    `presentation.json:\n${presentationOk ? '' : ajv.errorsText(validatePresentation.errors, { separator: '\n' })}`,
+  ).toBe(true);
+  expect(presentation.coreStates).toEqual({ damagedBelowPermille: 700, criticalAtOrBelowPermille: 250 });
 
   // Индексы генов образуют 0–21 без пропусков и дублей.
   expect(sortedKeys(genes)).toHaveLength(GENE_COUNT);

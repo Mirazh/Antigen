@@ -1,12 +1,17 @@
 /*
- * Раскладка оверлея §14.3: канвас поля и пять DOM-слоёв над ним.
+ * Раскладка оверлея §14.3 в редакции D288: канвас поля во всё окно и пять DOM-слоёв над ним.
  *
- * Блок «дословно» — три селектора, которые §14.3 даёт кодом: `#app`, `#hud` с потомками и `:root`.
- * Всё остальное здесь — слои `#panel`, `#screen`, `#modal`, `#toast` по колонкам `z` и
- * `pointer-events` той же таблицы, плюс шрифты раздела 2.1 `ANTIGEN_ART.md`.
+ * Блок «дословно» — селекторы, которые §14.3 даёт кодом: `#app`, `#hud` с потомками и `:root`.
+ * Координаты полос и панели считает `computeLayout` (`ui/layout.ts`) и ставит им `left/top/width/
+ * height`: группа «поле + панель» стоит по центру окна, и CSS grid этого не выражает.
  *
- * Цветов здесь нет ни одного: палитра приходит файлом контента (T-0.5.2), и второго экземпляра HEX
- * в CSS не заводится.
+ * Размеры ниже — в пикселях раскладки, при масштабе интерфейса 1. Масштаб (D302, D303) держит не
+ * `--ui-scale` с `rem`, как пишет §14.5, а `transform: scale()` коробок интерфейса — полос, панели,
+ * подписей и сообщений на поле: его ставит раскладка вместе с их местом, и прямоугольник на экране
+ * совпадает с посчитанным. `--ui-scale` остаётся 1.
+ *
+ * Цветов здесь нет ни одного литерала: палитра приходит файлом контента, точка входа ставит её в
+ * переменные `--c-*` (`ui/palette-css.ts`). Текст не мельче 14 px (D288, C18.6).
  */
 
 /* Шрифты — локально, три файла subset «латиница + кириллица» (ART §2.1). Обращения к
@@ -19,7 +24,6 @@
   font-display: swap;
   src: url('/fonts/inter-semibold-latin-cyrillic.woff2') format('woff2');
 }
-
 @font-face {
   font-family: 'Inter';
   font-style: normal;
@@ -27,7 +31,6 @@
   font-display: swap;
   src: url('/fonts/inter-bold-latin-cyrillic.woff2') format('woff2');
 }
-
 @font-face {
   font-family: 'IBM Plex Mono';
   font-style: normal;
@@ -43,10 +46,13 @@
 }
 
 /* Семейства и запасные стеки — ART §2.1: Inter 600/700 в интерфейсе, IBM Plex Mono 400 на числах,
- * сидах и id. */
+ * сидах и id. Линии и тени — доли тона «UI / текст», а не свои цвета. */
 :root {
   --font-ui: 'Inter', system-ui, Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --line: color-mix(in srgb, var(--c-ui) 16%, transparent);
+  --line-strong: color-mix(in srgb, var(--c-ui) 35%, transparent);
+  --shadow: color-mix(in srgb, var(--c-ink) 15%, transparent);
 }
 
 html,
@@ -54,31 +60,38 @@ body {
   margin: 0;
   height: 100%;
 }
-
 body {
   font-family: var(--font-ui);
+  font-weight: 600;
+  color: var(--c-ui);
+  background: var(--c-bg);
+  overflow: hidden;
+}
+/* Меньше 960×540 интерфейс и поле — в 0,75 с полосой предупреждения, а меньше 720×405 страница ещё и
+ * прокручивается (§14.7, D42, D302). */
+@media (max-width: 959px), (max-height: 539px) {
+  body {
+    overflow: auto;
+  }
 }
 
 /* Дословно из §14.3. */
 #app {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--panel-w, 480px);
+  position: relative;
   height: 100dvh;
 }
-
-/* Сверх дословного блока: четыре слоя оверлея позиционируются от `#app`, и без этой строки они
- * считали бы от окна. */
+/* Минимум 960×540 в масштабе 0,75 (D302); высоту полосы предупреждения добавляет раскладка. */
 #app {
-  position: relative;
+  min-width: 720px;
+  min-height: 405px;
 }
 
-/* Слой 0 — канвас поля: клики по полю получает он, координаты Pixi считает через `worldTransform`.
- * Размер канваса ставит `resize` (`render/app.ts`), CSS его не растягивает — иначе поле поехало бы
- * мимо целых пикселей. */
+/* Слой 0 — канвас поля во всё окно: сцену в прямоугольник поля ставит `RenderApp.resize` (D288).
+ * Клики по полю получает он, координаты Pixi считает через `worldTransform`. */
 #field {
-  grid-column: 1;
-  justify-self: center;
-  align-self: center;
+  position: absolute;
+  left: 0;
+  top: 0;
   display: block;
 }
 
@@ -89,126 +102,46 @@ body {
   z-index: 10;
   pointer-events: none;
 }
-
 #hud button,
 #hud .bar {
   pointer-events: auto;
 }
+/* Подсказка «i» опускается на колонку панели: пока она видна, слой HUD поднимается над панелью, иначе
+ * карточки угроз её закрывают. Полосы HUD панель не перекрывают, так что больше ничего не меняется. */
+#hud:has(.info[data-open='true']) {
+  z-index: 25;
+}
 
-/* Полосы HUD (T-0.6.5): верхняя со значениями забега, нижняя со строкой отчёта §14.2. Класс `bar`
- * на них стоит не для красоты — это он в дословном блоке §14.3 возвращает полосам `pointer-events`,
- * снятые с корня слоя. Растянуты по ширине `#app`, а не колонки поля: вайрфрейм §14.2 рисует их
- * через весь экран. */
-.hud__bar {
+/* Слой 2 — панель рядом с полем: координаты ставит раскладка, поле она не перекрывает. */
+#panel {
+  position: absolute;
+  z-index: 20;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+/* Коробки интерфейса растут от левого верхнего угла: там их место в раскладке (D303). */
+#panel,
+.bar,
+.chips,
+.ttag,
+.ctip,
+.note {
+  transform-origin: 0 0;
+}
+/* Полоса предупреждения малого окна (D302): вне масштаба, текст 14 px на экране. */
+.winnote {
   position: absolute;
   left: 0;
   right: 0;
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-  padding: 0.5rem 0.75rem;
-}
-
-.hud__bar--top {
   top: 0;
-}
-
-.hud__bar--bottom {
-  bottom: 0;
-}
-
-/* Числа, сиды и id — моноширинные (ART §2.1); сид ещё и не ломается посреди записи. */
-.hud__value {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Полоса HP ядра §14.2 («Ядро [##########] 1000»). Цвета здесь нет по тому же правилу, что и у
- * панели: палитра живёт файлом контента, второго экземпляра HEX в CSS не заводится. Полоса рисуется
- * рамкой и заливкой `currentColor` — она наследует цвет текста полосы HUD и остаётся видимой в любой
- * теме, ничего не называя своим цветом. Ширину заливки пишет `renderHud` процентами (D280). */
-.hud__corebar {
-  display: inline-block;
-  width: 6rem;
-  height: 0.6rem;
-  border: 1px solid currentColor;
-  margin-right: -0.5rem;
-}
-
-.hud__corebar-fill {
-  display: block;
-  height: 100%;
-  background: currentColor;
-}
-
-.hud__seed {
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.hud__ready,
-.hud__next {
-  font: inherit;
-  cursor: pointer;
-}
-
-/* «(неакт.)» вайрфрейма §14.2: пока штамм готовится, кнопка погашена — тем же способом, что и
- * недоступная башня магазина. */
-.hud__ready:disabled,
-.hud__next:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-/* Строка конца забега §14.2 (D270): та же нижняя полоса, где живёт «⟳ Штамм готовится…». */
-.hud__outcome {
-  font-weight: 600;
-}
-
-/* Блок «ЧЕМ ОТВЕТИТЬ» карты (§14.2): третья строка карты, отделённая от «почему». */
-.cards__counter {
-  margin: 0.25rem 0 0;
-}
-
-/* Превью мутаций (T-0.6.5) — верх правой колонки §14.2, над магазином. */
-.cards__title {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-  letter-spacing: 0.08em;
-}
-
-.cards__list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
   margin: 0;
-  padding: 0;
-  list-style: none;
+  padding: 4px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  background: var(--c-ui);
+  color: var(--c-surface);
 }
-
-.cards__card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.5rem;
-}
-
-.cards__header {
-  margin: 0;
-  font-size: 0.875rem;
-}
-
-.cards__text {
-  margin: 0;
-}
-
-/* Слой 2 — своя колонка grid, поле она не перекрывает. */
-#panel {
-  grid-column: 2;
-  z-index: 20;
-  pointer-events: auto;
-  overflow-y: auto;
-}
-
 /* Слой 3 — полноэкранные экраны (`report`, `summary`, `lab`). */
 #screen {
   position: absolute;
@@ -216,7 +149,6 @@ body {
   z-index: 30;
   pointer-events: auto;
 }
-
 /* Слой 4 — модалки; затемнение фона перехватывает клики целиком. */
 #modal {
   position: absolute;
@@ -224,7 +156,6 @@ body {
   z-index: 40;
   pointer-events: auto;
 }
-
 /* Слой 5 — тосты: сообщение не должно съедать клик по тому, что под ним. */
 #toast {
   position: absolute;
@@ -232,69 +163,766 @@ body {
   z-index: 50;
   pointer-events: none;
 }
-
-/* Пустые `#screen` и `#modal` растянуты на всё поле: до того, как в них что-то появится, они обязаны
- * пропускать клики насквозь — иначе пустая модалка блокирует постройку. `#panel` такой строки не
- * получает: у него своя колонка grid, поле он не перекрывает, и в таблице §14.3 у него `auto`. */
+/* Пустые `#screen` и `#modal` растянуты на всё окно: до того, как в них что-то появится, они обязаны
+ * пропускать клики насквозь — иначе пустая модалка блокирует постройку. */
 #screen:empty,
 #modal:empty {
   pointer-events: none;
 }
 
-/* Панель строительства (T-0.5.7): только раскладка. Цвета сюда не приезжают по тому же правилу, что
- * и выше: палитра живёт файлом контента, и второго экземпляра HEX в CSS не заводится.
- *
- * Подложки у панели при этом сегодня НЕТ вовсе, и утверждать обратное нельзя: `derived.panel` у
- * `infographic` не существует (ART §2.1), а роль «Фон» `#F7F4EE`, на которой панель по тому же
- * абзацу стоит, не красит ничто — Pixi поднят с `backgroundAlpha: 0`, и поле с панелью лежат на
- * белом фоне браузера. Хозяина у этой заливки нет ни в одной карточке дня 5: не этим днём. */
-.build-panel {
+/* ── общее ── */
+button {
+  font: 600 14px var(--font-ui);
+  color: var(--c-ui);
+  background: var(--c-surface);
+  border: 1.5px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+button:hover:not(:disabled) {
+  border-color: var(--c-ui);
+}
+button:disabled,
+button[aria-disabled='true'] {
+  color: var(--c-disabled-text);
+  background: var(--c-disabled-bg);
+  border-color: var(--line);
+}
+button:disabled {
+  cursor: default;
+}
+button[aria-pressed='true'] {
+  background: var(--c-ui);
+  color: var(--c-surface);
+  border-color: var(--c-ui);
+}
+:focus-visible {
+  outline: 3px solid var(--c-focus);
+  outline-offset: 2px;
+}
+.kbd {
+  font: 400 14px var(--font-mono);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: var(--c-surface);
+  color: var(--c-ui);
+}
+button[aria-pressed='true'] .kbd {
+  background: transparent;
+  color: var(--c-surface);
+  border-color: color-mix(in srgb, var(--c-surface) 60%, transparent);
+}
+.ticon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+/* ── верхняя полоса ── */
+.top {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.stat {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 0.75rem;
+  line-height: 1.05;
+}
+.stat__k {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--c-muted);
+}
+.stat__v {
+  font: 700 26px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.stat__v small {
+  font-size: 16px;
+  color: var(--c-muted);
+}
+.core {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.corebar {
+  position: relative;
+  width: 200px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--c-ui) 12%, transparent);
+  overflow: hidden;
+}
+/* полоса ядра — лиловая, как орган; красным — только отрезок последней потери и заливка в критическом (D286) */
+.corebar__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--c-core-bar);
+}
+.corebar[data-state='critical'] .corebar__fill {
+  background: var(--c-danger);
+}
+.corebar__loss {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--c-core-loss);
+}
+.corebar__tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--c-ui);
+  opacity: 0.55;
+}
+.state-pill {
+  font-size: 14px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1.5px solid currentColor;
+  white-space: nowrap;
+}
+.state-pill[data-state='healthy'] {
+  color: var(--c-state-healthy);
+}
+.state-pill[data-state='damaged'] {
+  color: var(--c-state-damaged);
+}
+.state-pill[data-state='critical'] {
+  color: var(--c-surface);
+  background: var(--c-state-critical);
+  border-color: var(--c-state-critical);
+}
+.tools {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.tools button {
+  white-space: nowrap;
+  height: 34px;
+}
+.info {
+  position: relative;
+}
+.info__button {
+  width: 34px;
+  padding: 0;
+  font-style: italic;
+  font-weight: 700;
+}
+.info__tip {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: 42px;
+  width: 320px;
+  background: var(--c-surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow: 0 4px 14px var(--shadow);
+  z-index: 5;
+}
+.info__tip p {
+  margin: 0 0 6px;
+}
+.info__seed {
+  font-family: var(--font-mono);
+}
+/* подсказка видна, только пока открыта нажатием (D307); правая кнопка прячет её (D293) */
+.info[data-open='true'] .info__tip {
+  display: block;
+}
+/* Масштаб делает верхнюю полосу своим контекстом наложения (D303): пока подсказка видна, полоса
+ * поднимается над подписями и карточкой врага на поле, как подсказка стояла над ними и без масштаба. */
+.top:has(.info[data-open='true']) {
+  z-index: 1;
+}
+.small .top {
+  gap: 14px;
+}
+.small .stat__v {
+  font-size: 22px;
+}
+.small .corebar {
+  width: 140px;
+}
+.small .tools .kbd {
+  display: none;
+}
+.small .tools button {
+  height: 32px;
+  padding: 3px 8px;
 }
 
-.build-panel__title {
+/* ── панель: заголовок, три карточки постоянной высоты, нижняя зона ── */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 0 2px;
+  font-size: 14px;
+}
+.panel__head {
   margin: 0;
-  font-size: 1rem;
-  letter-spacing: 0.08em;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  flex: none;
 }
-
-/* Магазин — сетка кнопок по две в ряд, как в вайрфрейме §14.2. */
-.build-panel__shop {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
+.panel__empty {
+  margin: 0;
+  color: var(--c-muted);
+  line-height: 1.35;
+  border: 1.5px dashed var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
-.build-panel__tower {
-  width: 100%;
-  padding: 0.5rem;
-  font: inherit;
-  cursor: pointer;
+.card {
+  background: var(--c-surface);
+  border: 1.5px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 9px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  container-type: inline-size;
+}
+.card__r1,
+.card__r3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+.card__title {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+}
+.card__count {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--c-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card__count-short {
+  display: none;
+}
+@container (max-width: 250px) {
+  .card__count-full {
+    display: none;
+  }
+  .card__count-short {
+    display: inline;
+  }
+}
+.card__r2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 19px 26px;
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: center;
+  font-size: 14px;
+  line-height: 19px;
+}
+.card__change {
+  grid-column: 1 / 3;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.card__change b,
+.card__danger {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card__gen {
+  white-space: nowrap;
+  color: var(--c-muted);
+}
+.card__danger {
+  color: var(--c-muted);
+}
+.card__more {
+  grid-column: 2;
+  grid-row: 2;
+  height: 26px;
+  padding: 1px 9px;
+}
+.card__answer {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card button {
+  flex: none;
+  height: 28px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+.card__more[aria-expanded='true'] {
+  background: var(--c-open-bg);
+  border-color: var(--c-accent);
+  color: var(--c-ui);
+}
+/* выбранная карточка («Найти») — тёмная рамка; открытые подробности — полоса слева; враг этой линии
+ * выбран — пунктир. Ни одно состояние не меняет размер карточки */
+.card[data-active='true'] {
+  border-color: var(--c-ui);
+  box-shadow: 0 0 0 2px var(--line-strong);
+}
+.card[data-open='true'] {
+  box-shadow: inset 4px 0 0 var(--c-accent);
+}
+.card[data-active='true'][data-open='true'] {
+  box-shadow:
+    0 0 0 2px var(--line-strong),
+    inset 4px 0 0 var(--c-accent);
+}
+.card[data-linked='true'] {
+  outline: 2px dashed var(--line-strong);
+  outline-offset: -4px;
+}
+.small .card__title {
+  font-size: 14px;
+}
+.small .card button {
+  padding: 2px 7px;
+}
+.small .panel__head {
+  display: none;
+}
+.small .panel,
+.small .cards,
+.small .lower {
+  gap: 5px;
+}
+.small .card {
+  padding: 4px 8px 5px;
+  gap: 2px;
 }
 
-/* Недоступная башня — дороже остатка АТФ (D253): состояние кнопки, а не отдельный текст отказа. */
-.build-panel__tower:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
+.lower {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
 }
-
-.build-panel__selected {
+.dz {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+/* «ниже ещё» — полоса внизу зоны (прилипает к краю прокрутки), а не поверх строки текста */
+.dz__below {
+  position: sticky;
+  bottom: 0;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  padding: 10px 8px 0;
+  background: linear-gradient(transparent, var(--c-bg) 55%);
+  pointer-events: none;
+}
+.hint {
   margin: 0;
-  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--c-muted);
+  border: 1.5px dashed var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
 }
-
-/* Тост лежит в слое 5 и кликов не ловит (§14.3): `pointer-events` задан самому `#toast`. */
-.toast__message {
+.detail {
+  position: relative;
+  background: var(--c-surface);
+  border: 1.5px solid var(--c-ui);
+  border-radius: 8px;
+  padding: 6px 34px 8px 10px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.detail__title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 2px;
+}
+.detail p {
+  margin: 4px 0 0;
+}
+.detail__note {
+  color: var(--c-warn);
+}
+.detail__x,
+.ctip__x {
   position: absolute;
-  top: 1rem;
+  right: 4px;
+  top: 3px;
+  border: 0;
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 8px;
+}
+.detail__x:hover,
+.ctip__x:hover {
+  background: var(--c-hover-bg);
+}
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 2px 0;
+}
+.pair canvas {
+  height: 40px;
+  width: auto;
+}
+.pair__look {
+  color: var(--c-muted);
+  margin-left: 6px;
+}
+.small .pair canvas,
+.small .pair__arrow {
+  display: none;
+}
+.dsw {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 4px;
+}
+.dsw button {
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* магазин */
+.shop {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  flex: none;
+}
+.shop__item {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  column-gap: 7px;
+  align-items: center;
+  text-align: left;
+  padding: 3px 8px;
+  min-height: 36px;
+}
+.shop__item .ticon {
+  width: 26px;
+  height: 26px;
+}
+.shop__name {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Цена отдельной ячейкой — только в полосе значков: в строке она стоит в подписи `ui.shop.item`. */
+.shop__price {
+  display: none;
+  font: 400 14px var(--font-mono);
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__price {
+  display: block;
+}
+.shop__role {
+  display: none;
+  grid-column: 2;
+  font-weight: 600;
+  color: var(--c-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shop__item[aria-pressed='true'] .shop__role {
+  color: color-mix(in srgb, var(--c-surface) 88%, transparent);
+}
+.roomy .panel[data-mode='stack'] .shop__item {
+  grid-template-rows: auto auto;
+  min-height: 46px;
+}
+.roomy .panel[data-mode='stack'] .shop__item .ticon {
+  grid-row: 1 / 3;
+}
+.roomy .panel[data-mode='stack'] .shop__role {
+  display: block;
+}
+.panel[data-mode='tight'][data-detail='true'] .shop {
+  display: none;
+}
+/* «compact» и «tight»: значки с ценой в ряд; имя всплывает при наведении и фокусе, роль — в подробностях */
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__item {
+  position: relative;
+  grid-template-columns: 1fr;
+  justify-items: center;
+  row-gap: 1px;
+  padding: 3px 2px;
+  min-height: 46px;
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__name {
+  display: none;
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__item:is(:hover, :focus-visible)::after {
+  content: attr(data-name);
+  position: absolute;
+  bottom: calc(100% + 5px);
   left: 50%;
-  margin: 0;
-  padding: 0.5rem 0.75rem;
   transform: translateX(-50%);
+  background: var(--c-ui);
+  color: var(--c-surface);
+  font: 600 14px var(--font-ui);
+  padding: 2px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  z-index: 6;
+  pointer-events: none;
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__item:first-child:is(:hover, :focus-visible)::after {
+  left: 0;
+  transform: none;
+}
+.panel:is([data-mode='compact'], [data-mode='tight']) .shop__item:last-child:is(:hover, :focus-visible)::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+/* ── нижняя полоса: прогресс волны, строка состояния, пауза и скорость, «Готов» ── */
+.bottom {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+.pbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 5px;
+  background: color-mix(in srgb, var(--c-ui) 12%, transparent);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.pbar__fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--c-accent);
+}
+.status {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 18px;
+  max-height: 36px;
+  overflow: hidden;
+}
+.status__pause {
+  font-weight: 700;
+  border: 1.5px solid var(--c-ui);
+  border-radius: 5px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+.speed {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.speed button {
+  min-width: 44px;
+  height: 38px;
+  font-size: 16px;
+}
+.ready {
+  flex: none;
+  width: 124px;
+  height: 44px;
+  font-size: 17px;
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  /* Белая кнопка с рамкой акцента, как в демо: белый текст на акценте держит 4,5:1 только у тона
+   * «Препарата» (D282), а у `infographic` — около 3,4:1. */
+  border: 2px solid var(--c-accent);
+}
+.ready small {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.small .bottom {
+  gap: 8px;
+}
+.small .speed {
+  gap: 4px;
+}
+.small .speed button {
+  min-width: 38px;
+  height: 34px;
+  padding: 2px 6px;
+}
+.small .ready {
+  width: 104px;
+  height: 40px;
+  font-size: 15px;
+  padding: 2px 4px;
+}
+
+/* ── на поле: подписи слоёв, подпись башни, карточка врага, сообщения ── */
+.chips {
+  position: absolute;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.chip {
+  background: color-mix(in srgb, var(--c-surface) 95%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 8px;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px var(--shadow);
+}
+.chip__sw {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  vertical-align: -2px;
+  margin: 0 4px 0 6px;
+  box-sizing: border-box;
+}
+.chip__sw[data-kind='ok'] {
+  background: color-mix(in srgb, var(--c-build-ok) 16%, transparent);
+  border: 2px solid var(--c-build-ok-edge);
+}
+.chip__sw[data-kind='busy'] {
+  border: 2px solid var(--c-ally);
+}
+.chip__sw[data-kind='path'] {
+  background: repeating-linear-gradient(135deg, var(--c-path-hatch) 0 2px, transparent 2px 6px);
+}
+.chip__sw[data-kind='arrow'] {
+  width: 18px;
+  height: 12px;
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
+  border-radius: 0;
+  background: var(--c-route-main);
+  clip-path: polygon(0 40%, 60% 40%, 60% 5%, 100% 50%, 60% 95%, 60% 60%, 0 60%);
+}
+/* Подпись встаёт серединой низа над башней: `transform` — сдвиг и масштаб интерфейса вместе — ставит
+ * HUD (D303). */
+.ttag {
+  position: absolute;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-surface);
+  background: var(--c-tower-tag);
+  border-radius: 5px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px var(--shadow);
+  pointer-events: none;
+}
+.ctip {
+  position: absolute;
+  box-sizing: border-box;
+  background: var(--c-surface);
+  border: 1.5px solid var(--c-ui);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  line-height: 1.35;
+  width: 260px;
+  box-shadow: 0 4px 14px var(--shadow);
+}
+.ctip__head {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+  padding-right: 26px;
+}
+.ctip__sub {
+  color: var(--c-muted);
+}
+.ctip ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.small .ctip {
+  width: 230px;
+}
+.note {
+  position: absolute;
+  margin: 0;
+  background: var(--c-ui);
+  color: var(--c-surface);
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 14px;
+  max-width: 340px;
 }

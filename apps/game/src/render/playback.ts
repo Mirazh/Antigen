@@ -25,7 +25,7 @@
  * позиций схлопывается у ВСЕХ живых, и существо без записи стоит, а не отыгрывает свой последний
  * шаг заново каждый тик.
  */
-import type { WaveSpec } from '@antigen/core';
+import type { Genome, WaveSpec } from '@antigen/core';
 import { CreatureState, EVENT_STRIDE, EventType } from '@antigen/core';
 
 import type { RenderApp } from './app';
@@ -108,8 +108,21 @@ interface LiveCreature {
  * `Playback`, и держать их полями объекта значило бы разойтись с контрактом, на который ссылаются
  * дни 6 и 11.
  */
+/**
+ * Фабрика вида существа: по геному группы, id существа и индексу группы.
+ *
+ * По умолчанию — `buildPathogenView` поля `infographic`; поле «Препарата» (D281) подаёт свою: его
+ * вид живёт сеткой с текстурой тела и движется косметикой (D291), а воспроизведение ему лишь
+ * сообщает позицию ядра — тем же `tick`, что и прежде.
+ */
+export type ViewFactory = (genome: Genome, creatureId: number, groupIndex: number) => PathogenView;
+
 class PlaybackState implements Playback {
   tick = 0;
+  /** Шаг лок-степа несёт пачку тиков (×2, ×3, D288): прошлая позиция — начало пачки, а не её предпоследний тик. */
+  stepped = false;
+  /** Начало пачки ещё впереди: первый тик пачки делает позицию прошлой. */
+  armed = false;
   /**
    * Живые существа по id.
    *
@@ -124,6 +137,7 @@ class PlaybackState implements Playback {
     readonly spec: WaveSpec,
     readonly layers: RenderApp,
     readonly pal: Palette,
+    readonly views: ViewFactory | undefined,
   ) {}
 
   view(creatureId: number): PathogenView | undefined {
@@ -132,12 +146,29 @@ class PlaybackState implements Playback {
 }
 
 /**
+ * Начать шаг лок-степа: следующая пачка журнала — один шаг, сколько бы тиков в ней ни было (D288).
+ * Без вызова воспроизведение считает шагом каждый тик — так его кормят раннер и оснастка сверки.
+ *
+ * @param pb воспроизведение
+ */
+export function beginStep(pb: Playback): void {
+  const p = pb as PlaybackState;
+  p.stepped = true;
+  p.armed = true;
+}
+
+/**
  * Завести воспроизведение волны.
  *
  * @param deps спека волны (из неё берутся геномы групп), слои сцены и палитра направления
  */
-export function createPlayback(deps: { spec: WaveSpec; layers: RenderApp; pal: Palette }): Playback {
-  return new PlaybackState(deps.spec, deps.layers, deps.pal);
+export function createPlayback(deps: {
+  spec: WaveSpec;
+  layers: RenderApp;
+  pal: Palette;
+  views?: ViewFactory;
+}): Playback {
+  return new PlaybackState(deps.spec, deps.layers, deps.pal, deps.views);
 }
 
 /**
@@ -177,7 +208,12 @@ export function applyEvents(pb: Playback, events: Int32Array, count: number): vo
     // переполнился) иначе не стояло бы на месте: пара prev→cur оставалась бы прежней, alpha снова
     // шла бы 0→1 по СТАРОМУ шагу, и кадр отыгрывал бы его заново — рывок назад на границе тика и
     // скольжение вперёд.
-    if (tick > p.tick) settle(p);
+    // В пачке тиков (скорость ×2 и ×3, D288) прошлой становится позиция перед ПАЧКОЙ: иначе кадр
+    // интерполировал бы только последний её тик, и тела прыгали бы на остальные раз в шаг.
+    if (tick > p.tick && (!p.stepped || p.armed)) {
+      settle(p);
+      p.armed = false;
+    }
     p.tick = tick;
     const subjectId = events[at + 2];
     switch (events[at + 1]) {
@@ -285,7 +321,9 @@ function spawn(p: PlaybackState, creatureId: number, groupIndex: number): void {
     // и потока обязано падать, а не прятаться.
     throw new Error(`playback: запись SPAWN ссылается на группу ${groupIndex}, которой нет в WaveSpec`);
   }
-  const view = buildPathogenView(group.genome, p.pal, FULL_LOD);
+  const view = p.views
+    ? p.views(group.genome, creatureId, groupIndex)
+    : buildPathogenView(group.genome, p.pal, FULL_LOD);
   view.root.visible = false;
   p.layers.creatures.addChild(view.root);
   p.live.set(creatureId, {

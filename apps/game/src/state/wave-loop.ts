@@ -42,7 +42,7 @@ import type { Playback } from '../render/playback';
  * сообщением `eventsReturn` сразу после обработчика (D266, D118).
  */
 export type JournalWatcher = (events: Int32Array, count: number) => void;
-import { applyEvents, interpolate } from '../render/playback';
+import { applyEvents, beginStep, interpolate } from '../render/playback';
 import type { CoreClient } from '../worker/client';
 
 /**
@@ -55,8 +55,23 @@ import type { CoreClient } from '../worker/client';
  */
 const NO_ACTIONS: never[] = [];
 
-/** Тиков за кадр — один (D109). Скорости ×2 и ×3 после победы включает E1.5, а не этот цикл. */
-const TICKS_PER_FRAME = 1;
+/**
+ * Тиков на шаг лок-степа по скорости волны (D288, §0 п. 8 переноса «Препарата»): ×N — N тиков одним
+ * сообщением `stepWave`, как и задумано протоколом (`ticks: 1 | 2 | 3`, D267). Шаг по-прежнему один
+ * за кадр и не чаще тика (D109), поэтому скорость честная на любой частоте кадров.
+ *
+ * @param speed скорость волны
+ */
+function ticksPerStep(speed: number): 1 | 2 | 3 {
+  return speed >= 3 ? 3 : speed >= 2 ? 2 : 1;
+}
+
+/**
+ * Допуск накопителя на дрожь кадров, мс стенного времени. Три кадра 60 Гц дают 50,0 ± 0,1 мс, и без
+ * допуска шаг выпадал через раз — волна шла то 20, то 15 шагов в секунду. Долга он не переносит:
+ * остаток после шага по-прежнему отбрасывается (D109).
+ */
+const JITTER_MS = 0.5;
 
 /**
  * Итог волны для представления — три величины, которые переживают само состояние волны.
@@ -94,14 +109,15 @@ export interface WaveLoop {
   /** Закрылось ли условие продолжения §8.17 — по ответу диспетчера, а не по своей копии условия. */
   readonly done: boolean;
   /**
-   * Кадр представления: не более одного тика симуляции и одна интерполяция.
+   * Кадр представления: не более одного шага симуляции (1–3 тика по скорости) и одна интерполяция.
    *
    * Асинхронный, потому что тик считает Worker: кадр ждёт его ответа, иначе журнал следующего тика
    * обгонял бы разбор предыдущего и `Playback` собирал бы кадр из двух тиков сразу.
    *
    * @param dtMs время кадра в миллисекундах
+   * @param speed скорость волны: 1, 2 или 3 тика на шаг (D288, D267); по умолчанию 1
    */
-  advance(dtMs: number): Promise<void>;
+  advance(dtMs: number, speed?: number): Promise<void>;
   /** Дождаться конца волны и получить её итог; повторный вызов отдаёт тот же самый. */
   finish(): Promise<WaveOutcome>;
 }
@@ -168,21 +184,29 @@ class ClientWaveLoop implements WaveLoop {
     return this.ended;
   }
 
-  async advance(dtMs: number): Promise<void> {
+  async advance(dtMs: number, speed = 1): Promise<void> {
     this.acc += dtMs;
-    if (!this.ended && this.acc >= MS_PER_TICK) {
+    if (!this.ended && this.acc + JITTER_MS >= MS_PER_TICK) {
+      const n = ticksPerStep(speed);
       // Ровно один тик за кадр. Ответ ждётся здесь же: журнал этого тика уже ушёл в `Playback`
       // обработчиком `onEvents`, а конец волны, если он настал, поднял флаг раньше, чем цикл
       // получит управление обратно.
-      await this.client.stepWave(TICKS_PER_FRAME, NO_ACTIONS);
-      this.ticks += TICKS_PER_FRAME;
+      // Кадр шага показывает конец уже посчитанной пачки: ответ ядра придёт после отрисовки этого
+      // кадра, и без этой строки тела стояли бы кадр на месте, а потом прыгали. В будущее это не
+      // заглядывает — пачка уже разобрана (D130).
+      interpolate(this.pb, 1);
+      beginStep(this.pb);
+      await this.client.stepWave(n, NO_ACTIONS);
+      // Пачку, упёршуюся в конец волны, ядро исполняет не целиком (D267); итог волны несёт точное
+      // число тиков, а этот счёт нужен кадру и оснастке на ×1.
+      this.ticks += n;
       // D109: долг длинного кадра не откладывается на следующий, а пропадает.
       this.acc = 0;
     }
     // Каждый кадр, а не только тиковый: между тиками картинка и живёт (D130). На кончившейся волне
     // накопитель перерастает шаг, `alpha` упирается в единицу внутри `interpolate` — и существа
     // замирают там, где их оставил последний тик, вместо рывка назад.
-    interpolate(this.pb, this.acc / MS_PER_TICK);
+    interpolate(this.pb, Math.min(1, this.acc / MS_PER_TICK));
   }
 
   /**

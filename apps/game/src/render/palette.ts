@@ -7,6 +7,9 @@
  * (§17.1, §18.5), поэтому палитра приезжает в представление своей дорогой.
  *
  * Ролей ровно одиннадцать — семь свотчей направления плюс четыре цвета типов урона (D139).
+ * Сверх ролей палитра несёт два необязательных объекта (D282): `interface` — тона интерфейса вне ролей,
+ * одинаковые у всех направлений, и `living` — тона живого поля «Препарата» (D281): ткань, кровь, орган,
+ * микроб, клетки союзников. Поле `infographic` их не читает.
  * Производных тонов два, и ролями они не являются (ART §2.1): стенка лежит в файле объектом
  * `derived`, а тёмный контур врага `enemyDark`, который зовёт `drawStatic` (ART §4.3), — это тон
  * роли «UI / текст», и двенадцатого поля в файле под него не заводится.
@@ -50,7 +53,77 @@ export interface Palette {
    * стоит на роли «Фон» (ART §2.1), поэтому поле необязательное, а не подставленное молча.
    */
   panel?: number;
+  /**
+   * Тона интерфейса вне ролей (D282): приглушённый текст, фокус, полоса и состояния ядра, слои
+   * «Кратчайшие пути» и «Где строить». Одинаковы у всех направлений — интерфейс один на любое поле.
+   * Необязательны, потому что палитру без них собирает только тест загрузчика.
+   */
+  iface?: InterfaceTones;
+  /** Тона живого поля «Препарата» (D281, D282); у `infographic` их нет, и поле рисуется плитками. */
+  living?: LivingTones;
 }
+
+/** Имена тонов интерфейса — список полей объекта `interface` схемы палитры (D282). */
+export const INTERFACE_TONES = [
+  'muted',
+  'warn',
+  'focus',
+  'surface',
+  'disabledBg',
+  'disabledText',
+  'openBg',
+  'hoverBg',
+  'ink',
+  'coreBar',
+  'coreLoss',
+  'stateHealthy',
+  'stateDamaged',
+  'stateCritical',
+  'towerTag',
+  'routeMain',
+  'routeSide',
+  'routeCell',
+  'buildOk',
+  'buildOkEdge',
+  'buildBlock',
+  'buildBlockEdge',
+  'pathHatch',
+  'gridLine',
+] as const;
+
+/** Тона интерфейса числами `0xRRGGBB`. */
+export type InterfaceTones = Record<(typeof INTERFACE_TONES)[number], number>;
+
+/**
+ * Группы тонов живого поля — объект `living` схемы палитры (D282). Порядок групп и имён — порядок
+ * схемы; список один на проверку и на сборку, как `ROLES`.
+ */
+const LIVING_GROUPS = {
+  field: [
+    'lumen',
+    'plasma2',
+    'stroma',
+    'stroma2',
+    'fiber',
+    'wall',
+    'wall2',
+    'membrane',
+    'nucleus',
+    'chromatin',
+    'endoNucleus',
+    'edge',
+  ],
+  microbe: ['body', 'membrane', 'nucleoid', 'granule', 'flag', 'capsule', 'dead', 'ribShadow', 'bumpEdge'],
+  cell: ['fill', 'edge', 'nucleus', 'granule', 'vacuole', 'protein', 'plinth'],
+  organ: ['base', 'rim', 'lobule', 'damage', 'follicle', 'inflamed', 'necrosis', 'critical'],
+  blood: ['rbcFill', 'rbcCenter', 'rbcEdge', 'plateletFill', 'plateletEdge'],
+  effect: ['ash', 'breach', 'breachDark', 'dropletEdge'],
+} as const;
+
+type LivingGroups = typeof LIVING_GROUPS;
+
+/** Тона живого поля числами `0xRRGGBB`: группы схемы и цвет метки. */
+export type LivingTones = { [G in keyof LivingGroups]: Record<LivingGroups[G][number], number> } & { marker: number };
 
 /**
  * Одиннадцать ролей D139 в порядке таблицы ART §2.1: семь свотчей направления, затем четыре цвета
@@ -141,5 +214,41 @@ export function loadPalette(json: unknown): Palette {
   if ((derived as Record<string, unknown>).panel !== undefined) {
     pal.panel = hex(derived as Record<string, unknown>, 'panel', 'derived.');
   }
+  if (raw.interface !== undefined) pal.iface = tones(raw.interface, INTERFACE_TONES, 'interface.') as InterfaceTones;
+  if (raw.living !== undefined) pal.living = living(raw.living);
   return pal;
+}
+
+/**
+ * Прочитать группу тонов: каждый — HEX, лишних и потерянных нет. Отказ громкий и с именем поля, по
+ * той же причине, что у ролей: `NaN` в Pixi — чёрная заливка без единого сообщения.
+ *
+ * @param source объект группы из файла
+ * @param names имена тонов группы
+ * @param where подпись места для сообщения об ошибке
+ */
+function tones(source: unknown, names: readonly string[], where: string): Record<string, number> {
+  if (typeof source !== 'object' || source === null) throw new Error(`palette: ${where} — ожидался объект`);
+  const src = source as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  for (const name of names) out[name] = hex(src, name, where);
+  const extra = Object.keys(src).filter((k) => !names.includes(k));
+  if (extra.length > 0) throw new Error(`palette: ${where} — лишние тона ${extra.join(', ')}`);
+  return out;
+}
+
+/**
+ * Прочитать объект `living` (D282): шесть групп и цвет метки.
+ *
+ * @param source объект из файла
+ */
+function living(source: unknown): LivingTones {
+  if (typeof source !== 'object' || source === null) throw new Error('palette: living — ожидался объект');
+  const src = source as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const group of Object.keys(LIVING_GROUPS) as (keyof LivingGroups)[]) {
+    out[group] = tones(src[group], LIVING_GROUPS[group], `living.${group}.`);
+  }
+  out.marker = hex(src, 'marker', 'living.');
+  return out as LivingTones;
 }
