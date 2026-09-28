@@ -60,7 +60,7 @@ import {
   stream,
   streamSeed,
   unpackFitness,
-  waveIncome,
+  waveIncomeParts,
   wildTypeWave,
 } from '@antigen/core';
 
@@ -500,6 +500,9 @@ class Run implements RunMachine {
     const started: RunState = this.current.state;
     if (started !== 'build') return;
     this.apply({ type: 'ready', arsenal: this.arsenal() });
+    // Доход прошлой волны виден до начала следующей (D321): во время боя «+N» читался бы как
+    // заработанное в этой волне.
+    this.deps.store.set({ income: null });
 
     const wave = this.current.wave;
     let result: WaveResult;
@@ -529,9 +532,13 @@ class Run implements RunMachine {
     // Доход за волну — ПРИ ВХОДЕ В ОТЧЁТ (C8, D12, D278), то есть здесь и только на этой ветви:
     // за проигранную волну не платят, потому что тратить уже негде. Остаток живёт в `UiState.atp`
     // (D253), а не в модели забега: второй экземпляр одного числа разъехался бы с первым.
+    // Слагаемые кладутся рядом с суммой (D321): счётчик АТФ показывает «+N» и раскладывает его, а
+    // и слагаемые, и сумму `total` считает ядро — своего счёта у представления нет.
     const { content, difficulty, store } = this.deps;
+    const parts = waveIncomeParts(content.tuning, wave, result.killedBiomass, result.leakedBiomass, difficulty);
     store.set({
-      atp: store.get().atp + waveIncome(content.tuning, wave, result.killedBiomass, result.leakedBiomass, difficulty),
+      atp: store.get().atp + parts.total,
+      income: { wave, ...parts, leaked: result.leaked },
     });
 
     this.startEvolution(wave);

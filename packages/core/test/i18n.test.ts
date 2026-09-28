@@ -111,6 +111,9 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   // Строки интерфейса D288 с подстановкой (§14.2, таблица строк вайрфреймов): их наполняет интерфейс
   // забега из снимка, стора и контента; имена сущностей — id с префиксом, печатаются именительным.
   'ui.hud.value.atp': ['atp'],
+  'ui.hud.value.income': ['income'],
+  'ui.hud.income_title': ['base', 'kills', 'leaked', 'perfect', 'wave'],
+  'ui.hud.atp_income': ['atp', 'base', 'income', 'kills', 'leaked', 'perfect', 'wave'],
   'ui.hud.value.core': ['hp'],
   'ui.hud.value.core_max': ['max'],
   'ui.hud.value.wave': ['wave', 'waves'],

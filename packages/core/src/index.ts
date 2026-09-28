@@ -174,7 +174,8 @@ export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave
 // Доход за волну — §11.2 и D12, включённые в фазе 0 решением D278. Живёт в ядре, а не в `apps/game`:
 // число уезжает в снапшот забега и в отчёт бота дня 8, и второй его счёт на стороне представления
 // разошёлся бы с первым молча.
-export { waveIncome } from './economy';
+export { waveIncome, waveIncomeParts } from './economy';
+export type { WaveIncomeParts } from './economy';
 
 // explain — T-0.4.4, последний шаг дня 4. Наружу уходят два имени: сама функция и `Arsenal`, без
 // которого её не вызвать (D114). Третье имя контракта карточки — `MutationCard` — стоит в бочке с

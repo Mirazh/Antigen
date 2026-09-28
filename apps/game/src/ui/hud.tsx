@@ -77,6 +77,7 @@ interface HudRefs {
   waveStat: RefObject<HTMLDivElement | null>;
   closeInfo: RefObject<(() => void) | null>;
   atp: RefObject<HTMLElement | null>;
+  income: RefObject<HTMLElement | null>;
   core: RefObject<HTMLElement | null>;
   coreMax: RefObject<HTMLElement | null>;
   coreBar: RefObject<HTMLDivElement | null>;
@@ -182,6 +183,7 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
     waveStat: createRef(),
     closeInfo: createRef(),
     atp: createRef(),
+    income: createRef(),
     core: createRef(),
     coreMax: createRef(),
     coreBar: createRef(),
@@ -224,6 +226,13 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
     last.set(key, text);
     el.setAttribute('aria-label', text);
   };
+  const tip = (ref: RefObject<HTMLElement | null>, key: string, text: string | null): void => {
+    const el = ref.current;
+    if (el === null || last.get(key) === (text ?? '')) return;
+    last.set(key, text ?? '');
+    if (text === null) el.removeAttribute('title');
+    else el.title = text;
+  };
   let lossUntil = 0;
   let lastLive: number | null = null;
 
@@ -233,11 +242,25 @@ export function mountHud(root: HTMLElement, deps: HudDeps): MountedHud {
     const max = deps.content.tuning.run.coreHp;
     const hp = s.coreHpLive ?? run.coreHp;
     put(refs.atp, 'atp', t('ui.hud.value.atp', { atp: s.atp }));
+    // Доход прошлой волны (D321): «+N» за числом, разбивка — подсказкой браузера (`title`), а не
+    // своей всплывающей: её пришлось бы закрывать Esc, а Esc — пауза (D307, D293).
+    // Только в фазе строительства: в отчёте (после последней волны он висит до дедлайна) и после
+    // победы тратить некуда. Сумма — `total` ядра, а не своё сложение слагаемых.
+    const inc = run.state === 'build' ? s.income : null;
+    put(refs.income, 'income', inc === null ? '' : t('ui.hud.value.income', { income: inc.total }));
+    tip(refs.income, 'incomeTitle', inc === null ? null : t('ui.hud.income_title', { ...inc }));
     put(refs.core, 'core', t('ui.hud.value.core', { hp }));
     put(refs.coreMax, 'coreMax', t('ui.hud.value.core_max', { max }));
     put(refs.wave, 'wave', t('ui.hud.value.wave', { wave: run.wave, waves: deps.content.tuning.run.waves }));
-    // Подписи для экранного чтеца — прежними ключами полосы §14.2: «АТФ 118», «Волна 7/20», «Ядро 840».
-    label(refs.atpStat, 'atpLabel', t('ui.hud.atp', { atp: s.atp }));
+    // Подписи для экранного чтеца — прежними ключами полосы §14.2: «АТФ 118», «Волна 7/20», «Ядро 840»;
+    // в фазе строительства после волны подпись АТФ несёт и разбивку дохода (`ui.hud.atp_income`, D321).
+    label(
+      refs.atpStat,
+      'atpLabel',
+      inc === null
+        ? t('ui.hud.atp', { atp: s.atp })
+        : t('ui.hud.atp_income', { atp: s.atp, ...inc, income: inc.total }),
+    );
     label(refs.waveStat, 'waveLabel', t('ui.hud.wave', { wave: run.wave, waves: deps.content.tuning.run.waves }));
     label(refs.coreStat, 'coreLabel', t('ui.hud.core', { hp }));
     put(refs.seed, 'seed', t('ui.hud.seed', { seed: seedHex(run.masterSeed) }));
@@ -575,7 +598,10 @@ function TopBar(props: { deps: HudDeps; refs: HudRefs; s: Readonly<UiState> }): 
         <span className="stat__k" aria-hidden="true">
           {t('ui.hud.label.atp')}
         </span>
-        <span className="stat__v" data-hud="atp" ref={refs.atp} aria-hidden="true" />
+        <span className="stat__v" aria-hidden="true">
+          <span data-hud="atp" ref={refs.atp} />
+          <small className="stat__gain" data-hud="atp-income" ref={refs.income} />
+        </span>
       </div>
       <div className="stat core" role="group" ref={refs.coreStat}>
         <div className="stat">

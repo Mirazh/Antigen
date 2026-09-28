@@ -902,6 +902,66 @@ describe('T-0.6.4 · автомат забега', () => {
     expect(lost.store.get().atp, 'за проигранную волну не платят').toBe(lostBefore);
   });
 
+  it('D321 · доход прошлой волны лежит в сторе по слагаемым до начала следующей волны', async () => {
+    // Счётчик АТФ показывает «+N» и раскладывает его «база + убитые + без утечек (утекло K)».
+    // Эталон — формула документа на ручках контента, как в тесте D278 выше.
+    const h = harness();
+    expect(h.store.get().income, 'до первой волны показывать нечего').toBeNull();
+    const before = h.store.get().atp;
+    const killed = 110;
+
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave({ ...fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, killed, 10), leaked: 1 });
+    await ready;
+
+    const { economy } = content.tuning;
+    const mult = content.tuning.difficulty[DIFFICULTY].biomassMultPermille;
+    const base = economy.incomeBase + economy.incomeSlope;
+    const kills = Math.trunc((killed * 1000) / (economy.killDivisor * mult));
+    const income = { wave: 1, base, kills, perfect: 0, total: base + kills, leaked: 1 };
+    expect(h.store.get().income, 'одна утечка — бонус за чистую волну потерян целиком').toEqual(income);
+    expect(h.store.get().atp - before, '«+N» — ровно начисленное').toBe(income.total);
+
+    // Отчёт отпущен — фаза строительства второй волны: «+N» ещё виден.
+    h.evo.settleEvolve(sampleEvolved(2));
+    await settle();
+    expect(h.machine.model.state).toBe('build');
+    expect(h.store.get().income, 'в фазе строительства доход прошлой волны на месте').toEqual(income);
+
+    // Следующая волна пошла — «+N» пропадает вместе с ней.
+    void h.machine.ready();
+    await settle();
+    expect(h.machine.model.state).toBe('wave');
+    expect(h.store.get().income, 'с началом волны прошлый доход не показывается').toBeNull();
+  });
+
+  it('D321 · отчёт, отпущенный дедлайном, доход прошлой волны не теряет', async () => {
+    // Второй выход из отчёта (§8.12): поколение не успело, забег идёт дальше запасной волной.
+    const h = harness();
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, 240, 0));
+    await ready;
+    const income = h.store.get().income;
+    expect(income?.perfect, 'чистая волна — бонус на месте').toBeGreaterThan(0);
+
+    h.evo.fireDeadline();
+    await settle();
+    expect(h.machine.model.state, 'дедлайн отпускает отчёт').toBe('build');
+    expect(h.store.get().income, 'доход прошлой волны на месте и после дедлайна').toEqual(income);
+  });
+
+  it('D321 · за проигранную волну дохода нет — и показывать нечего', async () => {
+    const h = harness();
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(content.tuning.run.coreHp + 1, h.layout, 240, 0));
+    await ready;
+    expect(h.machine.model.state).toBe('defeat');
+    expect(h.store.get().income).toBeNull();
+  });
+
   it('обнуление ядра даёт defeat после конца волны', async () => {
     // D97: при обнулении HP ядра волна ДОИГРЫВАЕТСЯ, и `defeat` показывается после неё. Обрыв
     // волны по нулю HP сделал бы её длину зависимой от урона и сломал сравнение прогонов.

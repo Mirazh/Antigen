@@ -17,7 +17,7 @@ import tuningJson from '@antigen/content/data/tuning.json';
 import type { BiomeJson } from '../src/content/biome';
 import type { GeneJson, TowerJson, TuningJson } from '../src/content/index';
 import { loadContent } from '../src/content/index';
-import { waveIncome } from '../src/economy';
+import { waveIncome, waveIncomeParts } from '../src/economy';
 
 /** Контент диска — тот же, что у остальных тестов ядра. */
 const content = loadContent({
@@ -52,6 +52,31 @@ describe('§11.2 · доход за волну', () => {
     expect(base).toBe(80);
     expect(kills).toBe(30);
     expect(perfect).toBe(25);
+  });
+
+  it('D321 · слагаемые по отдельности — те же, что в сумме, и в сумме дают её', () => {
+    // Разбивка у счётчика АТФ печатает эти три числа; разойдись они с суммой, игрок увидел бы
+    // «база 80 + убитые 30 + без утечек 25» рядом с «+136».
+    const { economy } = content.tuning;
+    const mult = content.tuning.difficulty.outbreak.biomassMultPermille;
+    const clean = waveIncomeParts(content.tuning, WAVE, KILLED, 0, 'outbreak');
+    const base = economy.incomeBase + economy.incomeSlope * WAVE;
+    const kills = Math.trunc((KILLED * 1000) / (economy.killDivisor * mult));
+    const perfect = economy.noLeakBase + economy.noLeakSlope * WAVE;
+    expect(clean).toEqual({ base, kills, perfect, total: base + kills + perfect });
+    for (const [killed, leaked, difficulty, aura] of [
+      [KILLED, 0, 'outbreak', 0],
+      [KILLED, LEAKED, 'outbreak', 0],
+      [KILLED + 7, LEAKED, 'carrier', 0],
+      [KILLED + 3, 0, 'pandemic', 40],
+      [0, LEAKED, 'outbreak', 0],
+    ] as const) {
+      const p = waveIncomeParts(content.tuning, WAVE, killed, leaked, difficulty, aura);
+      const label = `${killed}/${leaked}/${difficulty}/${aura}`;
+      expect(p.base + p.kills + p.perfect, label).toBe(p.total);
+      expect(p.total, label).toBe(waveIncome(content.tuning, WAVE, killed, leaked, difficulty, aura));
+      expect(p.perfect === 0, 'бонуса нет ровно тогда, когда была утечка').toBe(leaked > 0);
+    }
   });
 
   it('бонус даёт ТОЛЬКО нулевая утечка, а не малая', () => {
