@@ -28,7 +28,7 @@ interface HookGlobal {
     ui?: {
       advance(frames: number, dtMs: number): Promise<void>;
       snapshot(): Promise<string>;
-      poses(): { id: number; px: number; py: number; sx: number; sy: number }[];
+      poses(): { id: number; px: number; py: number; sx: number; sy: number; lead: number }[];
       worldStats(): {
         flashes: [string, number][];
         residues: [number, number][];
@@ -118,18 +118,24 @@ test('«меньше движения»: тела идут ровно по св�
   test.setTimeout(120_000);
   // Наибольший отход нарисованного тела от места симуляции за 15 с волны — тела успевают дойти до
   // узких мест и изломов пути, px поля.
-  const drift = async (extra: string): Promise<{ off: number; pausedSame: boolean }> => {
+  // Тела на подводе ко входу (D322) — отдельно: их рисунок нарочно отстаёт от места ядра до двух клеток
+  // вдоль сосуда, и в режиме «меньше движения» тоже — подвод идёт по пути, а не по времени.
+  const drift = async (extra: string): Promise<{ off: number; lead: number; pausedSame: boolean }> => {
     const page = await browser.newPage();
     await startWave(page, extra);
-    const off = await page.evaluate(async (dt) => {
+    const { off, lead } = await page.evaluate(async (dt) => {
       const ui = (globalThis as HookGlobal).__antigen?.ui;
-      if (ui === undefined) return -1;
+      if (ui === undefined) return { off: -1, lead: -1 };
       let worst = 0;
+      let most = 0;
       for (let f = 0; f < 900; f++) {
         await ui.advance(1, dt);
-        for (const p of ui.poses()) worst = Math.max(worst, Math.hypot(p.px - p.sx, p.py - p.sy));
+        for (const p of ui.poses()) {
+          if (p.lead > 0) most = Math.max(most, p.lead);
+          else worst = Math.max(worst, Math.hypot(p.px - p.sx, p.py - p.sy));
+        }
       }
-      return worst;
+      return { off: worst, lead: most };
     }, FRAME_MS);
     // Пауза (решение 28 журнала): кадр не меняется — ни ход, ни косметика.
     await page.click('[data-hud="play"]');
@@ -138,11 +144,16 @@ test('«меньше движения»: тела идут ровно по св�
     await advance(page, 60);
     const b = await snapshot(page);
     await page.close();
-    return { off, pausedSame: a === b };
+    return { off, lead, pausedSame: a === b };
   };
   const reduced = await drift('&reduced=1');
   const live = await drift('&reduced=0');
   expect(reduced.off, 'в режиме «меньше движения» тело стоит на своём ходу').toBeLessThan(1e-6);
+  // Подвод ко входу есть в обоих режимах и не длиннее двух клеток (D322).
+  for (const r of [reduced, live]) {
+    expect(r.lead, 'подвод ко входу, px поля').toBeGreaterThan(0);
+    expect(r.lead).toBeLessThanOrEqual(64 + 1e-6);
+  }
   expect(live.off, 'без режима тело блуждает поперёк хода (D291)').toBeGreaterThan(0.5);
   // …и недалеко: до 3 px поперёк и до 2,2 px продольного хода (D291), а не на толщину тела у стенки.
   expect(live.off, 'наибольший отход нарисованного тела от хода ядра, px поля').toBeLessThan(4);
@@ -211,14 +222,15 @@ test('без скачков на ×1: за кадр тело уходит от �
   await startWave(page);
   const jump = await page.evaluate(async (dt) => {
     const ui = (globalThis as HookGlobal).__antigen?.ui;
-    if (ui === undefined) return { worst: Infinity, pairs: 0, bends: 0 };
-    let prev = new Map<number, { px: number; py: number; sx: number; sy: number }>();
+    if (ui === undefined) return { worst: Infinity, pairs: 0, bends: 0, leads: 0 };
+    let prev = new Map<number, { px: number; py: number; sx: number; sy: number; lead: number }>();
     // Курс хода по ядру у каждого тела и накопленный поворот: больше 60° — тело прошло излом пути.
     const course = new Map<number, number>();
     const turned = new Map<number, number>();
     let worst = 0;
     let pairs = 0;
     let bends = 0;
+    let leads = 0;
     // 1500 кадров (25 с, 500 тиков), а не 900: с D309 дикий тип идёт по сосуду, и первый излом его
     // пути — поворот у столбца 20 после двадцати клеток ряда 2 или 13 (~340 тиков от входа). За 900
     // кадров (300 тиков) до излома не доходил никто, и проверка ниже стала бы пустой. На изломе тело
@@ -229,6 +241,11 @@ test('без скачков на ×1: за кадр тело уходит от �
       for (const [id, a] of cur) {
         const b = prev.get(id);
         if (b === undefined) continue;
+        // Подвод ко входу (D322) нарочно быстрее хода ядра: рисунок догоняет место ядра за 1,45 клетки.
+        if (a.lead > 0 || b.lead > 0) {
+          leads++;
+          continue;
+        }
         const drawn = Math.hypot(a.px - b.px, a.py - b.py);
         const sim = Math.hypot(a.sx - b.sx, a.sy - b.sy);
         worst = Math.max(worst, drawn - sim);
@@ -247,11 +264,12 @@ test('без скачков на ×1: за кадр тело уходит от �
       if ((globalThis as HookGlobal).__antigen?.run?.state !== 'wave' && f > 10) break;
     }
     for (const sum of turned.values()) if (sum > Math.PI / 3) bends++;
-    return { worst, pairs, bends };
+    return { worst, pairs, bends, leads };
   }, FRAME_MS);
   // Проверка не пустая: тел в кадрах много, и изломы пути среди пройденного есть.
   expect(jump.pairs, 'пар кадров одного тела').toBeGreaterThan(1000);
   expect(jump.bends, 'тел, прошедших излом пути').toBeGreaterThan(0);
+  expect(jump.leads, 'пар кадров на подводе ко входу — они не в счёт').toBeGreaterThan(0);
   expect(jump.worst, 'наибольший скачок сверх своего хода, px поля').toBeLessThan(0.8);
 });
 

@@ -39,7 +39,7 @@ function varName(role: string): string {
 }
 
 /**
- * Переменные палитры: роли основы и тона интерфейса.
+ * Переменные палитры: роли основы, тона интерфейса и у поля «Препарата» — тень листка над тканью.
  *
  * @param pal палитра вида поля
  */
@@ -50,6 +50,9 @@ export function paletteVars(pal: Palette): Record<string, string> {
   if (iface !== undefined) {
     for (const [role, value] of Object.entries(iface)) out[varName(role)] = cssColor(value);
   }
+  // Тень листка интерфейса над тканью «Препарата» (D322): тон ткани, а не интерфейса.
+  const field = pal.living?.field;
+  if (field !== undefined) out['--c-tissue-shade'] = cssColor(field.shade);
   return out;
 }
 

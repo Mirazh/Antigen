@@ -1,5 +1,7 @@
 /**
  * Раскладка интерфейса забега — D288, GDD §14.3: поле и панель одной группой по центру окна.
+ * Погружённая композиция «Препарата» (D322) — `immersiveLayout` поверх неё: те же размеры, полосы у
+ * краёв страницы и поля ткани вокруг карты.
  *
  * Поле 3:2 получает высоту окна за вычетом полос и отступов; панель стоит рядом и берёт то, что
  * осталось, в пределах удобной для чтения ширины; если окну не хватает ширины, поле ужимается по ней.
@@ -135,6 +137,92 @@ export function computeLayout(winW: number, winH: number, cellsW: number, cellsH
     top: { x: x0, y: y0, w: gw, h: TH },
     panel: { x: Math.round(x0 + fw + G), y: field.y, w: PW, h: Math.round(fh + GV + BH) },
     bottom: { x: x0, y: Math.round(field.y + fh + GV), w: fw, h: BH },
+  };
+}
+
+/** Сколько клеток ткани от края карты до края страницы с каждой стороны (D322), с запасом в клетку. */
+export interface Margins {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+
+/** Раскладка погружённой композиции: та же раскладка окна и поля ткани вокруг карты (D322). */
+export interface ImmersiveLayout extends UiLayout {
+  margins: Margins;
+}
+
+/** Сколько сосуда хотя бы видно левее входа, клетки (D322): враг приходит из-за края окна. */
+const MIN_INLET_CELLS = 0.8;
+
+/**
+ * Раскладка погружённой композиции (D322): ткань — на всё окно, полосы и панель — листками поверх
+ * спокойной периферии.
+ *
+ * Масштаб поля, масштаб интерфейса и размеры коробок — у `computeLayout` (D288, D302, D303, D318):
+ * клетки и существа того же размера. Меняется только, где они стоят:
+ * - полосы прижаты к верхнему и нижнему краю страницы, панель — под верхней полосой до низа;
+ * - поле стоит по высоте посередине между полосами: при масштабе `computeLayout` карта целиком между
+ *   ними (C18.6), а формула и при другом масштабе пустила бы под полосы только крайние ряды карты —
+ *   ряды 0 и 15 `bloodstream`, плотную ткань;
+ * - поле и панель — группой по центру окна, панель после всей ширины карты; левее поля видно хотя
+ *   бы 0,8 клетки сосуда, уходящего за край окна, если на это хватает ширины.
+ * В окнах, где поле упирается в высоту (16:9, 21:9), группа стоит там же, где у `computeLayout`, со
+ * сдвигом до нескольких пикселей ради 0,8 клетки сосуда.
+ *
+ * @param winW ширина окна, CSS px
+ * @param winH высота окна, CSS px
+ * @param cellsW ширина биома в клетках
+ * @param cellsH высота биома в клетках
+ * @param noteH высота полосы предупреждения малого окна (D302), как у `computeLayout`
+ */
+export function immersiveLayout(
+  winW: number,
+  winH: number,
+  cellsW: number,
+  cellsH: number,
+  noteH = 0,
+): ImmersiveLayout {
+  const base = computeLayout(winW, winH, cellsW, cellsH, noteH);
+  const { ui, big, W, H } = base;
+  const note = base.shrunk ? noteH : 0;
+  const s = base.field.s;
+  const M = (big ? 16 : 8) * ui;
+  const G = (big ? 20 : 16) * ui;
+  const TH = (big ? 56 : 48) * ui;
+  const BH = (big ? 56 : 50) * ui;
+  const GV = (big ? 8 : 6) * ui;
+  const cell = CELL_PX * s;
+  const PW = base.panel.w;
+  const fw = cellsW * cell;
+  const fh = cellsH * cell;
+  // Панель — после всей ширины карты (последний столбец — плотная ткань) и промежутка G, как у игры.
+  const xmin = M + MIN_INLET_CELLS * cell;
+  let x = Math.max(xmin, Math.round((W - (fw + G + PW)) / 2));
+  let px = Math.round(x + fw + G);
+  if (px + PW > W - M) {
+    px = Math.round(W - M - PW);
+    x = Math.round(Math.min(x, px - G - fw));
+  }
+  const py = Math.round(note + M + TH + GV);
+  const tx = Math.max(M, x);
+  // По вертикали внутренние ряды — между полосами, крайние могут уйти под них.
+  const ymin = note + M + TH + GV - cell;
+  const ymax = H - M - BH - GV - (cellsH - 1) * cell;
+  const y = Math.round((ymin + ymax) / 2);
+  return {
+    ...base,
+    field: { x, y, w: fw, h: fh, s },
+    top: { x: tx, y: note + M, w: Math.round(px + PW - tx), h: TH },
+    panel: { x: px, y: py, w: PW, h: Math.round(H - py - M) },
+    bottom: { x: tx, y: Math.round(H - M - BH), w: Math.round(Math.min(fw, px - G - tx)), h: BH },
+    margins: {
+      l: Math.ceil(x / cell) + 1,
+      t: Math.ceil(y / cell) + 1,
+      r: Math.ceil((W - x - fw) / cell) + 1,
+      b: Math.ceil((H - y - fh) / cell) + 1,
+    },
   };
 }
 

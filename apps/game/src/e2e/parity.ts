@@ -250,8 +250,11 @@ export interface AntigenUiHook {
   advance(frames: number, dtMs: number): Promise<void>;
   /** Снимок сцены Pixi — base64 PNG: для сверки двух прогонов побайтно. */
   snapshot(): Promise<string>;
-  /** Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля. */
-  poses(): { id: number; px: number; py: number; sx: number; sy: number }[];
+  /**
+   * Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля, и сдвиг
+   * рисунка подводом ко входу (D322), px поля: 0 — тело не на подводе.
+   */
+  poses(): { id: number; px: number; py: number; sx: number; sy: number; lead: number }[];
   /** Следы мира «Препарата»: вспышки и остатки гибели (D290); `null` у `infographic`. */
   worldStats(): {
     flashes: [string, number][];

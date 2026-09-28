@@ -721,6 +721,9 @@ export function paintTissueK(F: TissueFields, C: TissueColors, seed: number, K: 
   return P;
 }
 
+/** Сколько точек пробует под начало волокна ткань поля 768×512 (24×16 клеток). */
+export const FIBER_TRIES = 1300;
+
 /**
  * Волокна коллагена и края входов — Canvas2D поверх растра, в единицах поля (контекст уже
  * масштабирован под плотность растра).
@@ -732,6 +735,9 @@ export function paintTissueK(F: TissueFields, C: TissueColors, seed: number, K: 
  * @param fiber тон волокон
  * @param plasma2 тон плазмы у входа
  * @param seed сид косметики
+ * @param tries сколько случайных точек пробовать под начало волокна: волокно начинается только в
+ *   строме. 1300 — на поле 768×512; ткань на всё окно (D322) пробует пропорционально своей площади,
+ *   иначе строма карты получала бы волокон в разы меньше
  */
 export function drawTissueOverlay(
   ctx: CanvasRenderingContext2D,
@@ -741,11 +747,12 @@ export function drawTissueOverlay(
   fiber: number,
   plasma2: number,
   seed: number,
+  tries = FIBER_TRIES,
 ): void {
   const { W, H } = F;
   const fr = rngFor('fibers2', seed);
   ctx.lineCap = 'round';
-  for (let k = 0; k < 1300; k++) {
+  for (let k = 0; k < tries; k++) {
     let x = fr() * W;
     let y = fr() * H;
     if (region[(y | 0) * W + (x | 0)] !== REGION.stroma) continue;

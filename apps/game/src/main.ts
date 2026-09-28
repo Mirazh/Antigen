@@ -54,9 +54,10 @@ import type { Palette } from './render/palette';
 import { loadPalette } from './render/palette';
 import type { Playback } from './render/playback';
 import { createPlayback } from './render/playback';
-import { startTissue, textureDensity, tissueDensity } from './render/preparat/tissue-client';
+import type { TissueFeed } from './render/preparat/tissue-client';
+import { startTissue, textureDensity } from './render/preparat/tissue-client';
 import { StainWorld } from './render/preparat/world';
-import type { WorldUi } from './render/preparat/world';
+import type { FieldRect, WorldUi } from './render/preparat/world';
 import type { PlayWave, RunMachine, RunModel } from './state/run';
 import { createRunMachine } from './state/run';
 import type { Store, UiState } from './state/store';
@@ -69,8 +70,9 @@ import { affordableTower, drawBuildGhost, mountBuildPanel } from './ui/build-pan
 import { mountHud, placingTower } from './ui/hud';
 import { panelPainters } from './ui/icons';
 import { attachInput } from './ui/input';
-import { computeLayout, isShrunk } from './ui/layout';
-import { applyPaletteVars } from './ui/palette-css';
+import type { UiLayout } from './ui/layout';
+import { computeLayout, immersiveLayout, isShrunk } from './ui/layout';
+import { applyPaletteVars, cssColor } from './ui/palette-css';
 import { detailTop, dropStale, selectTower } from './ui/selection';
 import { vsTower } from './ui/threats';
 
@@ -161,20 +163,23 @@ export function resolveLook(search: string): 'stain' | 'infographic' {
 }
 
 /**
- * Флаги поля «Препарата»: строение оболочки (D298), режим «меньше движения» (D291) и ручной ход кадров
- * для снимков и замеров (`?frames=manual`: тикер стоит, кадры даёт оснастка).
+ * Флаги поля «Препарата»: строение оболочки (D298), режим «меньше движения» (D291), композиция (D322)
+ * и ручной ход кадров для снимков и замеров (`?frames=manual`: тикер стоит, кадры даёт оснастка).
  */
 export interface FieldFlags {
   layers: boolean;
   rigid: boolean;
   reduced: boolean;
   manual: boolean;
+  /** Погружённая композиция (D322): ткань на всё окно; `?comp=original` — прежняя, поле на фоне. */
+  immersive: boolean;
 }
 
 /**
  * Флаги поля из адреса и системной настройки. Оболочка по умолчанию — «Слои» (D298); `?shell=plain` —
  * прежний вид без слоёв, для сравнения; `?shell=rigid` — отладочная «Жёсткость» (стенка не уступает
  * удару) поверх слоёв. `?reduced=1|0` — режим «меньше движения» поверх `prefers-reduced-motion`.
+ * `?comp=original` — прежняя композиция, поле прямоугольником на фоне: для сравнения и отката (D322).
  *
  * @param search строка запроса страницы
  * @param prefersReduced системная настройка «меньше движения»
@@ -183,7 +188,13 @@ export function resolveFlags(search: string, prefersReduced: boolean): FieldFlag
   const q = new URLSearchParams(search);
   const shell = q.get('shell');
   const reduced = q.has('reduced') ? q.get('reduced') === '1' : prefersReduced;
-  return { layers: shell !== 'plain', rigid: shell === 'rigid', reduced, manual: q.get('frames') === 'manual' };
+  return {
+    layers: shell !== 'plain',
+    rigid: shell === 'rigid',
+    reduced,
+    manual: q.get('frames') === 'manual',
+    immersive: q.get('comp') !== 'original',
+  };
 }
 
 /** Сложность прототипа: фаза 0 идёт на `outbreak`, и запуск передаёт её ЯВНО (D213). */
@@ -565,6 +576,7 @@ function publishHook(deps: {
   stage(): { x: number; y: number; s: number };
   pixi: RenderApp;
   world: StainWorld | null;
+  tissue: TissueFeed | null;
   current: CurrentWave;
   manual: boolean;
 }): void {
@@ -637,8 +649,8 @@ function publishHook(deps: {
       return [...deps.registry.live()]
         .filter((c) => c.placed)
         .map((c) => {
-          const v = pb.view(c.id) as unknown as { sx?: number; sy?: number } | undefined;
-          return { id: c.id, px: c.px, py: c.py, sx: v?.sx ?? c.x, sy: v?.sy ?? c.y };
+          const v = pb.view(c.id) as unknown as { sx?: number; sy?: number; lead?: number } | undefined;
+          return { id: c.id, px: c.px, py: c.py, sx: v?.sx ?? c.x, sy: v?.sy ?? c.y, lead: v?.lead ?? 0 };
         });
     },
     worldStats: () =>
@@ -648,8 +660,8 @@ function publishHook(deps: {
             flashes: deps.world.stats.flashes,
             residues: deps.world.stats.residues,
             tissueK: deps.world.tissueK,
-            // Плотность, которую ткань догоняет при нынешнем масштабе поля: снимок сравним, когда она пришла.
-            tissueTarget: tissueDensity(deps.pixi.app.stage.scale.x, globalThis.devicePixelRatio || 1),
+            // Плотность, которую ткань догоняет при нынешнем окне: снимок сравним, когда она пришла.
+            tissueTarget: deps.tissue?.target() ?? 1,
           },
   };
   let manualNow = deps.pixi.app.ticker.lastTime > 0 ? deps.pixi.app.ticker.lastTime : 0;
@@ -725,7 +737,9 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const registry = new CreatureRegistry();
   // Идущая волна для кадра (время волны, нарисованные позиции) и перезапрос растра ткани под окно.
   const current: CurrentWave = { loop: null, pb: null, step: null };
-  let refitTissue = (): void => {};
+  let tissue: TissueFeed | null = null;
+  // Погружённая композиция (D322) — у поля «Препарата»: эталон `infographic` остаётся полем на фоне.
+  const immersive = look === 'stain' && flags.immersive;
   const world =
     look === 'stain'
       ? new StainWorld({
@@ -745,7 +759,10 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // Мир рисует кадр ПОСЛЕ шага волны (интерполяция уже поставила существа в позиции кадра, D130) и
     // ДО отрисовки Pixi (она стоит на `LOW`): иначе кадр показывал бы позы прошлого.
     render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW + 1);
-    refitTissue = startTissue(world, render);
+    tissue = startTissue(world, render);
+    // Тон дальней периферии — фоном страницы, пока растр ткани догоняет выросшее окно (D322).
+    world.onFar = (rgb): void =>
+      document.documentElement.style.setProperty('--c-far', `rgb(${rgb[0]} ${rgb[1]} ${rgb[2]})`);
     // Системная настройка «меньше движения» сменилась во время игры — поле следует ей, если адрес
     // не задал режим явно (`?reduced=`).
     if (!new URLSearchParams(location.search).has('reduced')) {
@@ -933,6 +950,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     },
     pixi: render,
     world,
+    tissue,
     current,
     manual: flags.manual,
   });
@@ -956,7 +974,58 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     ready: onReady,
     layout,
     towerAt: (x, y) => (world !== null ? world.pickTower(x, y) : towerInCell(layout, x, y)),
+    immersive,
   });
+
+  // Листки интерфейса поверх ткани (D322): под каждым — пятно покоя. Листки меняются чаще раскладки —
+  // приходят карты, открываются подробности, меняется режим нижней зоны, — поэтому их прямоугольники
+  // переснимаются на любую перемену полос и панели, раз в кадр.
+  const root = document.documentElement;
+  let sheetsKey = '';
+  let sheetsQueued = false;
+  const refreshSheets = (): void => {
+    if (!immersive || world === null || sheetsQueued) return;
+    sheetsQueued = true;
+    requestAnimationFrame(() => {
+      sheetsQueued = false;
+      const L = store.get().layout;
+      if (L === null) return;
+      const rects: FieldRect[] = [...document.querySelectorAll<HTMLElement>(SHEETS)]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0)
+        .map((r) => ({
+          x: (r.left + globalThis.scrollX - L.field.x) / L.field.s,
+          y: (r.top + globalThis.scrollY - L.field.y) / L.field.s,
+          w: r.width / L.field.s,
+          h: r.height / L.field.s,
+        }));
+      const key = rects
+        .map((r) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`)
+        .join(';');
+      if (key === sheetsKey) return;
+      sheetsKey = key;
+      world.setSheets(rects);
+    });
+  };
+  if (immersive) {
+    root.dataset.comp = 'immersive';
+    const F = pal.living?.field;
+    if (F !== undefined) root.style.setProperty('--c-far', cssColor(F.wall2));
+    const sizes = new ResizeObserver(refreshSheets);
+    const watch = (): void => {
+      sizes.disconnect();
+      for (const el of document.querySelectorAll<HTMLElement>(SHEETS)) sizes.observe(el);
+      refreshSheets();
+    };
+    // Значения HUD переписываются каждый кадр — это замена текстовых узлов, листков она не меняет:
+    // пересъёмка — только когда пришёл или ушёл элемент.
+    const structural = (ms: MutationRecord[]): boolean =>
+      ms.some((m) => [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === Node.ELEMENT_NODE));
+    new MutationObserver((ms) => {
+      if (structural(ms)) watch();
+    }).observe(app, { childList: true, subtree: true });
+    watch();
+  } else root.dataset.comp = 'original';
 
   // Значения, меняющиеся каждый кадр, — после мира: он уже поставил тела и записал их нарисованные
   // места в реестр (D291), и карточка врага встаёт рядом с тем, что видно (D249, D288).
@@ -997,7 +1066,10 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     const winH = globalThis.innerHeight;
     const shrunk = isShrunk(winW, winH);
     winNote.hidden = !shrunk;
-    const L = computeLayout(winW, winH, biome.width, biome.height, shrunk ? winNote.offsetHeight : 0);
+    const noteH = shrunk ? winNote.offsetHeight : 0;
+    // Погружённая композиция (D322): те же размеры, полосы у краёв страницы, ткань вокруг карты.
+    const IL = immersive ? immersiveLayout(winW, winH, biome.width, biome.height, noteH) : null;
+    const L: UiLayout = IL ?? computeLayout(winW, winH, biome.width, biome.height, noteH);
     render.resize({ W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s });
     Object.assign(panel.style, {
       left: `${L.panel.x}px`,
@@ -1008,12 +1080,22 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     });
     // Страница меньше 720×405 с полосой предупреждения прокручивается, а не ужимается (D302).
     Object.assign(app.style, { minWidth: L.shrunk ? `${L.W}px` : '', minHeight: L.shrunk ? `${L.H}px` : '' });
-    const root = document.documentElement;
     root.classList.toggle('small', !L.big);
     root.classList.toggle('roomy', L.panel.h / L.ui >= ROOMY_PANEL_H);
     store.set({ layout: L });
     world?.setDensity(textureDensity(L.field.s, globalThis.devicePixelRatio || 1));
-    refitTissue();
+    if (IL !== null) {
+      const s = L.field.s;
+      // сколько поля видно за краями карты — столько сосуда видно за входом (D322)
+      world?.setInlet({
+        l: L.field.x / s,
+        t: L.field.y / s,
+        r: (L.W - L.field.x - L.field.w) / s,
+        b: (L.H - L.field.y - L.field.h) / s,
+      });
+      tissue?.refit(IL.margins);
+    } else tissue?.refit(null);
+    refreshSheets();
   };
   fit();
   window.addEventListener('resize', fit);
@@ -1034,6 +1116,13 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   };
   watchDpr();
 }
+
+/**
+ * Листки интерфейса над тканью (D322): под ними ткань получает пятна покоя. Это коробки со своим фоном —
+ * группы значений и слоёв верхней полосы, нижняя полоса, шапка панели, карты, подсказка, подробности
+ * и башни магазина.
+ */
+const SHEETS = '.top > *, .bottom, .panel__head, .card, .hint, .panel__empty, .detail, .shop__item';
 
 /** Сколько мс следа тела держит реестр: упреждение выбора 0,18 с с запасом на дрожь кадров. */
 const PICK_TRAIL_MS = 300;
@@ -1076,6 +1165,7 @@ export function worldUi(s: Readonly<UiState>, content: ContentIndex): WorldUi {
     routes: s.routes,
     build: s.buildLayer || placing !== null,
     hoverCell: s.hoverCell,
+    hoverOut: s.hoverOut,
     placing,
     cards: run?.cards ?? [],
     hpPermille: Math.trunc((hp * 1000) / content.tuning.run.coreHp),

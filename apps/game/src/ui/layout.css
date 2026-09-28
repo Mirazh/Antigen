@@ -949,3 +949,100 @@ button[aria-pressed='true'] .kbd {
   font-size: 14px;
   max-width: 340px;
 }
+
+/* ── Погружённая композиция «Препарата» (D322) ──
+ * Ткань — на всё окно, интерфейс — листками поверх спокойной периферии. Перенесено из исследования
+ * погружённого поля v1 (`docs/research/immersive-field/proto/immersive.css`, ветка
+ * `docs/art-directions-v2`). Всё — под `html[data-comp='immersive']`: прежняя композиция
+ * (`?comp=original`) и эталон `?look=infographic` идут стилями выше как есть. Размеры магазина не
+ * меняются: режим нижней зоны панели считается по их высоте. */
+html[data-comp='immersive'] {
+  /* Бумага листков — тон фона с долей прозрачности: ткань под листком угадывается. */
+  --imm-paper: color-mix(in srgb, var(--c-bg) 90%, transparent);
+  --imm-paper-solid: color-mix(in srgb, var(--c-bg) 96%, transparent);
+  --imm-edge: color-mix(in srgb, var(--c-ink) 14%, transparent);
+  --imm-shadow: 0 1px 2px color-mix(in srgb, var(--c-tissue-shade) 22%, transparent),
+    0 8px 22px color-mix(in srgb, var(--c-tissue-shade) 18%, transparent);
+}
+/* Под канвасом, пока ткань считается или догоняет выросшее окно, — тон дальней периферии, а не бумага. */
+html[data-comp='immersive'] body {
+  background: var(--c-far, var(--c-bg));
+}
+
+/* Верхняя полоса: группы значений и слоёв — отдельными листками одной высоты. */
+html[data-comp='immersive'] .top {
+  gap: 8px;
+  align-items: stretch;
+  padding-bottom: 6px;
+}
+html[data-comp='immersive'] .top > .stat,
+html[data-comp='immersive'] .top > .tools {
+  background: var(--imm-paper);
+  border: 1px solid var(--imm-edge);
+  border-radius: 10px;
+  box-shadow: var(--imm-shadow);
+  backdrop-filter: blur(6px);
+  padding: 3px 10px 4px;
+  justify-content: center;
+}
+html[data-comp='immersive'] .top > .tools {
+  padding: 4px 6px;
+}
+
+/* Нижняя полоса — один листок. Содержимое стоит там же, что у прежней композиции: строки состояния
+ * подобраны под её ширину (D320), и поля листка внутри полосы вернули бы обрезку в окнах 960×540.
+ * Листок — подложкой чуть шире полосы: слева и справа ложится на периферию и промежуток до панели,
+ * сверху даёт место полосе хода волны. */
+html[data-comp='immersive'] .bottom {
+  isolation: isolate;
+}
+html[data-comp='immersive'] .bottom::before {
+  content: '';
+  position: absolute;
+  inset: -5px -8px 0 -12px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--imm-paper);
+  border: 1px solid var(--imm-edge);
+  border-radius: 12px;
+  box-shadow: var(--imm-shadow);
+  backdrop-filter: blur(6px);
+}
+html[data-comp='immersive'].small .bottom::before {
+  inset: -5px -6px 0 -8px;
+}
+
+/* Панель без сплошного фона колонки: листками — шапка, карты, подробности, подсказка и магазин. */
+html[data-comp='immersive'] #panel {
+  background: transparent;
+}
+html[data-comp='immersive'] .panel__empty,
+html[data-comp='immersive'] .hint {
+  background: var(--imm-paper-solid);
+  border: 1px solid var(--imm-edge);
+  box-shadow: var(--imm-shadow);
+  backdrop-filter: blur(6px);
+}
+html[data-comp='immersive'] .card,
+html[data-comp='immersive'] .detail,
+html[data-comp='immersive'] .shop__item {
+  box-shadow: var(--imm-shadow);
+}
+html[data-comp='immersive'] .panel__head,
+html[data-comp='immersive'] .dz__below {
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: var(--imm-paper);
+  border: 1px solid var(--imm-edge);
+  box-shadow: var(--imm-shadow);
+  backdrop-filter: blur(6px);
+}
+html[data-comp='immersive'] .panel__head {
+  align-self: flex-start;
+}
+/* «Ниже ещё» — ярлыком-листком, как шапка: полоса-растушёвка в бумагу легла бы на ткань, а текст
+ * прямо на ткани не держит контраст 4,5:1 (C18.6). */
+html[data-comp='immersive'] .dz__below {
+  width: fit-content;
+  margin: 6px 0 0 auto;
+}

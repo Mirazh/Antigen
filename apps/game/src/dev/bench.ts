@@ -208,7 +208,7 @@ async function main(): Promise<void> {
     ui: () => uiState,
   });
   world.redrawStatics(layout);
-  startTissue(world, app);
+  startTissue(world, app).refit(null);
   registry.begin(spec);
   const pb = createPlayback({ spec, layers: app, pal, views: (g, id) => world.view(g, id) });
 

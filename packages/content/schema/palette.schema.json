@@ -81,8 +81,8 @@
         "field": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Ткань: просвет и плазма, строма, коллаген, плотная ткань, мембраны и ядра клеток фона, кромка",
-          "required": ["lumen", "plasma2", "stroma", "stroma2", "fiber", "wall", "wall2", "membrane", "nucleus", "chromatin", "endoNucleus", "edge"],
+          "description": "Ткань: просвет и плазма, строма, коллаген, плотная ткань, мембраны и ядра клеток фона, кромка и тень листка интерфейса над тканью (D322)",
+          "required": ["lumen", "plasma2", "stroma", "stroma2", "fiber", "wall", "wall2", "membrane", "nucleus", "chromatin", "endoNucleus", "edge", "shade"],
           "properties": {
             "lumen": { "$ref": "#/definitions/hex" },
             "plasma2": { "$ref": "#/definitions/hex" },
@@ -95,7 +95,8 @@
             "nucleus": { "$ref": "#/definitions/hex" },
             "chromatin": { "$ref": "#/definitions/hex" },
             "endoNucleus": { "$ref": "#/definitions/hex" },
-            "edge": { "$ref": "#/definitions/hex" }
+            "edge": { "$ref": "#/definitions/hex" },
+            "shade": { "$ref": "#/definitions/hex" }
           }
         },
         "microbe": {
