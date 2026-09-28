@@ -289,6 +289,40 @@ describe('D288 · HUD забега', () => {
     expect(element('#hud [data-hud="top"]').textContent).toContain(ru['ui.hud.label.atp']);
   });
 
+  it('D321 · в фазе строительства за АТФ стоит доход прошлой волны, разбивка — в подсказке браузера', () => {
+    // Чистая волна: все три слагаемых ненулевые, «+N» — сумма ядра `total`, а не своё сложение HUD.
+    const income = { wave: 1, base: 48, kills: 15, perfect: 17, total: 80, leaked: 0 };
+    const { store } = mountAll(runModel(), { atp: 90, income });
+    // Число АТФ — своим узлом, как прежде: «+80» к нему не приклеено.
+    expect(hudText('atp')).toBe(t('ui.hud.value.atp', { atp: 90 }));
+    const plus = element('#hud [data-hud="atp-income"]');
+    const stat = element('#hud [data-hud="top"] .stat');
+    expect(plus.textContent).toBe(t('ui.hud.value.income', { income: 80 }));
+    expect(plus.textContent).toBe('+80');
+    expect(plus.title, 'подсказка браузера по наведению (D307: своей всплывающей нет)').toBe(
+      t('ui.hud.income_title', income),
+    );
+    expect(stat.getAttribute('aria-label'), 'экранный чтец слышит разбивку').toBe(
+      t('ui.hud.atp_income', { ...income, atp: 90, income: 80 }),
+    );
+
+    // Отчёт (после последней волны он висит до дедлайна) и победа: тратить некуда, прибавки нет.
+    for (const state of ['report', 'victory'] as const) {
+      act(() => store.set({ run: runModel({ state }) }));
+      expect(plus.textContent, state).toBe('');
+      expect(plus.hasAttribute('title'), state).toBe(false);
+      expect(stat.getAttribute('aria-label'), state).toBe(t('ui.hud.atp', { atp: 90 }));
+    }
+    act(() => store.set({ run: runModel() }));
+    expect(plus.textContent).toBe('+80');
+
+    // Волна пошла — прошлый доход не показывается.
+    act(() => store.set({ income: null }));
+    expect(plus.textContent).toBe('');
+    expect(plus.hasAttribute('title')).toBe(false);
+    expect(stat.getAttribute('aria-label')).toBe(t('ui.hud.atp', { atp: 90 }));
+  });
+
   it('HP ядра во время волны — живое число, полоса — доля стартового, метка — состояние D286', () => {
     const max = content.tuning.run.coreHp;
     const { store } = mountAll(runModel({ state: 'wave' }));

@@ -61,6 +61,43 @@ export function waveIncome(
   difficulty: DifficultyId,
   killedBiomassInAura = 0,
 ): number {
+  return waveIncomeParts(tuning, wave, killedBiomass, leakedBiomass, difficulty, killedBiomassInAura).total;
+}
+
+/** Три слагаемых дохода за волну §11.2 по отдельности; их сумма — `waveIncome`. */
+export interface WaveIncomeParts {
+  /** `incomeBase + incomeSlope × w`. */
+  base: number;
+  /** Плата за убитую биомассу, суммой за волну (D12). */
+  kills: number;
+  /** Бонус за волну без утечек; при любой утечке — 0. */
+  perfect: number;
+  /** `base + kills + perfect` — ровно то, что получает игрок; второй суммы нигде нет. */
+  total: number;
+}
+
+/**
+ * Доход за волну по слагаемым: то, что счётчик АТФ раскладывает в подсказке (D321).
+ *
+ * Формула и сумма живут здесь, а `waveIncome` только берёт `total`: складывай представление
+ * слагаемые само, «+N» у счётчика мог бы разойтись с разбивкой рядом и с суммой, которую получил игрок.
+ * Отказы — те же, что у `waveIncome`, и с тем же именем в тексте: вызывающий видит одну функцию.
+ *
+ * @param tuning ручки контента: `economy` и `difficulty` (§18.5)
+ * @param wave НОМЕР ЗАВЕРШЁННОЙ волны `w` — той, за которую платят
+ * @param killedBiomass Σ `biomassCost` убитых за волну (`WaveResult.killedBiomass`)
+ * @param leakedBiomass Σ `biomassCost` утёкших за волну: ноль и только ноль даёт бонус
+ * @param difficulty сложность забега; умолчания у неё нет (D213)
+ * @param killedBiomassInAura Σ `biomassCost` убитых в ауре `t_helper.b1` — фаза 1, в фазе 0 ноль
+ */
+export function waveIncomeParts(
+  tuning: Tuning,
+  wave: number,
+  killedBiomass: number,
+  leakedBiomass: number,
+  difficulty: DifficultyId,
+  killedBiomassInAura = 0,
+): WaveIncomeParts {
   if (!Number.isInteger(wave) || wave < 1) {
     throw new RangeError(`waveIncome: волна ${wave} — целое ≥ 1 (C2: волны нумеруются с единицы)`);
   }
@@ -80,5 +117,5 @@ export function waveIncome(
   const sum = killedBiomass + Math.trunc((AURA_BONUS_PERCENT * killedBiomassInAura) / PERCENT);
   const kills = Math.trunc((sum * PERMILLE) / (economy.killDivisor * profile.biomassMultPermille));
   const perfect = leakedBiomass === 0 ? economy.noLeakBase + economy.noLeakSlope * wave : 0;
-  return base + kills + perfect;
+  return { base, kills, perfect, total: base + kills + perfect };
 }
