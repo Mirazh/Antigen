@@ -739,35 +739,43 @@ async function clipAudit(page: Page, S: ReturnType<typeof fitStrings>): Promise<
   })(${JSON.stringify(S)})`);
 }
 
-for (const win of TEXT_WINDOWS) {
-  test.describe(`обрезка текста, окно ${win.w}×${win.h}`, () => {
-    test.use({ viewport: { width: win.w, height: win.h }, deviceScaleFactor: 1 });
+test.describe('обрезка текста', () => {
+  // Волна 1 идёт в самом маленьком окне: кадр там дешевле всего, а на CI WebKit рисует программно, и
+  // в окне 1920×1080 одна волна не укладывалась в две минуты. Остальные окна — сменой размера того же
+  // забега: раскладка пересчитывается по событию окна.
+  test.use({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
 
-    test('ни одна строка интерфейса не обрезается: карточки угроз, магазин, строка состояния', async ({ page }) => {
-      test.setTimeout(120_000);
-      // Карточки угроз есть со второй фазы строительства: волна 1 проходит на ручном ходе кадров.
-      await page.goto(`/?seed=${SEED}&frames=manual`);
-      await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.run?.state === 'build');
-      await page.evaluate(() => {
-        const run = (globalThis as HookGlobal).__antigen?.run;
-        run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
-        run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
-        void run?.ready();
-      });
-      await page.click('[data-hud="speed-3"]');
-      for (let i = 0; i < 200; i++) {
-        const done = await page.evaluate(async () => {
-          const hook = (globalThis as HookGlobal).__antigen;
-          if (hook?.run?.state === 'build' && hook.run.wave >= 2) return true;
-          await hook?.ui?.advance(30, 1000 / 60);
-          return false;
-        });
-        if (done) break;
-      }
-      await expect(page.locator('#panel .card')).toHaveCount(3);
-      // Узел текста сменился после кадра: замер — после него.
-      await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.advance(2, 1000 / 60));
-      expect(await clipAudit(page, fitStrings()), 'обрезанный текст').toEqual([]);
+  test('ни одна строка интерфейса не обрезается: карточки угроз, магазин, строка состояния — в пяти окнах', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    // Карточки угроз есть со второй фазы строительства: волна 1 проходит на ручном ходе кадров.
+    await page.goto(`/?seed=${SEED}&frames=manual`);
+    await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.run?.state === 'build');
+    await page.evaluate(() => {
+      const run = (globalThis as HookGlobal).__antigen?.run;
+      run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
+      run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
+      void run?.ready();
     });
+    await page.click('[data-hud="speed-3"]');
+    for (let i = 0; i < 200; i++) {
+      const done = await page.evaluate(async () => {
+        const hook = (globalThis as HookGlobal).__antigen;
+        if (hook?.run?.state === 'build' && hook.run.wave >= 2) return true;
+        await hook?.ui?.advance(30, 1000 / 60);
+        return false;
+      });
+      if (done) break;
+    }
+    await expect(page.locator('#panel .card')).toHaveCount(3);
+    const strings = fitStrings();
+    for (const win of TEXT_WINDOWS) {
+      await page.setViewportSize({ width: win.w, height: win.h });
+      await page.waitForTimeout(300);
+      // Узлы текста и раскладка сменились после кадра: замер — после него.
+      await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.advance(2, 1000 / 60));
+      expect.soft(await clipAudit(page, strings), `обрезанный текст, окно ${win.w}×${win.h}`).toEqual([]);
+    }
   });
-}
+});
