@@ -25,6 +25,7 @@ import type { BiomeData } from '../content/biome';
 import type { ContentIndex } from '../content/index';
 import type { Fitness } from '../evolve/fitness';
 import type { Population } from '../evolve/population';
+import type { Genome } from '../genome/genome';
 import { genomeAt, toStorage } from '../genome/genome';
 import type { Layout } from '../sim/layout';
 import type { GroupTelemetry } from '../sim/telemetry';
@@ -236,12 +237,17 @@ export function explain(
 }
 
 /**
- * Карта «закрепления» — чем добирается недобор кандидатов (D125, уточнено D227 и D237).
+ * Карта «закрепления» — чем добирается недобор кандидатов (D125, уточнено D227, D237 и D313).
  *
- * Берётся лучший по `value` элит НЕИСПОЛЬЗОВАННОЙ ниши, а в нём — ген с максимальным
- * `|v − d| / range` среди генов, которых нет в `usedGene`; при равенстве — меньший индекс гена.
- * Неиспользованных ниш не осталось — следующий по `value` элит той же ниши; не хватило и элит —
- * явная ошибка, а не карта из воздуха и не укороченный массив.
+ * Очередь элит — порядок D227: сперва элиты НЕИСПОЛЬЗОВАННЫХ ниш, затем остальные, внутри — по
+ * убыванию `value`. Берётся первый элит очереди, у которого есть ИЗМЕНИВШИЙСЯ свободный ген (D313),
+ * а в нём — ген с максимальным `|v − d| / range` среди генов вне `usedGene` с ненулевым
+ * отклонением; при равенстве — меньший индекс гена. Не хватило элит или ни у одного нет
+ * изменившегося свободного гена — явная ошибка, а не карта из воздуха и не укороченный массив.
+ *
+ * Прежнее правило брало максимум и при нулевом отклонении — то есть первый свободный ген, — и
+ * карта «закрепляла» ген, равный у элита дикому типу: «закрепила скорость» при дикой скорости, ровно
+ * та ложь, которую называет D271.
  *
  * Функция **меняет свои наборы**: ниша уходит в `usedNiche`, ген — в `usedGene`, элит — в
  * `usedElite`. Без этого три вызова подряд вернули бы одну и ту же карту, а её критерий приёмки
@@ -264,46 +270,38 @@ export function consolidation(
   usedGene: Set<number>,
   usedElite: Set<number>,
 ): Cand {
-  // Сравнение строгое, поэтому при равных `value` остаётся меньшее место в элите — вторичный ключ
-  // §17.2, без которого две одинаковые оценки давали бы разные карты.
-  let pick = -1;
-  for (let e = 0; e < elite.length; e++) {
-    if (usedElite.has(e) || usedNiche.has(population.niches[elite[e]])) continue;
-    if (pick < 0 || fitness[elite[e]].value > fitness[elite[pick]].value) pick = e;
+  // Очередь D227: элиты неиспользованных ниш раньше остальных, внутри — по убыванию `value`, при
+  // равенстве — меньшее место в элите (вторичный ключ §17.2, без которого две одинаковые оценки
+  // давали бы разные карты). «Остальные» — это и «следующий элит той же ниши» D227: когда
+  // неиспользованных ниш не осталось, все ниши уже названы картами.
+  const queue: number[] = [];
+  for (let e = 0; e < elite.length; e++) if (!usedElite.has(e)) queue.push(e);
+  if (queue.length === 0) {
+    throw new Error(
+      `consolidation: карту закрепления собрать не из чего — все ${elite.length} мест элиты уже названы ` +
+        `картами (D227: явная ошибка вместо меньше чем трёх карт)`,
+    );
   }
-  if (pick < 0) {
-    // Неиспользованных ниш не осталось — следующий по `value` элит той же ниши (D227). «Той же» и
-    // означает «любой оставшийся»: все ниши на этом шаге уже названы картами.
-    for (let e = 0; e < elite.length; e++) {
-      if (usedElite.has(e)) continue;
-      if (pick < 0 || fitness[elite[e]].value > fitness[elite[pick]].value) pick = e;
+  const fresh = (e: number): number => (usedNiche.has(population.niches[elite[e]]) ? 1 : 0);
+  queue.sort((a, b) => fresh(a) - fresh(b) || fitness[elite[b]].value - fitness[elite[a]].value || a - b);
+
+  let pick = -1;
+  let gene = -1;
+  for (const e of queue) {
+    gene = changedGene(genomeAt(population, elite[e]), content, usedGene);
+    if (gene >= 0) {
+      pick = e;
+      break;
     }
   }
   if (pick < 0) {
     throw new Error(
-      `consolidation: карту закрепления собрать не из чего — все ${elite.length} мест элиты уже названы ` +
-        `картами, а неиспользованных ниш не осталось (D227: явная ошибка вместо меньше чем трёх карт)`,
+      `consolidation: ни у одного из ${queue.length} свободных элит нет изменившегося гена вне уже названных — ` +
+        `закреплять нечего (D313: карта не называет ген, равный дикому типу)`,
     );
   }
 
   const child = elite[pick];
-  const genome = genomeAt(population, child);
-  let gene = -1;
-  let best = -1;
-  for (let i = 0; i < GENE_COUNT; i++) {
-    if (usedGene.has(i)) continue;
-    const data = content.genes[i];
-    const deviation = Math.abs(genome[i] - toStorage(data.default, data.scale));
-    const normalized = Math.trunc((deviation * PERMILLE) / content.GENE_RANGE[i]);
-    if (gene < 0 || normalized > best) {
-      gene = i;
-      best = normalized;
-    }
-  }
-  if (gene < 0) {
-    throw new Error(`consolidation: все ${GENE_COUNT} генов уже названы картами — закреплять нечего (D227)`);
-  }
-
   const niche = population.niches[child];
   usedNiche.add(niche);
   usedGene.add(gene);
@@ -320,6 +318,30 @@ export function consolidation(
     delta: 0,
     template: CONSOLIDATE,
   };
+}
+
+/**
+ * Ген закрепления у генома (D227, D313): максимальное `|v − d| / range` среди генов вне `usedGene`
+ * с НЕНУЛЕВЫМ отклонением, при равенстве — меньший индекс; такого гена нет — −1.
+ *
+ * Отклонение проверяется сырым, а не нормированным: нормировка усекает, и ген, чуть отошедший от
+ * дикого типа на широком диапазоне, дал бы ноль промилле, хотя он изменился.
+ */
+function changedGene(genome: Genome, content: ContentIndex, usedGene: Set<number>): number {
+  let gene = -1;
+  let best = -1;
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (usedGene.has(i)) continue;
+    const data = content.genes[i];
+    const deviation = Math.abs(genome[i] - toStorage(data.default, data.scale));
+    if (deviation === 0) continue;
+    const normalized = Math.trunc((deviation * PERMILLE) / content.GENE_RANGE[i]);
+    if (gene < 0 || normalized > best) {
+      gene = i;
+      best = normalized;
+    }
+  }
+  return gene;
 }
 
 /**
