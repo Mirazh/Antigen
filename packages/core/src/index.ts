@@ -211,6 +211,7 @@ export { accumulate, collectTelemetry, emptyTelemetry, emptyTelemetryLike, sumTe
 export type { TowerField } from './sim/towers';
 export {
   PERIODIC_INTERVAL_TICKS,
+  PERIODIC_UNITS_PER_HP,
   RETARGET_INTERVAL_TICKS,
   aoeTargets,
   applyDamage,
@@ -218,7 +219,7 @@ export {
   bakeTowerField,
   dpsEffective,
   hitTicksEff,
-  periodicDamage,
+  periodicUnits,
   priorityKey,
   selectTarget,
   slowPermilleAt,
