@@ -78,7 +78,7 @@ export function cardCount(
 }
 
 /**
- * Текст счётчика: полный и короткий — узкая карточка показывает короткий (CSS).
+ * Текст счётчика: полный и короткий — короткий показывается, когда полный не влез (`fitCount`).
  *
  * @param c счётчик
  */
@@ -195,7 +195,7 @@ export function carrierGenome(
 
 /**
  * Последствие изменения: «огонь ранит слабее». Строки последствий написаны для роста гена; у дельты
- * вниз и у закрепления последствие общее — «линия закрепила признак».
+ * вниз и у закрепления последствие общее — «признак закреплён» (D320).
  *
  * Исключение — `path_preference`: его строка «ходят и по ткани» говорит о значении гена у носителя,
  * и она своя, когда носитель проходит строму (`walksTissue`, D309), в том числе при дельте вниз. Без
@@ -243,7 +243,8 @@ export function answerTower(card: MutationCard, content: ContentIndex): string |
 }
 
 /**
- * Строка ответа: «Ответ: Комплемент (140 АТФ)» (D319) — или причина, если ответа нет (D232).
+ * Ответ в подробностях карты: «Ответ: Комплемент (140 АТФ)» (D319), со второй контрмерой — «… или
+ * Тучная клетка»; или причина, если ответа нет (D232).
  *
  * @param hints контрмеры карты
  * @param content индекс контента
@@ -251,14 +252,37 @@ export function answerTower(card: MutationCard, content: ContentIndex): string |
 export function answerText(hints: readonly CounterHint[], content: ContentIndex): string {
   const open = hints.filter((hint) => hint.available);
   const [first, second] = open;
-  if (first === undefined) {
-    const reason = hints[0]?.reason;
-    return reason === undefined ? '' : t(`counter.${reason}`);
-  }
+  if (first === undefined) return reasonText(hints);
   const price = content.towers[first.id]?.cost ?? 0;
   return second === undefined
     ? t('card.counter.one', { counter_name: first.id, price })
     : t('card.counter.two', { counter_name: first.id, price, counter_name_2: second.id });
+}
+
+/**
+ * Строка ответа в карточке угрозы — первая контрмера с ценой, так же, как строка магазина: «Тучная
+ * клетка 90» (D320). Рядом значок башни и «Показать», поэтому слово «Ответ» не нужно, а вторая
+ * контрмера — в подробностях (`answerText`): строки карточки постоянной высоты, и в узкой панели
+ * полный ответ обрезался. Нет ответа — причина (D232).
+ *
+ * @param hints контрмеры карты
+ * @param content индекс контента
+ */
+export function answerLine(hints: readonly CounterHint[], content: ContentIndex): string {
+  const first = hints.find((hint) => hint.available);
+  if (first === undefined) return reasonText(hints);
+  return t('ui.shop.item', { tower_name: first.id, price: content.towers[first.id]?.cost ?? 0 });
+}
+
+/**
+ * Причина, по которой ответа нет: «откроется в исследованиях» или «уже стоит…» (D232); пустая
+ * строка, если контрмер нет вовсе.
+ *
+ * @param hints контрмеры карты
+ */
+function reasonText(hints: readonly CounterHint[]): string {
+  const reason = hints[0]?.reason;
+  return reason === undefined ? '' : t(`counter.${reason}`);
 }
 
 /**

@@ -35,8 +35,14 @@ const RU = JSON.parse(
  */
 interface HookGlobal {
   __antigen?: {
-    run?: { state: string; build(action: { type: 'build'; tower: string; cell: number }): string | null };
+    run?: {
+      state: string;
+      wave: number;
+      build(action: { type: 'build'; tower: string; cell: number }): string | null;
+      ready(): unknown;
+    };
     ui?: {
+      advance(frames: number, dtMs: number): Promise<void>;
       state(): {
         creature: number | null;
         selectedTower: string | null;
@@ -51,6 +57,11 @@ interface HookGlobal {
     };
   };
 }
+
+/** Цены башен: строка ответа в карточке — имя с ценой, как в магазине (D320). */
+const TOWERS = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../packages/content/data/towers.json', import.meta.url)), 'utf8'),
+) as Record<string, { cost: number }>;
 
 /** Сид забега: тот же, что у съёмки кадров, — волна и её враги повторяются. */
 const SEED = '3A7F19C2';
@@ -593,3 +604,170 @@ test.describe('ввод и фокус, 1280×720', () => {
     expect((await uiState(page))?.stack).not.toContain('creature');
   });
 });
+
+/**
+ * Окна проверки обрезки: самые узкие панели (960×540, 960×700 — 296 px), узкая большая (1440×900 —
+ * 340 px), широкая (1920×1080) и узкое высокое окно (960×1440).
+ */
+const TEXT_WINDOWS = [
+  { w: 960, h: 540 },
+  { w: 960, h: 700 },
+  { w: 1440, h: 900 },
+  { w: 1920, h: 1080 },
+  { w: 960, h: 1440 },
+] as const;
+
+/**
+ * Строки, которых на экране второй фазы строительства нет, но которые встают в те же элементы: все
+ * ответы, причины, последствия, счётчики и строки состояния — с самыми длинными подстановками.
+ */
+function fitStrings(): {
+  answers: string[];
+  reasons: string[];
+  dangers: string[];
+  counts: [string, string][];
+  status: string[];
+} {
+  const longest = (xs: string[]): string => xs.reduce((a, b) => (b.length > a.length ? b : a));
+  const ids = Object.keys(TOWERS).map((id) => id.replace(/^tower:/u, ''));
+  const niche = longest(
+    Object.keys(RU)
+      .filter((k) => /^niche\.[a-z_]+\.name$/u.test(k))
+      .map((k) => RU[k]),
+  );
+  const tower = longest(ids.map((id) => RU[`tower.${id}.name`]));
+  const fill = (s: string): string =>
+    s.replace('{niche_name}', niche).replace('{tower_name}', tower).replaceAll('{waves}', '15').replace('{wave}', '15');
+  const count = (key: string, n = 999): string => RU[key].replace('{n}', String(n));
+  return {
+    answers: ids.map((id) =>
+      RU['ui.shop.item']
+        .replace('{tower_name}', RU[`tower.${id}.name`])
+        .replace('{price}', String(TOWERS[`tower:${id}`].cost)),
+    ),
+    reasons: Object.keys(RU)
+      .filter((k) => k.startsWith('counter.'))
+      .map((k) => RU[k]),
+    dangers: Object.keys(RU)
+      .filter((k) => k.startsWith('ui.card.danger.'))
+      .map((k) => RU[k]),
+    counts: [
+      [count('ui.card.count.in_wave'), count('ui.card.count.in_wave')],
+      [count('ui.card.count.on_field'), count('ui.card.count.on_field')],
+      [RU['ui.card.count.not_out'], RU['ui.card.count.not_out_short']],
+      [RU['ui.card.count.leaked'], RU['ui.card.count.gone_short']],
+      [RU['ui.card.count.died'], RU['ui.card.count.died']],
+      [RU['ui.card.count.gone'], RU['ui.card.count.gone_short']],
+      [RU['ui.card.count.none'], RU['ui.card.count.none']],
+    ],
+    status: [
+      ...Object.keys(RU)
+        .filter((k) => k.startsWith('ui.status.') && k !== 'ui.status.paused')
+        .map((k) => fill(RU[k])),
+      fill(RU['ui.hud.defeat']),
+      fill(RU['ui.hud.victory']),
+    ],
+  };
+}
+
+/**
+ * Обрезанный текст в HUD и панели. Два прохода: всё видимое с `overflow: hidden` или `clip`, что не
+ * влезает сейчас, — и строки словаря, подставленные в те же элементы (карточка угрозы, строка
+ * состояния с плашкой «Пауза» и без неё). Подставленное возвращается на место.
+ *
+ * @param page страница
+ * @param S строки для подстановки
+ */
+async function clipAudit(page: Page, S: ReturnType<typeof fitStrings>): Promise<string[]> {
+  return page.evaluate<string[]>(`((S) => {
+    const bad = [];
+    // Обрезка — по оси, которую элемент режет: зона подробностей прокручивается по вертикали (auto), и
+    // её высота обрезкой не считается.
+    const cut = (o) => o === 'hidden' || o === 'clip';
+    const over = (e) => {
+      const st = getComputedStyle(e);
+      return (cut(st.overflowX) && e.scrollWidth > e.clientWidth + 0.5) || (cut(st.overflowY) && e.scrollHeight > e.clientHeight + 0.5);
+    };
+    const size = (e) => e.scrollWidth + '/' + e.clientWidth + '×' + e.scrollHeight + '/' + e.clientHeight;
+    for (const e of document.querySelectorAll('#hud *, #panel *')) {
+      if (e.offsetParent === null) continue;
+      if (e.clientWidth === 0 || e.clientHeight === 0 || e.textContent.trim() === '') continue;
+      if (over(e)) bad.push('на экране ' + (e.className || e.tagName) + ' «' + e.textContent.trim() + '» ' + size(e));
+    }
+    const probe = (e, box, texts, what) => {
+      const old = e.textContent;
+      for (const t of texts) { e.textContent = t; if (over(box)) bad.push(what + ' «' + t + '» ' + size(box)); }
+      e.textContent = old;
+    };
+    const card = [...document.querySelectorAll('#panel .card')].find((c) => c.querySelector('.card__r3 button') !== null);
+    if (card === undefined) bad.push('нет карточки с ответом');
+    else {
+      const answer = card.querySelector('.card__answer');
+      probe(answer, answer, S.answers, 'ответ');
+      // Без ответа в строке нет ни значка башни, ни «Показать» — причина занимает её целиком.
+      const others = [...card.querySelector('.card__r3').children].filter((e) => e !== answer);
+      for (const e of others) e.style.display = 'none';
+      probe(answer, answer, S.reasons, 'причина');
+      for (const e of others) e.style.display = '';
+      const danger = card.querySelector('.card__danger');
+      probe(danger, danger, S.dangers, 'последствие');
+      const box = card.querySelector('.card__count');
+      const full = box.querySelector('.card__count-full'), short = box.querySelector('.card__count-short');
+      const was = [full.textContent, short.textContent, box.dataset.short];
+      for (const [f, s] of S.counts) {
+        full.textContent = f; short.textContent = s;
+        box.dataset.short = 'false';
+        if (over(box)) { box.dataset.short = 'true'; if (over(box)) bad.push('счётчик «' + f + '», короткий «' + s + '» ' + size(box)); }
+      }
+      [full.textContent, short.textContent, box.dataset.short] = was;
+    }
+    const status = document.querySelector('[data-hud=status]');
+    const text = status.lastElementChild;
+    const chip = document.createElement('span');
+    chip.className = 'status__pause';
+    chip.textContent = 'Пауза';
+    const hadChip = status.querySelector('.status__pause') !== null;
+    for (const paused of [false, true]) {
+      const own = status.querySelector('.status__pause');
+      if (paused && own === null) status.insertBefore(chip, text);
+      if (!paused && own !== null) own.style.display = 'none';
+      probe(text, status, S.status, paused ? 'строка состояния с паузой' : 'строка состояния');
+      if (own !== null) own.style.display = '';
+      if (!hadChip && chip.parentElement !== null) chip.remove();
+    }
+    return bad;
+  })(${JSON.stringify(S)})`);
+}
+
+for (const win of TEXT_WINDOWS) {
+  test.describe(`обрезка текста, окно ${win.w}×${win.h}`, () => {
+    test.use({ viewport: { width: win.w, height: win.h }, deviceScaleFactor: 1 });
+
+    test('ни одна строка интерфейса не обрезается: карточки угроз, магазин, строка состояния', async ({ page }) => {
+      test.setTimeout(120_000);
+      // Карточки угроз есть со второй фазы строительства: волна 1 проходит на ручном ходе кадров.
+      await page.goto(`/?seed=${SEED}&frames=manual`);
+      await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.run?.state === 'build');
+      await page.evaluate(() => {
+        const run = (globalThis as HookGlobal).__antigen?.run;
+        run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
+        run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
+        void run?.ready();
+      });
+      await page.click('[data-hud="speed-3"]');
+      for (let i = 0; i < 200; i++) {
+        const done = await page.evaluate(async () => {
+          const hook = (globalThis as HookGlobal).__antigen;
+          if (hook?.run?.state === 'build' && hook.run.wave >= 2) return true;
+          await hook?.ui?.advance(30, 1000 / 60);
+          return false;
+        });
+        if (done) break;
+      }
+      await expect(page.locator('#panel .card')).toHaveCount(3);
+      // Узел текста сменился после кадра: замер — после него.
+      await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.advance(2, 1000 / 60));
+      expect(await clipAudit(page, fitStrings()), 'обрезанный текст').toEqual([]);
+    });
+  });
+}

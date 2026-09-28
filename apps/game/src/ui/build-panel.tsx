@@ -32,6 +32,7 @@ import type { PanelPainters } from './icons';
 import { useStoreExcept } from './use-store';
 import { closeDetail, detailTop, selectTower, toggleDetail, toggleFind } from './selection';
 import {
+  answerLine,
   answerText,
   answerTower,
   cardCount,
@@ -183,6 +184,20 @@ interface CountNodes {
 }
 
 /**
+ * Полный счётчик или короткий: короткий — только когда полный не влезает в строку карточки. Порог
+ * по ширине карточки не годится: место под счётчик оставляют название линии и «Найти», а их ширина
+ * от линии к линии разная.
+ *
+ * @param nodes узлы счётчика
+ */
+function fitCount(nodes: CountNodes): void {
+  const box = nodes.full.parentElement;
+  if (box === null) return;
+  box.dataset.short = 'false';
+  box.dataset.short = String(box.scrollWidth > box.clientWidth);
+}
+
+/**
  * Поднять панель в её слое.
  *
  * @param root корень панели (`#panel`, слой 2 §14.3)
@@ -209,12 +224,14 @@ export function mountBuildPanel(root: HTMLElement, deps: BuildPanelDeps): Mounte
       const nodes = counts.get(card.id);
       if (nodes === undefined) continue;
       const c = cardCount(card, run.cards, build, run.waveSpec, deps.registry);
-      const key = `${c.kind}|${c.n}|${s.find === card.id}`;
+      // Ширина панели — в ключе: от неё зависит, влезает ли полный счётчик.
+      const key = `${c.kind}|${c.n}|${s.find === card.id}|${s.layout?.panel.w ?? 0}`;
       if (nodes.last === key) continue;
       nodes.last = key;
       const text = countText(c);
       nodes.full.textContent = text.full;
       nodes.short.textContent = text.short;
+      fitCount(nodes);
       // «Найти» нажата — остаётся доступной: снять выбор можно и тогда, когда носителей не осталось.
       const off = c.kind !== 'on_field' && s.find !== card.id;
       // Запираемая кнопка в фокусе отдала бы его странице — он переезжает на «Подробнее» той же карты.
@@ -225,6 +242,11 @@ export function mountBuildPanel(root: HTMLElement, deps: BuildPanelDeps): Mounte
     }
   };
   frame();
+  // Ширина текста зависит от шрифта: после его загрузки счётчики меряются заново.
+  void document.fonts?.ready.then(() => {
+    for (const nodes of counts.values()) nodes.last = '';
+    frame();
+  });
   const unsubscribe = deps.store.subscribe(frame);
   return {
     frame,
@@ -441,7 +463,7 @@ function ThreatCard(props: {
       </div>
       <div className="card__r3">
         {answer !== null && <TowerIcon painters={deps.painters} id={answer} px={22} />}
-        <span className="card__answer">{answerText(card.counterHints, deps.content)}</span>
+        <span className="card__answer">{answerLine(card.counterHints, deps.content)}</span>
         {answer !== null && (
           <button
             type="button"
