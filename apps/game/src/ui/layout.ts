@@ -97,7 +97,9 @@ export interface UiLayout {
  */
 export function computeLayout(winW: number, winH: number, cellsW: number, cellsH: number, noteH = 0): UiLayout {
   const shrunk = isShrunk(winW, winH);
-  const ui = shrunk ? SHRUNK_SCALE : uiScale(winH);
+  // Масштаб по высоте (D303), но не шире окна (D318): раскладка D302 держится от 960 px ширины, и в
+  // узком высоком окне укрупнение выносило бы верхнюю полосу и «i» за его край.
+  const ui = shrunk ? SHRUNK_SCALE : Math.min(uiScale(winH), Math.max(1, winW / MIN_W));
   const note = shrunk ? noteH : 0;
   // Ниже минимума раскладка не ужимается дальше 960×540 в своих пикселях: страница прокручивается.
   const W = shrunk ? Math.max(MIN_W * ui, winW) : winW;
