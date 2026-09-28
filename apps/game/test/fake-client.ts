@@ -111,6 +111,9 @@ class FakeClient implements FakeCoreClient {
     this.errorCb = cb;
   }
 
+  /** Подставной конец канала вне протокола не умирает: его отказы — это сообщение `error`. */
+  onBroken(): void {}
+
   /** Прислать сообщение `error` наблюдателю: им проверяется проводка до хука оснастки. */
   fireError(message: string): void {
     if (this.errorCb === null) {

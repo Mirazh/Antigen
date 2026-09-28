@@ -412,7 +412,6 @@ button[aria-pressed='true'] .kbd {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  container-type: inline-size;
 }
 .card__r1,
 .card__r3 {
@@ -439,13 +438,12 @@ button[aria-pressed='true'] .kbd {
 .card__count-short {
   display: none;
 }
-@container (max-width: 250px) {
-  .card__count-full {
-    display: none;
-  }
-  .card__count-short {
-    display: inline;
-  }
+/* Короткий счётчик — когда полный не влез: меряет `fitCount` панели. */
+.card__count[data-short='true'] .card__count-full {
+  display: none;
+}
+.card__count[data-short='true'] .card__count-short {
+  display: inline;
 }
 .card__r2 {
   display: grid;
@@ -646,6 +644,7 @@ button[aria-pressed='true'] .kbd {
   grid-template-columns: 1fr 1fr;
   gap: 5px;
   flex: none;
+  container: shop / inline-size;
 }
 .shop__item {
   display: grid;
@@ -695,6 +694,25 @@ button[aria-pressed='true'] .kbd {
 }
 .roomy .panel[data-mode='stack'] .shop__role {
   display: block;
+}
+/* Узкая панель (340–350 px): в строке по две башни «Тучная клетка 90» и «кислотный снаряд» не влезают
+ * рядом со значком 26 px — значок меньше, поля уже, роль встаёт под значок на всю ширину строки. */
+@container shop (max-width: 352px) {
+  .panel[data-mode='stack'] .shop__item {
+    grid-template-columns: 22px 1fr;
+    column-gap: 5px;
+    padding: 3px 5px;
+  }
+  .panel[data-mode='stack'] .shop__item .ticon {
+    width: 22px;
+    height: 22px;
+  }
+  .roomy .panel[data-mode='stack'] .shop__item .ticon {
+    grid-row: auto;
+  }
+  .roomy .panel[data-mode='stack'] .shop__role {
+    grid-column: 1 / 3;
+  }
 }
 .panel[data-mode='tight'][data-detail='true'] .shop {
   display: none;

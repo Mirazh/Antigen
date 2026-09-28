@@ -753,6 +753,7 @@ export class StainWorld {
     const v = this.views.get(c.id);
     this.views.delete(c.id);
     if (v === undefined) return;
+    releaseDyn(v);
     const t = c.death !== null && c.death.tower >= 0 ? this.towerAt(c.death.tower) : undefined;
     // периодический урон фазы 0 — горение нейтрофила (D162): гибель — огнём
     const dmg = t === undefined ? 'damage:oxidative' : t.dmg;
@@ -771,6 +772,7 @@ export class StainWorld {
   private onLeak(c: CreatureInfo, damage: number): void {
     const v = this.views.get(c.id);
     this.views.delete(c.id);
+    if (v !== undefined) releaseDyn(v);
     if (v !== undefined)
       this.addGhost({
         kind: 'leak',
@@ -801,7 +803,11 @@ export class StainWorld {
     // Забываются только виды, которых на сцене уже нет: реестр получает журнал ПОСЛЕ воспроизведения,
     // и существа, вышедшие в тике записи `WAVE_START`, к этому моменту уже заведены. Очистка всех
     // видов оставляла их сиротами: тело стояло у входа, а выбор и карточка смотрели туда же.
-    for (const [id, v] of this.views) if (v.ct.parent === null || v.ct.destroyed) this.views.delete(id);
+    for (const [id, v] of this.views) {
+      if (v.ct.parent !== null && !v.ct.destroyed) continue;
+      releaseDyn(v);
+      this.views.delete(id);
+    }
     this.shots.length = 0;
   }
 
@@ -1465,6 +1471,20 @@ function simplify(pts: [number, number][]): [number, number][] {
   }
   out.push(pts[pts.length - 1]);
   return out;
+}
+
+/**
+ * Отпустить кадровую текстуру вмятины снятого с поля вида.
+ *
+ * У каждого круглого тела, которого коснулась псевдоподия, свой холст и своя `Texture` на весь его
+ * век. У `CanvasSource` в Pixi 8 сборка мусора выключена, поэтому без явного разрушения текстура жила
+ * в рендерере до конца забега: за двенадцать волн — 160 GL-текстур и почти 200 холстов, по одному
+ * на каждого убитого. Вызывается, когда вид уже снят со сцены воспроизведением, — рисовать эту
+ * текстуру больше некому.
+ */
+function releaseDyn(v: { dyn: StainView['dyn'] }): void {
+  v.dyn?.tex?.destroy(true);
+  v.dyn = null;
 }
 
 /** Полуширина тела — остриё псевдоподии касается края. */

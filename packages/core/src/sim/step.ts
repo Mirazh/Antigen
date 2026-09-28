@@ -326,6 +326,9 @@ function spawnOne(state: SimState, g: number, at: number): void {
   columns[CreatureColumn.lastSurfaceCell][slot] = entrance.index;
   columns[CreatureColumn.pathFrac][slot] = 0;
   columns[CreatureColumn.chokeCellsLeft][slot] = 0;
+  columns[CreatureColumn.burnAcc][slot] = 0;
+  // D315: выход со спавна — тоже вход в клетку, и правило `choke_pause` проверяется уже на этом тике.
+  columns[CreatureColumn.cellEntered][slot] = 1;
   state.killerTower[slot] = KILLER_NONE;
 
   state.alive++;
@@ -351,17 +354,19 @@ function spawnOne(state: SimState, g: number, at: number): void {
  * соседей (8-связность) и союзников меньше трёх; `waiting → moving` через `chokePauseTicks` или
  * при трёх союзниках; `waiting` не чаще одного раза на шесть клеток.
  *
- * «При входе в клетку» здесь реализовано как проверка на каждом тике, пока существо `moving`, и
- * это не вольность: счётчик шести клеток (`chokeCellsLeft`) не даёт правилу сработать второй раз в
- * той же клетке, поэтому оба прочтения совпадают везде, кроме случая «условие стало истинным,
- * пока существо стоит на месте», — а стоять на месте `moving` в фазе 0 может только на клетке с
- * `dir = −1` (D102), где следующей клетки нет вовсе и правило не срабатывает по построению.
+ * «При входе в клетку» — буквально (D315): переход проверяется только на первом тике существа в
+ * новой клетке, то есть при `cellEntered = 1`. Флаг ставит шаг движения прошлого тика на смене
+ * клетки и спавн этого тика, а снимает этот шаг — у каждого существа, отработав его тик. Проверка
+ * на каждом тике расходилась с правилом не только у стоящего существа: союзники уходят вперёд или
+ * гибнут, пока кандидат идёт через клетку, и их число падало ниже трёх посреди неё — ожидание
+ * включалось там, где на входе его не было.
  */
 function transitionStep(state: SimState): void {
   const columns = state.creatures.columns;
   const stateColumn = columns[CreatureColumn.state];
   const ticksColumn = columns[CreatureColumn.stateTicks];
   const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
+  const enteredColumn = columns[CreatureColumn.cellEntered];
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -380,6 +385,7 @@ function transitionStep(state: SimState): void {
     } else if (creatureState === CreatureState.moving) {
       if (
         phenotype.chokePauseTicks > 0 &&
+        enteredColumn[slot] === 1 &&
         chokeColumn[slot] === 0 &&
         chokeAhead(state, slot) &&
         allyCount(state, slot) < ALLY_BREAKTHROUGH
@@ -387,6 +393,7 @@ function transitionStep(state: SimState): void {
         changeState(state, slot, CreatureState.waiting);
       }
     }
+    enteredColumn[slot] = 0;
 
     // Счётчик растёт **после** проверки и одинаково во всех ветках, включая ту, где состояние
     // только что сменилось: `stateTicks` — это «сколько тиков уже прожито в состоянии», а тик,
@@ -422,10 +429,7 @@ function changeState(state: SimState, slot: number, next: CreatureState): void {
  */
 function chokeAhead(state: SimState, slot: number): boolean {
   const grid = state.grid;
-  const cell = state.creatures.columns[CreatureColumn.cell][slot];
-  const dir = flowDir(state, classIndexOf(state, slot), FLOW_VARIANT.withBarrier, cell);
-  if (dir < 0) return false;
-  const next = neighbor(grid, cell, dir);
+  const next = nextCellOf(state, slot);
   if (next < 0) return false;
 
   let passable = 0;
@@ -433,6 +437,14 @@ function chokeAhead(state: SimState, slot: number): boolean {
     if (walkable(grid, neighbor(grid, next, o))) passable++;
   }
   return passable <= CHOKE_NEIGHBOR_MAX;
+}
+
+/** Следующая по полю клетка существа (поле «с барьером», C3) или −1, если хода нет (D102). */
+function nextCellOf(state: SimState, slot: number): number {
+  const cell = state.creatures.columns[CreatureColumn.cell][slot];
+  const dir = flowDir(state, classIndexOf(state, slot), FLOW_VARIANT.withBarrier, cell);
+  if (dir < 0) return -1;
+  return neighbor(state.grid, cell, dir);
 }
 
 /**
@@ -499,6 +511,7 @@ function moveStep(state: SimState): void {
   const xColumn = columns[CreatureColumn.x];
   const yColumn = columns[CreatureColumn.y];
   const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
+  const enteredColumn = columns[CreatureColumn.cellEntered];
   const grid = state.grid;
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
@@ -521,6 +534,7 @@ function moveStep(state: SimState): void {
         const next = Math.trunc(yColumn[slot] / CELL_UNITS) * grid.width + Math.trunc(xColumn[slot] / CELL_UNITS);
         if (next !== cell) {
           cellColumn[slot] = next;
+          enteredColumn[slot] = 1;
           if (creatureState === CreatureState.moving) columns[CreatureColumn.lastSurfaceCell][slot] = next;
           if (chokeColumn[slot] > 0) chokeColumn[slot]--;
           updatePathFrac(state, slot, next, telemetry);
@@ -537,7 +551,7 @@ function moveStep(state: SimState): void {
       // приносит фитнес даром» (§7.4).
       telemetry.idleTicks++;
       if (creatureState === CreatureState.waiting) {
-        const landmark = landmarkOf(state, cellColumn[slot]);
+        const landmark = waitLandmarkOf(state, slot);
         if (landmark >= 0) telemetry.chokeWaitTicksByLandmark[landmark]++;
       }
     }
@@ -933,6 +947,21 @@ function towerDataOf(state: SimState, tower: number): TowerData {
 /** Код типа урона — индекс в `DAMAGE_TYPES`: поле `a` записи `TOWER_SHOT` и `b` записи `HIT`. */
 function damageTypeCode(type: DamageType): number {
   return DAMAGE_TYPES.indexOf(type);
+}
+
+/**
+ * Ориентир тика ожидания — D315: ориентир следующей по полю клетки, той самой, что `chokeAhead`
+ * проверяет на узкое место, а без него — ориентир клетки ожидания; −1, если нет ни того, ни другого.
+ *
+ * Ожидающее стоит ПЕРЕД узким местом по построению правила, а ориентиры перемычек `bloodstream`
+ * покрывают сами перемычки: запись по клетке ожидания их не находила, и карта `T_CHOKE`
+ * отбрасывалась за пустой телеметрией.
+ */
+function waitLandmarkOf(state: SimState, slot: number): number {
+  const next = nextCellOf(state, slot);
+  const ahead = next < 0 ? -1 : landmarkOf(state, next);
+  if (ahead >= 0) return ahead;
+  return landmarkOf(state, state.creatures.columns[CreatureColumn.cell][slot]);
 }
 
 /**

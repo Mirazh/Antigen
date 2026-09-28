@@ -109,6 +109,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CoreClient, EvolveRequest, MessageEndpoint } from '../src/worker/client';
 import { createClient, measureMsPerRun } from '../src/worker/client';
 import { attachDispatcher, createDispatcher } from '../src/worker/dispatch';
+import { withFailover } from '../src/worker/fallback';
 
 const raw: RawContentFiles = {
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -1253,5 +1254,146 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     const failure = answers.find((msg): msg is ErrorMsg => msg.type === 'error');
     expect(failure, 'пустая волна осталась без единого ответа').toBeDefined();
     expect(failure?.code).toBe('startWave');
+  });
+});
+
+/**
+ * Конец канала Worker-а, который умирает вне протокола: скрипт не загрузился, упал при вычислении
+ * модуля или его убила среда. Сообщения уходят и пропадают, ответа нет, а среда объявляет событие
+ * `error` у самого `Worker` — сообщение `error` §17.7 шлёт диспетчер, а его в этом случае нет вовсе.
+ *
+ * Буферы уходят НАСТОЯЩИМ переносом в порт, который никто не слушает: так видно, что повторить
+ * отправку тех же буферов после смерти нечем — они отсоединены у отправителя.
+ */
+function dyingWorker(): {
+  endpoint: MessageEndpoint;
+  sent: ToWorker[];
+  die(): void;
+  answer(msg: FromWorker): void;
+} {
+  const sink = new MessageChannel();
+  const sent: ToWorker[] = [];
+  const endpoint: MessageEndpoint = {
+    postMessage(message: unknown, transfer?: Transferable[]): void {
+      sent.push(message as ToWorker);
+      sink.port1.postMessage(message, transfer ?? []);
+    },
+    onmessage: null,
+    onerror: null,
+  };
+  return {
+    endpoint,
+    sent,
+    die(): void {
+      // Провал загрузки скрипта приходит событием без `message`: ровно такой случай и проверяется.
+      endpoint.onerror?.(new Event('error') as ErrorEvent);
+    },
+    answer(msg: FromWorker): void {
+      endpoint.onmessage?.(new MessageEvent('message', { data: msg }));
+    },
+  };
+}
+
+/** Запасной клиент — связка с настоящим диспетчером, как у fallback T-0.6.3, только без срезов. */
+function spareClient(): CoreClient {
+  const channel = new MessageChannel();
+  attachDispatcher(channel.port2);
+  return createClient(channel.port1);
+}
+
+describe('R14 · Worker, упавший вне протокола', () => {
+  it('роняет ожидания, объявляет сбой и больше не принимает работу', async () => {
+    // Без этого забег висел навсегда: Worker не загрузился, игрок нажал «Готов», шаг волны ушёл в
+    // никуда, и ни ответа, ни отказа не пришло — таймер 0:00, «Готов» заперт, `errors` пуст.
+    const worker = dyingWorker();
+    const client = createClient(worker.endpoint);
+    const seen: string[] = [];
+    client.onError((message) => seen.push(message));
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    const stepping = client.stepWave(1, []);
+
+    worker.die();
+    await expect(stepping, 'шаг, ушедший мёртвому Worker-у, отклонён').rejects.toThrow(/worker/);
+    await expect(finished, 'и волна вместе с ним').rejects.toThrow(/worker/);
+    expect(seen, 'сбой объявлен наблюдателю ровно один раз').toHaveLength(1);
+
+    // Мёртвому Worker-у работа больше не уходит: новое ожидание повисло бы так же навсегда.
+    const before = worker.sent.length;
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    await expect(client.stepWave(1, [])).rejects.toThrow(/worker/);
+    await expect(client.finish()).rejects.toThrow(/worker/);
+    await expect(client.evolve(testRequest(testPopulation()), () => undefined)).rejects.toThrow(/worker/);
+    expect(worker.sent.length, 'мёртвому Worker-у ничего не отправлено').toBe(before);
+  });
+
+  it('Worker, не ответивший ни разу, подменяется срезами, и волна доигрывается тем же хэшем', async () => {
+    // R14: «Worker недоступен или падает» → fallback, детекция — ошибки инициализации. Не ответив ни
+    // разу, Worker не продвинул волну ни на тик, поэтому повторить `init` и `startWave` на запасном
+    // клиенте безопасно: хэш обязан совпасть с волной, сыгранной без всякого сбоя.
+    const { result: reference } = await playWave(connected(), SEED);
+
+    const worker = dyingWorker();
+    let switched = 0;
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => {
+      switched++;
+    });
+    const seen: string[] = [];
+    client.onError((message) => seen.push(message));
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    let ended = false;
+    void finished.then(() => {
+      ended = true;
+    });
+    const first = client.stepWave(1, []);
+    worker.die();
+    await first;
+    while (!ended) await client.stepWave(1, []);
+    const result = await finished;
+
+    expect(switched, 'подмена случилась ровно один раз').toBe(1);
+    expect(seen, 'сбой Worker-а виден и после подмены').toHaveLength(1);
+    expect(result.hash).toBe(reference.hash);
+    expect(Array.from(result.events)).toEqual(Array.from(reference.events));
+  });
+
+  it('поколение, отправленное Worker-у, который так и не ответил, досчитывает запасной клиент', async () => {
+    // Популяция уехала переносом и у отправителя отсоединена, поэтому повторить можно только копию,
+    // снятую до отправки. Эталон — прямой вызов ядра на своей копии.
+    const worker = dyingWorker();
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => undefined);
+    client.init(raw, content.contentHash);
+    const pending = client.evolve(testRequest(testPopulation()), () => undefined);
+    worker.die();
+    const result = await pending;
+
+    const direct = stepGenerationAt(testPopulation(), null, GENERATION);
+    expect(Array.from(result.population.genomes)).toEqual(Array.from(direct.population.genomes));
+    expect(result.waveSpec.wave).toBe(direct.waveSpec.wave);
+  });
+
+  it('Worker, который уже отвечал, не подменяется: сбой посреди волны остаётся сбоем (D269)', async () => {
+    // Ответивший Worker уже продвинул волну, и повторить её с середины нечем. Автомат забега
+    // заканчивает такой забег поражением (D269) — подмена здесь молча переиграла бы волну заново.
+    const worker = dyingWorker();
+    let switched = 0;
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => {
+      switched++;
+    });
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    const first = client.stepWave(1, []);
+    worker.answer({ type: 'events', events: new Int32Array(0), count: 0 });
+    await first;
+
+    const second = client.stepWave(1, []);
+    worker.die();
+    await expect(second).rejects.toThrow(/worker/);
+    await expect(finished).rejects.toThrow(/worker/);
+    expect(switched).toBe(0);
   });
 });

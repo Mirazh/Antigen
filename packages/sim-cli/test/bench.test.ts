@@ -91,10 +91,12 @@ describe('фикстура волны 30 существ', () => {
     // середины клетки, а не с западной кромки: на восемь тиков короче, 606 → 598. Исход оба раза тот
     // же — 16 убито, 14 утекло: башни `protoLayout` стоят в ряду 1 над северным сосудом, а по рядам 2
     // и 13 тело идёт по оси и до D310. Хэши: до D309 — `157f991687a68133`, после D309 —
-    // `dbd5fc2ba681c1be`, после D310 — нынешний; до D195 — `fb3c259f01fbc3da` (понижение `coreHp`
-    // 1000 → 667 сдвинуло второе слово `hashState`, не изменив ни длины, ни исхода, D97).
+    // `dbd5fc2ba681c1be`, после D310 — `204376c379dc1826`, после D314 и D315 — нынешний; до D195 —
+    // `fb3c259f01fbc3da` (понижение `coreHp` 1000 → 667 сдвинуло второе слово `hashState`, не
+    // изменив ни длины, ни исхода, D97). D314 и D315 дописали две колонки существа (остаток горения
+    // и флаг входа в клетку), а колонки хэшируются целиком: хэш сдвинулся, длина и исход — нет.
     expect(result.ticks).toBe(598);
-    expect(result.hash).toBe('204376c379dc1826');
+    expect(result.hash).toBe('1967288b803f6326');
     expect(result.killed).toBe(16);
     expect(result.leaked).toBe(14);
     expect(result.ticks).toBeLessThan(REFERENCE_WAVE_TICKS);
@@ -160,7 +162,7 @@ describe('метод замера', () => {
     const result = bench(content, { runs: 3, repeats: MIN_REPEATS });
     expect(result.seeds).toEqual([BENCH_SEED_BASE, BENCH_SEED_BASE + 1, BENCH_SEED_BASE + 2]);
     expect(result.waves).toHaveLength(3);
-    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 598, hash: '204376c379dc1826' });
+    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 598, hash: '1967288b803f6326' });
     // Сид меняет хэш, но не длину: длина фикстуры от сида не зависит (существа дикие).
     expect(new Set(result.waves.map((w) => w.hash)).size).toBe(3);
     expect(result.waves.every((w) => w.ticks === 598)).toBe(true);

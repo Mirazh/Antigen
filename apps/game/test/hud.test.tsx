@@ -416,8 +416,10 @@ describe('D288 · панель угроз и магазин', () => {
     );
     expect(hp.querySelector('.card__gen')?.textContent).toBe(t('ui.card.change.gen', { gen: SAMPLE_GENERATION }));
     expect(hp.querySelector('.card__danger')?.textContent).toBe(ru['ui.card.danger.hp']);
+    // Ответ в карточке — как строка магазина, «Комплемент 140» (D320): «Ответ: …» и вторая
+    // контрмера — в подробностях.
     expect(hp.querySelector('.card__answer')?.textContent).toBe(
-      t('card.counter.one', { counter_name: 'tower:complement', price: content.towers['tower:complement'].cost }),
+      t('ui.shop.item', { tower_name: 'tower:complement', price: content.towers['tower:complement'].cost }),
     );
     expect(fire.querySelector('.card__danger')?.textContent).toBe(ru['ui.card.danger.resist_oxidative']);
     expect(fire.querySelector('.card__answer')?.textContent).toContain(ru['tower.macrophage.name']);
@@ -457,6 +459,23 @@ describe('D288 · панель угроз и магазин', () => {
     // Подробности карты закрыты подробностями башни, но не сняты: карта больше не «открыта».
     expect(hp.dataset.open).toBe('false');
     expect(store.get().detail).toBe('w7-e0');
+  });
+
+  it('вторая контрмера — только в подробностях: в карточке одна, с ценой, как в магазине (D320)', () => {
+    mountAll(runModel({ cards: sampleCards() }));
+    const [, fire] = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    const price = content.towers['tower:macrophage'].cost;
+    expect(fire.querySelector('.card__answer')?.textContent).toBe(
+      t('ui.shop.item', { tower_name: 'tower:macrophage', price }),
+    );
+    act(() => (fire.querySelector('.card__more') as HTMLButtonElement).click());
+    expect(element('#panel .detail').textContent).toContain(
+      t('card.counter.two', {
+        counter_name: 'tower:macrophage',
+        price,
+        counter_name_2: 'tower:complement',
+      }),
+    );
   });
 
   it('«Найти» другой угрозы снимает показанную башню, если та не её ответ; снятие «Найти» — не трогает (D296)', () => {

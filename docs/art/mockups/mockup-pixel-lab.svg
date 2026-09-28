@@ -397,7 +397,7 @@
 <rect x="824" y="199" width="120" height="8" fill="#333C57"/>
 <rect x="824" y="199" width="74" height="8" fill="#41A6F6"/>
 <text x="952" y="207" class="id">нейтрофил 62 %</text>
-<text x="824" y="224" class="m" font-size="11"><tspan fill="#A7F070">ОТВЕТ · </tspan>комплемент (140 АТФ) или сыворотка памяти</text>
+<text x="824" y="224" class="m" font-size="11"><tspan fill="#A7F070">ОТВЕТ · </tspan>комплемент (140 АТФ) или Сыворотка памяти</text>
 <rect x="1050" y="228" width="200" height="22" fill="#A7F070"/><rect x="1050" y="228" width="200" height="2" fill="#D6FFB0"/><rect x="1050" y="248" width="200" height="2" fill="#6FB84A"/><text x="1150" y="243" text-anchor="middle" class="px" font-size="11" fill="#14210B">&gt; КОМПЛЕМЕНТ 140</text>
 <rect x="812" y="266" width="440" height="184" fill="#262B44"/><rect x="812" y="266" width="440" height="2" fill="#41A6F6" fill-opacity="0.6"/><rect x="812" y="448" width="440" height="2" fill="#41A6F6" fill-opacity="0.6"/><rect x="812" y="266" width="2" height="184" fill="#41A6F6" fill-opacity="0.6"/><rect x="1250" y="266" width="2" height="184" fill="#41A6F6" fill-opacity="0.6"/><rect x="814" y="268" width="4" height="4" fill="#A7F070"/><rect x="1244" y="268" width="4" height="4" fill="#A7F070"/><rect x="814" y="444" width="4" height="4" fill="#A7F070"/><rect x="1244" y="444" width="4" height="4" fill="#A7F070"/>
 <use href="#ic-avoid" transform="translate(830,284)"/>

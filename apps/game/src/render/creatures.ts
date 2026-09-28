@@ -393,17 +393,24 @@ export function sameGenome(a: Genome, b: Genome): boolean {
  * поген­но равен геному обещанной ею группы (D289), из какой бы группы волны он ни вышел, — шаг 2
  * `composeWave` может снова вытянуть ту же элиту ниши в другую группу. Геномы двух карт совпали —
  * группа отходит первой карте в порядке карт. Флажки «Найти», приглушение прочих, карточка врага и
- * счётчик карточки угрозы читают одно это множество.
+ * счётчик карточки угрозы читают одно это множество. У «закрепления» обещанной группы нет, и его
+ * носители — враги с геномом его элита (D312); у чемпиона носителей нет.
  *
- * @param cards карты поколения
+ * @param cards карты поколения; у «закрепления» — с геномом элита (`ShownCard`)
  * @param spec спека волны
- * @returns id карты → индексы её групп по возрастанию; карты без обещанной группы здесь нет
+ * @returns id карты → индексы её групп по возрастанию; карт без генома носителей здесь нет
  */
-export function carrierMap(cards: readonly MutationCard[], spec: WaveSpec): Map<string, number[]> {
+export function carrierMap(cards: readonly ShownCard[], spec: WaveSpec): Map<string, number[]> {
   const out = new Map<string, number[]>();
   const taken = new Array<boolean>(spec.groups.length).fill(false);
-  for (const [id, g] of carrierGroups(cards, spec)) {
-    const genome = spec.groups[g].genome;
+  const promised = carrierGroups(cards, spec);
+  // Порядок карт, а не групп: «геномы совпали — враг первой карте» держится обходом карт (D306).
+  for (const card of cards) {
+    const g = promised.get(card.id);
+    // У «закрепления» обещанной группы нет, и геном — её элита, запомненный с картой (D312).
+    const genome =
+      g !== undefined ? spec.groups[g].genome : card.template === TEMPLATE_CONSOLIDATE ? card.eliteGenome : undefined;
+    if (genome === undefined) continue;
     const groups: number[] = [];
     spec.groups.forEach((group, i) => {
       if (!taken[i] && sameGenome(group.genome, genome)) {
@@ -411,7 +418,20 @@ export function carrierMap(cards: readonly MutationCard[], spec: WaveSpec): Map<
         groups.push(i);
       }
     });
-    out.set(id, groups);
+    out.set(card.id, groups);
   }
   return out;
 }
+
+/** Шаблон «закрепления»: единственная карта без обещанной группы, у которой носители всё же есть (D312). */
+const TEMPLATE_CONSOLIDATE = 'T_CONSOLIDATE';
+
+/**
+ * Карта, как её держит игра: у «закрепления» — геном её элита (D312).
+ *
+ * Геном запоминается вместе с картой в момент, когда поколение пришло: `eliteIndex` указывает в
+ * популяцию ЭТОГО поколения, а популяцию модели позже может сменить опоздавшее поколение, пока
+ * карты остаются прежними (D258). Остальным картам поле не нужно: их носителей находит обещанная
+ * группа волны.
+ */
+export type ShownCard = MutationCard & { readonly eliteGenome?: Genome };

@@ -6,6 +6,24 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["-F", "@antigen/game", "preview", "--port", "4173", "--strictPort"],
       "port": 4173
+    },
+    {
+      "name": "game-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "/Users/denissidorenko/WebstormProjects/Antigen-preparat", "-F", "@antigen/game", "dev", "--port", "5174", "--strictPort"],
+      "port": 5174
+    },
+    {
+      "name": "antigen-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["-F", "@antigen/game", "dev", "--port", "5176", "--strictPort"],
+      "port": 5176
+    },
+    {
+      "name": "living-field",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "4180", "--bind", "127.0.0.1", "--directory", "/Users/denissidorenko/WebstormProjects/Antigen-art-v2"],
+      "port": 4180
     }
   ]
 }

@@ -118,6 +118,28 @@ function uniformPopulation(genome: Genome): Population {
 }
 
 /**
+ * Сдвинуть геном места-заполнителя на единицу хранения по КАЖДОМУ гену.
+ *
+ * Заполнитель — линия, которая чуть отошла от дикого типа: карту закрепления из чистого дикого
+ * типа D313 собрать запрещает («закрепила скорость» при дикой скорости — ложь D271). Сдвигаются
+ * только гены с диапазоном шире тысячи единиц хранения: у них единица в нормировке
+ * `|v − d| / range` усекается до нуля, и выбор гена закрепления вырождается в «меньший индекс
+ * среди изменившихся» — порядок, на котором стоят ожидания блока. У целочисленных генов с узким
+ * диапазоном та же единица дала бы сотни промилле и перетянула бы выбор на себя.
+ *
+ * @param pop популяция
+ * @param slot место-заполнитель
+ */
+function nudgeFiller(pop: Population, slot: number): void {
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (testContent.GENE_RANGE[i] > PERMILLE_UNITS) pop.genomes[slot * GENE_COUNT + i] += 1;
+  }
+}
+
+/** Промилле в единице: порог «единица хранения усекается до нуля» у `nudgeFiller`. */
+const PERMILLE_UNITS = 1000;
+
+/**
  * Популяция из двух ниш: слоты 0–31 — первый геном с `niches = 0`, слоты 32–63 — второй с
  * `niches = 1`. Разметка расставляется руками ровно так, как её оставляет `assignNiches`
  * (стабильные id ниш), потому что проверяется чтение СТРОКИ таблицы центроидов по номеру ниши.
@@ -2482,19 +2504,25 @@ function syntheticInput(candidates: readonly CandidateSpec[]): SyntheticInput {
   }
 
   const elite = new Int16Array(ELITE_COUNT);
+  for (let e = candidates.length; e < ELITE_COUNT; e++) {
+    const slot = e - candidates.length;
+    elite[e] = slot;
+    population.niches[slot] = 1 + (slot % (SYNTH_NICHE_COUNT - 1));
+    nudgeFiller(population, slot);
+  }
+  const wild = wildTypeGenome(testContent);
   for (let i = 0; i < candidates.length; i++) {
     const spec = candidates[i];
     elite[i] = spec.child;
     population.parentIndex[spec.child] = spec.parent;
     population.mutatedGenes[spec.child * MUTATED_STRIDE] = spec.gene;
-    population.genomes[spec.child * GENE_COUNT + spec.gene] = spec.storage;
+    // Изменённый ген отсчитывается от родителя: родитель-заполнитель сдвинут `nudgeFiller`, и
+    // дельта кандидата (разность с родителем) обязана остаться той, что задал тест, — в том числе
+    // нулевой (D271).
+    const parentShift = population.genomes[spec.parent * GENE_COUNT + spec.gene] - wild[spec.gene];
+    population.genomes[spec.child * GENE_COUNT + spec.gene] = spec.storage + parentShift;
     population.niches[spec.child] = spec.niche;
     fitness[spec.child] = fitnessOf(spec.value, spec.telemetry);
-  }
-  for (let e = candidates.length; e < ELITE_COUNT; e++) {
-    const slot = e - candidates.length;
-    elite[e] = slot;
-    population.niches[slot] = 1 + (slot % (SYNTH_NICHE_COUNT - 1));
   }
   return { population, fitness, elite, layout: testLayout() };
 }
@@ -2551,6 +2579,8 @@ function unmovedCandidateInput(): SyntheticInput {
  */
 function exhaustedInput(): SyntheticInput {
   const population = uniformPopulation(wildTypeGenome(testContent));
+  nudgeFiller(population, 0);
+  nudgeFiller(population, 1);
   const fitness = new Array<Fitness>(POPULATION_SIZE);
   for (let slot = 0; slot < POPULATION_SIZE; slot++) {
     fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
@@ -3047,9 +3077,10 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     // слот 0 в нише 1 и слот 1 в нише 2.
     expect(cards.map((card) => card.niche)).toEqual([0, 1, 2]);
     expect(cards.map((card) => card.eliteIndex)).toEqual([0, 1, 2]);
-    // Ген закрепления — argmax `|v − d| / range` среди генов вне `usedGene` (D227): у дикого типа
-    // слота 0 все отклонения нулевые, и правило вырождается в меньший индекс — `speed`; у слота 1
-    // поднят `resist_oxidative`, и он же назван картой.
+    // Ген закрепления — argmax `|v − d| / range` среди ИЗМЕНИВШИХСЯ генов вне `usedGene` (D227,
+    // D313): у слота 0 гены сдвинуты на единицу хранения, нормированные отклонения усекаются до
+    // нуля, и правило вырождается в меньший индекс — `speed`; у слота 1 поднят `resist_oxidative`,
+    // и он же назван картой.
     expect(cards.map((card) => card.gene)).toEqual([GENE.hp, GENE.speed, GENE.resist_oxidative]);
     // Дельта карты закрепления равна нулю, а дискриминатором служит шаблон (D237).
     const hpData = testContent.genes[GENE.hp];
@@ -3196,6 +3227,33 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     expect(second.e).not.toBe(first.e);
     // Неиспользованных ниш не осталось — берётся следующий по `value` элит той же ниши (D227).
     expect(second.niche).toBe(first.niche);
+  });
+
+  it('Карты детерминированы из телеметрии: закрепление не называет ген, равный дикому типу (D313)', () => {
+    // Лучший по `value` элит свободной ниши — чистый дикий тип: закреплять у него нечего, и прежнее
+    // правило назвало бы первый свободный ген — «закрепила скорость» при дикой скорости. D313 берёт
+    // следующий элит той же очереди, у которого ген изменился, и называет именно этот ген.
+    const population = uniformPopulation(wildTypeGenome(testContent));
+    const oxidative = testContent.genes[GENE.resist_oxidative];
+    population.genomes[1 * GENE_COUNT + GENE.resist_oxidative] =
+      toStorage(oxidative.default, oxidative.scale) + RAISED_RESIST;
+    population.niches.set([0, 1, 2]);
+    const fitness = new Array<Fitness>(POPULATION_SIZE);
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
+    }
+    const elite = new Int16Array([0, 1, 2]);
+
+    const card = consolidation(population, fitness, elite, testContent, new Set(), new Set(), new Set());
+    expect(card.e, 'дикий элит пропущен в пользу следующего по value').toBe(1);
+    expect(card.gene, 'назван изменившийся ген, а не меньший индекс').toBe(GENE.resist_oxidative);
+
+    // Ни у одного свободного элита нет изменившегося гена — явная ошибка, а не карта-неправда.
+    const allWild = uniformPopulation(wildTypeGenome(testContent));
+    allWild.niches.set([0, 1]);
+    expect(() =>
+      consolidation(allWild, fitness, new Int16Array([0, 1]), testContent, new Set(), new Set(), new Set()),
+    ).toThrow(/D313/);
   });
 
   it('Карты детерминированы из телеметрии: карта несёт атрибуцию и одну-две контрмеры (C6)', () => {

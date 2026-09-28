@@ -98,6 +98,7 @@ import {
   emptyTelemetry,
   evalSeeds,
   generationLimits,
+  genomeAt,
   initialPopulation,
   loadContent,
   packFitness,
@@ -387,6 +388,8 @@ interface RunOptions {
   layout?: Layout;
   /** Сложность забега (D213): на её множителе стоит бюджет полевой волны (D202). */
   difficulty?: DifficultyId;
+  /** Регистрация наблюдателя подмены Worker-а срезами (R14): так тест держит рычаг подмены. */
+  onFallback?: (cb: () => void) => void;
 }
 
 /**
@@ -410,7 +413,7 @@ function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunO
     files: c.files,
     layout,
     store,
-    clients: { evo, sim, mode: opts.mode ?? 'fallback' },
+    clients: { evo, sim, mode: opts.mode ?? 'fallback', onFallback: opts.onFallback },
     masterSeed: SEED,
     difficulty: opts.difficulty ?? DIFFICULTY,
     playWave: (client, waveLayout, spec, seed, coreHp) => {
@@ -451,6 +454,9 @@ function withDeadlineLever(client: CoreClient): CoreClient & { fireDeadline(): v
     },
     onError: (cb) => {
       client.onError(cb);
+    },
+    onBroken: (cb) => {
+      client.onBroken(cb);
     },
     startWave: (layout, spec, seed, coreHp) => {
       client.startWave(layout, spec, seed, coreHp);
@@ -554,6 +560,45 @@ async function until(ready: () => boolean, turns = 2000): Promise<void> {
 }
 
 describe('T-0.6.4 · автомат забега', () => {
+  it('Worker не собрался и пара ушла на срезы — mode в модели и сторе становится fallback (R14)', () => {
+    // Критерий T-0.6.6 отличает боевой путь от запасного ровно полем `mode`. Подмена Worker-а
+    // срезами доигрывает забег неотличимо, поэтому поле, застрявшее на `worker`, скрыло бы её от
+    // спека навсегда. Смена среды при этом не событие забега: состояние §4.4 от неё не меняется.
+    let fire: (() => void) | null = null;
+    const h = harness(base, {
+      mode: 'worker',
+      onFallback: (cb) => {
+        fire = cb;
+      },
+    });
+    expect(h.machine.model.mode).toBe('worker');
+    expect(fire, 'забег подписался на подмену').not.toBeNull();
+
+    (fire as unknown as () => void)();
+    expect(h.machine.model.mode).toBe('fallback');
+    expect(h.store.get().run?.mode, 'снимок в сторе тот же').toBe('fallback');
+    expect(h.machine.model.state, 'смена среды — не событие забега').toBe('build');
+  });
+
+  it('карта «закрепления» приходит в модель с геномом своего элита (D312)', async () => {
+    // `eliteIndex` указывает в популяцию ЭТОГО поколения, а популяцию модели позже сменит опоздавшее
+    // поколение, пока карты останутся прежними (D258). Поэтому геном снимается сразу, вместе с картой.
+    const h = harness();
+    await playWave(h, SMALL_CORE_DAMAGE);
+    const base = sampleEvolved(h.machine.model.wave + 1);
+    const last = base.cards.length - 1;
+    const evolved: EvolvedResult = {
+      ...base,
+      cards: base.cards.map((c, i) => (i === last ? { ...c, template: 'T_CONSOLIDATE' } : c)),
+    };
+    h.evo.settleEvolve(evolved);
+    await settle();
+    const fixed = h.machine.model.cards[last];
+    expect(fixed.template).toBe('T_CONSOLIDATE');
+    expect(Array.from(fixed.eliteGenome ?? [])).toEqual(Array.from(genomeAt(evolved.population, fixed.eliteIndex)));
+    expect(h.machine.model.cards[0].eliteGenome, 'картам с обещанной группой геном не нужен').toBeUndefined();
+  });
+
   it('report → build только по evolved или дедлайну', async () => {
     // §4.2 и C2: «отчёт нельзя пропустить до `evolved` или дедлайна». Половина проверки — таблица
     // переходов, половина — живой автомат: автомат, уходящий в `build` сразу после волны, проходит

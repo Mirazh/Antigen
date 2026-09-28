@@ -53,6 +53,13 @@ export const RETARGET_INTERVAL_TICKS = 5;
  */
 const PERIODIC_PER_SECOND = 2;
 
+/**
+ * Единиц остатка периодического урона в одном HP (D314): начисление раз в 10 тиков — половина
+ * секундного `dps`, а `mult_permille × (1000 − resist_eff)` несёт ещё два множителя тысячи, то есть
+ * `2 × 1000 × 1000`.
+ */
+export const PERIODIC_UNITS_PER_HP = 2_000_000;
+
 /** Клетка — 1024 мировых единицы (C3, §17.2). */
 const CELL_UNITS = 1024;
 
@@ -162,26 +169,30 @@ function resistEffOf(resistPermille: number): number {
 }
 
 /**
- * Урон одного удара — формула §6.1 и C4 дословно:
- * `max(1, trunc(base × mult_permille / 1000 × (1000 − resist_eff) / 1000) − armor_eff)`.
+ * Урон одного удара — формула §6.1 и C4 в редакции D314:
+ * `max(1, roundHalfUp(trunc(base × mult_permille × (1000 − resist_eff) / 1000)) − armor_eff)`.
  *
- * Деление одно и стоит в конце: три множителя целые и меньше 2⁵³, поэтому цепочка
- * `× mult / 1000 × (1000 − r) / 1000` и одно деление на 1 000 000 совпадают точно. При
- * `mult_permille = 1000` (фаза 0) совпадает и с почленным усечением — то есть оба прочтения
- * фразы «все деления — `Math.trunc`» дают здесь одно число.
+ * Усечение — в милли-HP, округление — до целого HP: аргумент `roundHalfUp` в милли-единицах
+ * (D158). Прежнее усечение до целого срезало единицу уже на 1 ‰ стойкости (12 → 11), и малая
+ * стойкость, бесплатная и невидимая, отнимала у удара нейтрофила 8 % (D314). Три множителя целые и
+ * меньше 2⁵³, поэтому произведение точно, а деление одно.
  */
 export function strikeDamage(base: number, multPermille: number, resistEff: number, armorEff: number): number {
-  return Math.max(1, Math.trunc((base * multPermille * (1000 - resistEff)) / 1_000_000) - armorEff);
+  return Math.max(1, roundHalfUp(Math.trunc((base * multPermille * (1000 - resistEff)) / 1000)) - armorEff);
 }
 
 /**
- * Периодический урон за одно начисление — формула §6.1 и C4:
- * `max(1, trunc(dps / 2 × mult_permille / 1000 × (1000 − resist_eff) / 1000))`, раз в 10 тиков и
- * **без** `armor_eff` (C4: «периодический урон … `armor_shell` к нему не применяется, стойкости —
- * применяются»).
+ * Периодический урон за одно начисление в единицах остатка — 1/2 000 000 HP (D314):
+ * `dps × mult_permille × (1000 − resist_eff)`, раз в 10 тиков и **без** `armor_eff` (C4:
+ * «периодический урон … `armor_shell` к нему не применяется, стойкости — применяются»).
+ *
+ * HP снимает не эта функция, а остаток существа (`applyPeriodic`): целая часть уходит, дробная ждёт
+ * следующего начисления, пола `max(1, …)` нет. Прежнее `max(1, trunc(…))` на каждом начислении
+ * держало горение нейтрофила на 1 HP при любой стойкости от 1 до 800 ‰ — ступень «0 или больше 0»
+ * вместо пропорции.
  */
-export function periodicDamage(dps: number, multPermille: number, resistEff: number): number {
-  return Math.max(1, Math.trunc((dps * multPermille * (1000 - resistEff)) / 2_000_000));
+export function periodicUnits(dps: number, multPermille: number, resistEff: number): number {
+  return dps * multPermille * (1000 - resistEff);
 }
 
 /**
@@ -221,14 +232,16 @@ function towerDataOf(content: ContentIndex, tower: TowerInstance): TowerData {
 }
 
 /**
- * Оценка башни против класса генома — D88 в редакции D182 и D183:
+ * Оценка башни против класса генома — D88 в редакции D182, D183 и D314:
  *
  * ```
  * dpsEffective = ударная часть + Σ периодических источников
- * ударная часть = hitTicks > 0 ? trunc(max(1, trunc(hitDamage × (1000 − resist_eff) / 1000)
- *                 − armor_eff) × 20 / hitTicks) : 0              // D182: ноль, а не единица
- * периодический = 2 × periodic(dps)                              // D183: приведение к 20 тикам
+ * ударная часть = hitTicks > 0 ? trunc(strikeDamage(hitDamage) × 20 / hitTicks) : 0   // D182
+ * периодический = roundHalfUp(trunc(dps × mult × (1000 − resist_eff) / 1000))       // D183, D314
  * ```
+ *
+ * Обе части — теми же формулами, что и тик (D314): удар — `strikeDamage`, горение — то же
+ * количество единиц остатка, что прибавляют два начисления за двадцать тиков, округлённое до HP.
  *
  * `markPenalty = 0` (D88): оценка считается для непомеченного существа.
  *
@@ -258,7 +271,8 @@ export function dpsEffective(content: ContentIndex, tower: TowerInstance, g: Gen
   }
   const burn = effectOf(data.effects, 'burn');
   if (burn !== undefined && burn.dps !== undefined) {
-    total += PERIODIC_PER_SECOND * periodicDamage(burn.dps, MULT_BASE_PERMILLE, resistEff);
+    const units = PERIODIC_PER_SECOND * periodicUnits(burn.dps, MULT_BASE_PERMILLE, resistEff);
+    total += roundHalfUp(Math.trunc((units * 1000) / PERIODIC_UNITS_PER_HP));
   }
   return total;
 }
@@ -453,12 +467,16 @@ function igniteBurn(state: SimState, towerSlot: number, creatureSlot: number): v
  * заводится один раз в `startWave` и обнуляется вызывающим: аллокаций в тике нет (§17.2).
  *
  * И буфер, и сумма несут именно **снятое** HP, а не назначенное начисление: у существа с 1 HP
- * начисление 2 снимает один. Телеметрия тика кладёт это число в `damageTaken` — «поглощённый урон,
+ * начисление 2 снимает один.
+ *
+ * Начисление копится в остатке существа `burnAcc` (D314): снимается целая часть, дробная ждёт
+ * следующего начисления. Начисление, не набравшее целого HP, ничего не снимает — пола нет. Телеметрия тика кладёт это число в `damageTaken` — «поглощённый урон,
  * все источники» (§17.5), слагаемое `absorbed_n` приспособленности (§8.5).
  */
 export function applyPeriodic(state: SimState, out?: Int32Array): number {
   const ticksColumn = state.creatures.columns[CreatureColumn.burnTicks];
   const dpsColumn = state.creatures.columns[CreatureColumn.burnDps];
+  const accColumn = state.creatures.columns[CreatureColumn.burnAcc];
   const hp = state.creatures.columns[CreatureColumn.hp];
   const stateColumn = state.creatures.columns[CreatureColumn.state];
   let total = 0;
@@ -470,7 +488,9 @@ export function applyPeriodic(state: SimState, out?: Int32Array): number {
     if (creatureState === CreatureState.dead || creatureState === CreatureState.leaked) continue;
 
     const resistEff = resistEffOf(phenotypeOf(state, slot).resist[1]);
-    const damage = periodicDamage(dpsColumn[slot], MULT_BASE_PERMILLE, resistEff);
+    const acc = accColumn[slot] + periodicUnits(dpsColumn[slot], MULT_BASE_PERMILLE, resistEff);
+    const damage = Math.trunc(acc / PERIODIC_UNITS_PER_HP);
+    accColumn[slot] = acc - damage * PERIODIC_UNITS_PER_HP;
     const before = hp[slot];
     hp[slot] = Math.max(0, before - damage);
     const absorbed = before - hp[slot];

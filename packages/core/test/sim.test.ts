@@ -70,6 +70,7 @@ import {
   priorityKey,
   selectTarget,
   slowPermilleAt,
+  strikeDamage,
 } from '../src/sim/towers';
 import type { WaveSpec } from '../src/sim/wave-spec';
 import { PROTO_TOWER_IDS, protoLayout } from '../src/sim/proto-layout';
@@ -222,9 +223,9 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
 
     applyPeriodic(state);
 
-    // Оболочка 30 периодику не трогает: `max(1, trunc(4/2)) = 2`.
+    // Оболочка 30 периодику не трогает: 4 × 1000 × 1000 = 4 000 000 единиц остатка — 2 HP (D314).
     expect(afterHit[0] - hp[thick]).toBe(2);
-    // Стойкость 0.5 режет: `max(1, trunc(4/2 × 500/1000)) = 1`.
+    // Стойкость 0.5 режет: 4 × 1000 × 500 = 2 000 000 — 1 HP.
     expect(afterHit[1] - hp[burned]).toBe(1);
   });
 
@@ -247,6 +248,39 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
     expect(ticks).toBe(6);
     expect(afterHit - hp[slot]).toBe(12);
     expect(state.creatures.columns[CreatureColumn.burnDps][slot]).toBe(0);
+  });
+
+  it('удар округляется, а не усекается: 1 ‰ стойкости не снимает единицу из 12', () => {
+    // D314: `max(1, roundHalfUp(trunc(base × mult × (1000 − r) / 1000)) − armor)`, аргумент
+    // `roundHalfUp` — милли (D158). 12 × 959 = 11 508 милли → 12; 12 × 958 = 11 496 → 11. Усечение
+    // давало 11 уже при r = 1.
+    expect(strikeDamage(12, 1000, 1, 0)).toBe(12);
+    expect(strikeDamage(12, 1000, 41, 0)).toBe(12);
+    expect(strikeDamage(12, 1000, 42, 0)).toBe(11);
+    // Проверочный пример §6.1 не сдвинулся: 20 × 500 = 10 000 милли → 10, 10 − 10 = 0 → 1.
+    expect(strikeDamage(20, 1000, 500, 10)).toBe(1);
+  });
+
+  it('горение копит остаток: малая стойкость режет его пропорционально, без пола', () => {
+    // D314: начисление прибавляет к остатку `dps × mult × (1000 − r)` в единицах 1/2 000 000 HP и
+    // снимает целую часть. Горение 4 DPS × 3 с при r = 0, 1 и 800 ‰ даёт 12, 11 и 2 HP — вместо
+    // 12, 6 и 6 у прежнего `max(1, trunc(…))` на каждом начислении.
+    const genomes = [0, 1, 800].map((r) => genomeWith({ [GENE.resist_oxidative]: r }));
+    const state = startWave(content, layoutOf([tower(0, 'tower:neutrophil', 2, 1)]), specOf(genomes), SEED);
+    const columns = state.creatures.columns;
+    const slots = genomes.map((_, group) => {
+      const slot = place(state, group, 3, 2, 100);
+      columns[CreatureColumn.burnTicks][slot] = 60;
+      columns[CreatureColumn.burnDps][slot] = 4;
+      return slot;
+    });
+
+    for (let accrual = 0; accrual < 6; accrual++) applyPeriodic(state);
+
+    expect(slots.map((slot) => 100 - columns[CreatureColumn.hp][slot])).toEqual([12, 11, 2]);
+    // Дробная часть ждёт следующего начисления и лежит в колонке: 6 × 3 996 000 − 11 × 2 000 000 и
+    // 6 × 800 000 − 2 × 2 000 000.
+    expect(slots.map((slot) => columns[CreatureColumn.burnAcc][slot])).toEqual([0, 1_976_000, 800_000]);
   });
 
   it('при равном distBase приоритет first берёт меньший id', () => {
@@ -493,6 +527,12 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
     // − 10) = 1`, то есть 1 × 20/20 = 1.
     const armored = genomeWith({ [GENE.resist_kinetic]: 500, [GENE.armor_shell]: 10 });
     expect(dpsEffective(content, macrophage, armored)).toBe(1);
+
+    // D314: оценка считается теми же формулами, что и тик. 1 ‰ стойкости к огню оставляет
+    // нейтрофилу 16 (удар 11 988 милли → 12, горение за 20 тиков 3 996 → 4); прежнее усечение
+    // давало 13. Половина стойкости — 6 + 2 = 8.
+    expect(dpsEffective(content, neutrophil, genomeWith({ [GENE.resist_oxidative]: 1 }))).toBe(16);
+    expect(dpsEffective(content, neutrophil, genomeWith({ [GENE.resist_oxidative]: 500 }))).toBe(8);
   });
 
   it('hitTicksEff округляет по roundHalfUp и по D87 не опускается ниже одного тика', () => {
@@ -566,7 +606,10 @@ describe('T-0.2.4 · башни: цель, урон, периодика, зам�
     expect(CreatureColumn.burnTicks).toBe(16);
     expect(CreatureColumn.burnDps).toBe(17);
     expect(CreatureColumn.chokeCellsLeft).toBe(18);
-    expect(CREATURE_COLUMN_COUNT).toBe(19);
+    // Остаток горения (D314) и флаг входа в клетку (D315) — по тому же правилу D191, тоже в конец.
+    expect(CreatureColumn.burnAcc).toBe(19);
+    expect(CreatureColumn.cellEntered).toBe(20);
+    expect(CREATURE_COLUMN_COUNT).toBe(21);
     // Колонок башни по-прежнему семь: позиция и тип читаются из `Layout.towers[i]` (D177).
     expect(Object.values(TowerColumn)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
@@ -639,6 +682,9 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
   function placeMoving(state: SimState, group: number, x: number, y: number, hp: number, speed: number): number {
     const slot = place(state, group, x, y, hp);
     state.creatures.columns[CreatureColumn.speed][slot] = speed;
+    // Поставлено как только что вошедшее в клетку — так же, как его поставил бы спавн: правило
+    // `choke_pause` проверяется только на тике входа (D315).
+    state.creatures.columns[CreatureColumn.cellEntered][slot] = 1;
     return slot;
   }
 
@@ -1256,6 +1302,90 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(cell[slot]).toBe(cellOf(16, 2));
   });
 
+  it('союзники, ушедшие посреди клетки, ожидания не включают: проверка — только на входе', () => {
+    // D315: `moving → waiting` проверяется на первом тике существа в новой клетке. На входе в
+    // (10, 2) союзников трое — правило молчит; потом они уходят, а существо ещё восемь тиков идёт
+    // по той же клетке. Проверка на каждом тике остановила бы его на тике 1 посреди клетки.
+    const { state, slot } = chokeScene();
+    const allies = [place(state, 1, 11, 2, 100), place(state, 1, 9, 2, 100), place(state, 1, 10, 1, 100)];
+    const columns = state.creatures.columns;
+    const cell = columns[CreatureColumn.cell];
+
+    stepWave(state, [], 1);
+    expect(stateOf(state, slot)).toBe(CreatureState.moving);
+    // Флаг входа снят после проверки своего тика — он живёт ровно один тик.
+    expect(columns[CreatureColumn.cellEntered][slot]).toBe(0);
+    for (const ally of allies) columns[CreatureColumn.x][ally] = 2 * CELL_UNITS + CELL_UNITS / 2;
+
+    // Скорость 61: из центра (10 752) до границы 11 264 — девять шагов, то есть смена клетки на
+    // тике 8. Тики 1–8 — все `moving`, хотя союзников уже нет.
+    for (let tick = 1; tick <= 8; tick++) {
+      stepWave(state, [], 1);
+      expect(stateOf(state, slot)).toBe(CreatureState.moving);
+    }
+    expect(cell[slot]).toBe(cellOf(11, 2));
+
+    // Тик 9 — первый тик в (11, 2): впереди узкое (12, 2), союзников ноль, и правило срабатывает.
+    stepWave(state, [], 1);
+    expect(stateOf(state, slot)).toBe(CreatureState.waiting);
+  });
+
+  it('choke_pause проверяется и на тике выхода со спавна', () => {
+    // D315: «включая тик выхода со спавна» — спавн тоже вход в клетку. Вход 0 карты — (0, 2);
+    // следующая по полю клетка (1, 2) сужается стенами рядов 1 и 3 до двух проходимых соседей.
+    const choky = genomeWith({ [GENE.choke_pause]: 1000 });
+    const state = startWave(
+      content,
+      layoutOf([]),
+      specWith([{ genome: choky, count: 1, spawnIndex: 0, delayTicks: 0 }]),
+      SEED,
+    );
+    for (const x of [0, 1, 2]) {
+      state.grid.cells[1 * W + x] = CellType.wall;
+      state.grid.cells[3 * W + x] = CellType.wall;
+    }
+    state.flow[flowAt(state, 0, cellOf(0, 2))] = 0; // восток
+
+    stepWave(state, [], 1);
+    expect(state.alive).toBe(1);
+    expect(stateOf(state, 0)).toBe(CreatureState.waiting);
+  });
+
+  it('тик ожидания пишется в ориентир узкого места впереди, а без него — в ориентир клетки ожидания', () => {
+    // D315: ожидающее стоит ПЕРЕД узким местом. На `bloodstream` ориентир перемычки
+    // `north_bridge` (индекс 2) покрывает (8, 4)–(8, 5), а клетка перед ней (8, 3) не входит ни в
+    // один ориентир, — прежде ожидание на (8, 3) не попадало в `chokeWaitTicksByLandmark` вовсе, и
+    // карта `T_CHOKE` отбрасывалась.
+    const choky = genomeWith({ [GENE.choke_pause]: 1000 });
+    const scene = (x: number, y: number): { state: SimState; slot: number } => {
+      const state = startWave(
+        content,
+        layoutOf([]),
+        specWith([{ genome: choky, count: 1, spawnIndex: 0, delayTicks: LATE }]),
+        SEED,
+      );
+      // Следующая клетка (x, y + 1): проходимы только (x, y) и (x, y + 2).
+      for (const dy of [0, 1, 2]) {
+        state.grid.cells[(y + dy) * W + x - 1] = CellType.wall;
+        state.grid.cells[(y + dy) * W + x + 1] = CellType.wall;
+      }
+      state.flow[flowAt(state, 0, cellOf(x, y))] = 1; // юг
+      return { state, slot: placeMoving(state, 0, x, y, 100, 61) };
+    };
+
+    const bridge = scene(8, 3);
+    for (let tick = 0; tick < 5; tick++) stepWave(bridge.state, [], 1);
+    expect(stateOf(bridge.state, bridge.slot)).toBe(CreatureState.waiting);
+    expect(Array.from(bridge.state.telemetry[0].chokeWaitTicksByLandmark)).toEqual([0, 0, 5, 0, 0, 0]);
+
+    // Впереди (8, 3) — без ориентира; ожидание на (8, 2) пишется в ориентир своей клетки,
+    // `north_channel` (индекс 0).
+    const channel = scene(8, 2);
+    for (let tick = 0; tick < 5; tick++) stepWave(channel.state, [], 1);
+    expect(stateOf(channel.state, channel.slot)).toBe(CreatureState.waiting);
+    expect(Array.from(channel.state.telemetry[0].chokeWaitTicksByLandmark)).toEqual([5, 0, 0, 0, 0, 0]);
+  });
+
   it('счётчик шести клеток входит в hashState девятнадцатой колонкой', () => {
     // D191: счётчик правила «`waiting` не чаще 1 раза на 6 клеток» — колонка существа 18, и он
     // хэшируется наравне с остальными. Величина персистентная и решает будущий переход `moving →
@@ -1328,8 +1458,8 @@ describe('T-0.2.5 · тик волны: порядок шагов, движен�
     expect(hashState(state)).not.toBe(fnv1a32Words(state.rng.s, head));
     expect(hashState(state)).not.toBe(fnv1a32Words(state.barrierHp, fnv1a32Words(state.rng.s, head)));
 
-    // Все девятнадцать колонок существа и все семь колонок башни входят в хэш (D186, D191, §17.5):
-    // колонка, которой в нём нет, — это молча пропущенное расхождение реплеев.
+    // Все двадцать одна колонка существа и все семь колонок башни входят в хэш (D186, D191, D314,
+    // D315, §17.5): колонка, которой в нём нет, — это молча пропущенное расхождение реплеев.
     const base = hashState(state);
     for (let column = 0; column < CREATURE_COLUMN_COUNT; column++) {
       const cells = state.creatures.columns[column];
