@@ -445,6 +445,14 @@ class Run implements RunMachine {
     };
     deps.store.set({ run: this.current });
 
+    // Worker не собрался, и пара ушла на срезы (R14). Это не событие забега — таблица §4.4 его не
+    // знает, и состояние от него не меняется, — а смена среды: модель получает её тем же снимком,
+    // что и всё остальное, иначе `window.__antigen.run.mode` врал бы до конца забега.
+    deps.clients.onFallback?.(() => {
+      this.current = { ...this.current, mode: 'fallback' };
+      deps.store.set({ run: this.current });
+    });
+
     // Дедлайн приходит сообщением, а не отменой счёта (§8.12): обработчик ставится один раз на
     // забег, а какому отчёту он достался, решает состояние модели.
     deps.clients.evo.onDeadline(() => {
