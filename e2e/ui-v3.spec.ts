@@ -590,9 +590,25 @@ test.describe('ввод и фокус, 1280×720', () => {
       },
     );
     await page.click('[data-hud="play"]');
-    const target = await page.evaluate(
-      () => ((globalThis as HookGlobal).__antigen?.ui?.creatures() ?? []).filter((c) => c.x > 60)[0],
+    // На паузе кадр ещё может дорисовать последний тик: позиции читаются, когда перестали меняться.
+    await page.waitForFunction(
+      () => {
+        const g = globalThis as HookGlobal & { __lastPoses?: string };
+        const now = JSON.stringify(g.__antigen?.ui?.creatures() ?? []);
+        const still = now === g.__lastPoses;
+        g.__lastPoses = now;
+        return still;
+      },
+      null,
+      { polling: 100 },
     );
+    // Цель — враг без соседа ближе 24 px: на наложившихся телах выбор решает правило реестра, а тест
+    // проверяет не его, а снятие выбора. На CI за медленным кадром к первому врагу успевал подойти
+    // следующий, и щелчок по первому выбирал второго.
+    const target = await page.evaluate(() => {
+      const cs = ((globalThis as HookGlobal).__antigen?.ui?.creatures() ?? []).filter((c) => c.x > 60);
+      return cs.find((c) => cs.every((d) => d === c || Math.hypot(d.x - c.x, d.y - c.y) > 24)) ?? cs[0];
+    });
     await page.mouse.click(target.x, target.y);
     expect((await uiState(page))?.creature).toBe(target.id);
     await page.click('[data-hud="play"]');
