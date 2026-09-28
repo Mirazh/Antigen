@@ -55,6 +55,7 @@ import {
   emptyTelemetry,
   evalSeeds,
   generationLimits,
+  genomeAt,
   initialPopulation,
   stream,
   streamSeed,
@@ -63,6 +64,7 @@ import {
   wildTypeWave,
 } from '@antigen/core';
 
+import type { ShownCard } from '../render/creatures';
 import type { CoreClient, EvolveRequest, EvolvedResult } from '../worker/client';
 import type { CoreClients, CoreMode } from '../worker/fallback';
 
@@ -153,8 +155,11 @@ export interface RunModel {
    * он читает ровно `value`.
    */
   fitnessValues: number[];
-  /** Три карты мутаций поколения (§8.14, D227); при промахе дедлайна повторяются прошлые (D258). */
-  cards: MutationCard[];
+  /**
+   * Три карты мутаций поколения (§8.14, D227); при промахе дедлайна повторяются прошлые (D258). У
+   * «закрепления» — с геномом его элита (D312): носителей такой карты находят по нему.
+   */
+  cards: ShownCard[];
   /** Центроиды ниш по стабильным id — вход `prevCentroids` следующего поколения (D209). */
   centroids: Int32Array | null;
   /** Память забега о разнообразии (§8.10, D264): уезжает в `evolve` и возвращается в `evolved`. */
@@ -189,7 +194,7 @@ export type RunEvent =
       type: 'evolved';
       population: Population;
       fitnessValues: number[];
-      cards: MutationCard[];
+      cards: ShownCard[];
       centroids: Int32Array;
       diversity: DiversityState;
       waveSpec: WaveSpec;
@@ -300,6 +305,30 @@ function clonePopulation(population: Population): Population {
     mutatedGenes: population.mutatedGenes.slice(),
   };
 }
+
+/**
+ * Карты поколения с геномом элита у «закрепления» (D312).
+ *
+ * Снимается здесь, в момент прихода поколения, а не по месту чтения: `eliteIndex` указывает в
+ * популяцию ЭТОГО поколения (D26 — `evolve` кладёт элит в слоты по порядку), а популяцию модели
+ * позже сменит опоздавшее поколение, пока карты остаются прежними (D258). Копия, а не вид: геном
+ * живёт с картой дольше, чем популяция, из которой он взят. Карты без «закрепления» возвращаются
+ * тем же массивом.
+ *
+ * @param cards карты пришедшего поколения
+ * @param population популяция того же поколения, после `evolve`
+ */
+function withEliteGenomes(cards: readonly MutationCard[], population: Population): ShownCard[] {
+  if (!cards.some((card) => card.template === CONSOLIDATE)) return cards as ShownCard[];
+  return cards.map((card) =>
+    card.template === CONSOLIDATE
+      ? { ...card, eliteGenome: Int32Array.from(genomeAt(population, card.eliteIndex)) }
+      : card,
+  );
+}
+
+/** Шаблон «закрепления» — единственной карты, чей геном носителей не приходит обещанной группой (D312). */
+const CONSOLIDATE = 'T_CONSOLIDATE';
 
 /**
  * Выход из отчёта — единственная развилка конца забега (§4.4): `report → victory` после последней
@@ -574,7 +603,7 @@ class Run implements RunMachine {
       type: 'evolved',
       population: evolved.population,
       fitnessValues: unpackFitness(evolved.fitnessValues),
-      cards: evolved.cards,
+      cards: withEliteGenomes(evolved.cards, evolved.population),
       centroids: evolved.centroids,
       diversity: evolved.diversity,
       waveSpec: evolved.waveSpec,

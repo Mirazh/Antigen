@@ -12,6 +12,7 @@ import type { BiomeJson, GeneJson, MutationCard, TowerJson, TuningJson, WaveSpec
 import { EVENT_STRIDE, EventType, loadContent } from '@antigen/core';
 import { describe, expect, it } from 'vitest';
 
+import type { ShownCard } from '../src/render/creatures';
 import { CreatureRegistry, carrierGroups, carrierMap } from '../src/render/creatures';
 import paletteStainJson from '@antigen/content/data/palette-stain.json';
 
@@ -349,6 +350,29 @@ describe('носитель карты — по геному, а не по ном
     // Итог «0 · …» — по всем таким группам вместе: погиб один из двух — остальные ещё впереди.
     feed([...rec(2, EventType.DEATH, 10, 0, 0, 0), ...rec(2, EventType.DEATH, 11, 0, 0, 0)]);
     expect(cardCount(cards[0], cards, false, null, reg).kind).toBe('not_out');
+  });
+
+  it('носители «закрепления» — враги с геномом её элита, хоть обещанной группы у неё нет (D312)', () => {
+    // Группа 2 — геном элита карты закрепления, вытянутый жребием шага 2 `composeWave`. Раньше у
+    // карты было «нет в волне», а враг из этой группы подписывался «нет среди карт поколения N».
+    const spec = waveSpec(3);
+    const elite = Int32Array.from(spec.groups[2].genome);
+    const fixed: ShownCard = { ...card('w2-e5', 'T_CONSOLIDATE'), eliteGenome: elite };
+    const cards: ShownCard[] = [card('w2-e0', 'T_RESIST'), card('w2-e1', 'T_SPEED'), fixed];
+    expect(carrierMap(cards, spec).get('w2-e5')).toEqual([2]);
+    const reg = new CreatureRegistry();
+    reg.begin(spec);
+    expect(cardCount(fixed, cards, true, spec, reg)).toEqual({ kind: 'in_wave', n: 2 });
+    const feed = (words: number[]): void => reg.apply(new Int32Array(words), words.length / EVENT_STRIDE);
+    feed([...rec(1, EventType.WAVE_START, 3, 0, 3, 0), ...rec(1, EventType.SPAWN, 12, 2, 2, 0)]);
+    feed([...rec(1, EventType.MOVE, 12, 0, 1024, 1024)]);
+    const c = reg.byId.get(12);
+    if (c === undefined) throw new Error('существа 12 нет');
+    const who = creatureKind(c, cards, spec, content);
+    expect(who.kind === 'carrier' ? who.card.id : who.kind).toBe('w2-e5');
+    // Генома закрепления в волне нет — «нет в волне» остаётся правдой.
+    const absent: ShownCard = { ...fixed, eliteGenome: Int32Array.from(elite).fill(7) };
+    expect(cardCount(absent, [cards[0], cards[1], absent], true, spec, reg)).toEqual({ kind: 'none', n: 0 });
   });
 
   it('геномы двух карт совпали — враг принадлежит первой карте в порядке карт', () => {

@@ -98,6 +98,7 @@ import {
   emptyTelemetry,
   evalSeeds,
   generationLimits,
+  genomeAt,
   initialPopulation,
   loadContent,
   packFitness,
@@ -577,6 +578,25 @@ describe('T-0.6.4 · автомат забега', () => {
     expect(h.machine.model.mode).toBe('fallback');
     expect(h.store.get().run?.mode, 'снимок в сторе тот же').toBe('fallback');
     expect(h.machine.model.state, 'смена среды — не событие забега').toBe('build');
+  });
+
+  it('карта «закрепления» приходит в модель с геномом своего элита (D312)', async () => {
+    // `eliteIndex` указывает в популяцию ЭТОГО поколения, а популяцию модели позже сменит опоздавшее
+    // поколение, пока карты останутся прежними (D258). Поэтому геном снимается сразу, вместе с картой.
+    const h = harness();
+    await playWave(h, SMALL_CORE_DAMAGE);
+    const base = sampleEvolved(h.machine.model.wave + 1);
+    const last = base.cards.length - 1;
+    const evolved: EvolvedResult = {
+      ...base,
+      cards: base.cards.map((c, i) => (i === last ? { ...c, template: 'T_CONSOLIDATE' } : c)),
+    };
+    h.evo.settleEvolve(evolved);
+    await settle();
+    const fixed = h.machine.model.cards[last];
+    expect(fixed.template).toBe('T_CONSOLIDATE');
+    expect(Array.from(fixed.eliteGenome ?? [])).toEqual(Array.from(genomeAt(evolved.population, fixed.eliteIndex)));
+    expect(h.machine.model.cards[0].eliteGenome, 'картам с обещанной группой геном не нужен').toBeUndefined();
   });
 
   it('report → build только по evolved или дедлайну', async () => {
