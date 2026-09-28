@@ -243,7 +243,7 @@ export function answerTower(card: MutationCard, content: ContentIndex): string |
 }
 
 /**
- * Строка ответа: «Ответ: комплемент (140 АТФ)» — или причина, если ответа нет (D232).
+ * Строка ответа: «Ответ: Комплемент (140 АТФ)» (D319) — или причина, если ответа нет (D232).
  *
  * @param hints контрмеры карты
  * @param content индекс контента
