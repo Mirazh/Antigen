@@ -173,7 +173,7 @@
   "ui.button.close": "×",
   "ui.detail.look.speed": "on the field — a stretched body with flagella behind",
   "ui.detail.look.hp": "on the field — a larger dark spot inside the body",
-  "ui.detail.look.resist_kinetic": "on the field — grey bumps along the outline",
+  "ui.detail.look.resist_kinetic": "on the field — grey hexagons along the outline",
   "ui.detail.look.resist_oxidative": "on the field — amber ribs along the outline",
   "ui.detail.look.resist_enzymatic": "on the field — green dots along the outline",
   "ui.detail.look.hidden": "not visible on the body — see the enemy card",

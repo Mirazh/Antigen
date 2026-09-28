@@ -328,7 +328,7 @@ export function nucleiOf(
   const hpR = ratio / 0.3; // во сколько раз пятно больше, чем у дикого типа
   if (G.kind === 'round' || G.kind === 'lobe') {
     if (nucOff) {
-      const rn = Math.min(ratio * G.R, 0.8 * (G.R - G.shell));
+      const rn = Math.min(ratio * G.R, G.R - G.shell);
       return [{ u: nucOff.u, v: nucOff.v, r: Math.min(rn, nucOff.r ?? rn), e: 1.15, seed: nucOff.seed ?? 4101 }];
     }
     if (shellBin(G.shell) >= 2) {
@@ -351,8 +351,11 @@ export function nucleiOf(
       const off = Math.max(0, Math.min(0.35 * ri, G.R - thin - rn * 1.1 - 0.5));
       return [{ u: Math.cos(dir) * off, v: Math.sin(dir) * off, r: rn, e: 1.1, seed: 4101 }];
     }
+    // Тонкая оболочка: радиус — ровно доля D284, ограничен только самим внутренним диском. Смещение
+    // убывает с ростом пятна и у высшей ступени (0,80 при диске 0,85) сходит на нет — уточнение
+    // D284: сдвинуть пятно, почти заполнившее клетку, некуда, а урезать его значит слить ступени.
     const ri = G.R - G.shell * (shellBin(G.shell) >= 1 ? 1.35 : 1);
-    const rn = Math.min(ratio * G.R, 0.8 * ri);
+    const rn = Math.min(ratio * G.R, ri);
     const off = Math.max(0, Math.min(0.35 * ri, ri - rn - 0.6));
     const dir = 2.5; // к заднему краю, чуть в сторону
     return [{ u: Math.cos(dir) * off, v: Math.sin(dir) * off, r: rn, e: 1.1, seed: 4101 }];
@@ -412,6 +415,23 @@ const clk = (deg: number): number => ((deg - 90) * Math.PI) / 180;
 /** Пояс секторов вокруг круглого тела: от 1,6 до 5,2 px за контуром, сектор — по часам поля (D299). */
 export const bandOf = (r: number): [number, number] => [r + 1.6, r + 5.2];
 
+/**
+ * Контур шестиугольника — узор стойкости к фагоцитозу (C12, C18.4). Форма узора — второй канал рядом
+ * с цветом: шестиугольники, рёбра и точки различимы и без цвета, поэтому кружки здесь не годятся —
+ * их от точек кислоты отличал только размер.
+ *
+ * @param rot поворот: вершина смотрит наружу по нормали к контуру
+ */
+function hexagon(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + Math.cos(rot) * r, y + Math.sin(rot) * r);
+  for (let k = 1; k < 6; k++) {
+    const a = rot + (k * Math.PI) / 3;
+    ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+  }
+  ctx.closePath();
+}
+
 /** Узор стойкости в секторе круглого тела. */
 function sectorRing(
   ctx: CanvasRenderingContext2D,
@@ -452,8 +472,7 @@ function sectorRing(
       ctx.fillStyle = rgba(color);
       ctx.strokeStyle = rgba(T.microbe.bumpEdge, 0.5);
       ctx.lineWidth = 0.7;
-      ctx.beginPath();
-      ctx.arc(Math.cos(clk(a)) * mid, Math.sin(clk(a)) * mid, hs, 0, TAU);
+      hexagon(ctx, Math.cos(clk(a)) * mid, Math.sin(clk(a)) * mid, hs, clk(a));
       ctx.fill();
       ctx.stroke();
     }
@@ -524,8 +543,7 @@ function sectorsOnLoops(ctx: CanvasRenderingContext2D, T: MicrobeTones, loops: P
           ctx.fillStyle = rgba(color);
           ctx.strokeStyle = rgba(T.microbe.bumpEdge, 0.5);
           ctx.lineWidth = 0.7;
-          ctx.beginPath();
-          ctx.arc(xm, ym, 1.8, 0, TAU);
+          hexagon(ctx, xm, ym, 1.8, Math.atan2(ny, nx));
           ctx.fill();
           ctx.stroke();
         } else {

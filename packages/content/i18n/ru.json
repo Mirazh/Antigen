@@ -173,7 +173,7 @@
   "ui.button.close": "×",
   "ui.detail.look.speed": "на поле — тело вытянуто, сзади жгутики",
   "ui.detail.look.hp": "на поле — крупнее тёмное пятно в теле",
-  "ui.detail.look.resist_kinetic": "на поле — серые бугорки по контуру",
+  "ui.detail.look.resist_kinetic": "на поле — серые шестиугольники по контуру",
   "ui.detail.look.resist_oxidative": "на поле — янтарные рёбра по контуру",
   "ui.detail.look.resist_enzymatic": "на поле — зелёные точки по контуру",
   "ui.detail.look.hidden": "на теле не видно — смотрите карточку врага",

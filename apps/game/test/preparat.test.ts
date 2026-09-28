@@ -13,6 +13,9 @@ import { EVENT_STRIDE, EventType, loadContent } from '@antigen/core';
 import { describe, expect, it } from 'vitest';
 
 import { CreatureRegistry, carrierGroups, carrierMap } from '../src/render/creatures';
+import paletteStainJson from '@antigen/content/data/palette-stain.json';
+
+import { loadPalette } from '../src/render/palette';
 import type { BodySpec } from '../src/render/preparat/bodies';
 import {
   HP_SPOT,
@@ -20,8 +23,10 @@ import {
   flagLen,
   flagellaPoints,
   longW,
+  microbeTones,
   nucleiOf,
   organState,
+  paintDynamic,
   rotates,
 } from '../src/render/preparat/bodies';
 import { makeGate } from '../src/render/preparat/effects';
@@ -31,6 +36,34 @@ import { cardCount, creatureKind } from '../src/ui/threats';
 /** Спецификация тела дикого типа размера 1,0 с правками. */
 function spec(patch: Partial<BodySpec> = {}): BodySpec {
   return { r: 10, speedBin: 0, speed: 1, hpBin: 1, resist: [0, 0, 0], armorBin: 0, split: 0, size: 1, ...patch };
+}
+
+/**
+ * Сколько раз рисование тела позвало каждый метод Canvas2D.
+ *
+ * Canvas2D под jsdom не исполняется, поэтому контекст — записывающая заглушка: любой метод
+ * считается и возвращает такую же заглушку (градиенты, `addColorStop`), свойства просто
+ * принимаются. Сравниваются два тела, различающиеся одним геном, — так видно, ЧЕМ рисуется его узор.
+ *
+ * @param b спецификация тела
+ */
+function paintCalls(b: BodySpec): Record<string, number> {
+  const calls: Record<string, number> = {};
+  const stub: object = new Proxy(function () {}, {
+    get: (_t, key) =>
+      typeof key === 'string'
+        ? (...args: unknown[]): unknown => {
+            void args;
+            calls[key] = (calls[key] ?? 0) + 1;
+            return stub;
+          }
+        : undefined,
+    set: () => true,
+    apply: () => stub,
+  });
+  const canvas = { width: 0, height: 0, getContext: () => stub } as unknown as HTMLCanvasElement;
+  paintDynamic(canvas, microbeTones(loadPalette(paletteStainJson)), b, 1, {});
+  return calls;
 }
 
 describe('тело по корзинам ядра (D283–D285)', () => {
@@ -70,19 +103,50 @@ describe('тело по корзинам ядра (D283–D285)', () => {
     expect(rotates(spec({ split: 1 }))).toBe(true);
   });
 
-  it('пятно живучести — 0,30 · 0,42 · 0,66 · 0,80 радиуса и смещено от центра (D284)', () => {
+  it('пятно живучести — 0,30 · 0,42 · 0,66 · 0,80 радиуса, смещение убывает с ростом пятна (D284)', () => {
     expect([...HP_SPOT]).toEqual([0.3, 0.42, 0.66, 0.8]);
+    // Тонкая мембрана 1,5 px: радиус — ровно доля радиуса тела, без урезания. Прежний потолок
+    // 0,8 внутреннего радиуса сводил ступени 3 и 4 к 6,6 и 6,8 px — плейтест №2 (D300) видел бы три.
+    const inner = 10 - 1.5;
+    let prevOff = Infinity;
     for (const [bin, ratio] of HP_SPOT.entries()) {
       const s = spec({ hpBin: bin });
       const [n] = nucleiOf(bodyGeom(s), s);
-      // тонкая мембрана 1,5 px: пятно не шире 0,8 внутреннего радиуса
-      expect(n.r).toBeCloseTo(Math.min(ratio * 10, 0.8 * (10 - 1.5)), 9);
-      expect(Math.hypot(n.u, n.v), `корзина ${bin}: пятно не в центре`).toBeGreaterThan(0);
+      const off = Math.hypot(n.u, n.v);
+      expect(n.r, `корзина ${bin}`).toBeCloseTo(ratio * 10, 9);
+      expect(off + n.r, `корзина ${bin}: пятно внутри мембраны`).toBeLessThanOrEqual(inner + 1e-9);
+      expect(off, `корзина ${bin}: смещение не растёт с пятном`).toBeLessThanOrEqual(prevOff);
+      prevOff = off;
+    }
+    // Малые пятна смещены от центра: центр с кольцом вокруг читался мишенью.
+    const small = spec({ hpBin: 0 });
+    const [s0] = nucleiOf(bodyGeom(small), small);
+    expect(Math.hypot(s0.u, s0.v)).toBeGreaterThan(0);
+    // Соседние ступени различимы глазом: не меньше пикселя между радиусами.
+    for (let bin = 1; bin < HP_SPOT.length; bin++) {
+      const a = spec({ hpBin: bin - 1 });
+      const b = spec({ hpBin: bin });
+      expect(nucleiOf(bodyGeom(b), b)[0].r - nucleiOf(bodyGeom(a), a)[0].r).toBeGreaterThanOrEqual(1);
     }
     // толстая оболочка (3,5 px): пятно не больше половины внутреннего радиуса
     const thick = spec({ hpBin: 3, armorBin: 2 });
     const [t] = nucleiOf(bodyGeom(thick), thick);
     expect(t.r).toBeLessThanOrEqual(0.5 * (10 - 3.5) + 1e-9);
+  });
+
+  it('стойкость к фагоцитозу — шестиугольники, а не кружки: дубль формы для дальтоников (C12, C18.4)', () => {
+    // Три стойкости в поясе различаются цветом И формой узора — шестиугольники, рёбра, точки. Кружки
+    // вместо шестиугольников оставляли фагоцитозу и кислоте одну и ту же форму, различимую лишь
+    // размером, и дубль C18.4 для игрока с дейтеранопией пропадал.
+    for (const patch of [{}, { speedBin: 2, speed: 1.5 }]) {
+      const plain = paintCalls(spec(patch));
+      const kinetic = paintCalls(spec({ ...patch, resist: [2, 0, 0] }));
+      const added = (m: string): number => (kinetic[m] ?? 0) - (plain[m] ?? 0);
+      const shape = 'speedBin' in patch ? 'вытянутое' : 'круглое';
+      expect(added('arc'), `${shape}: узор фагоцитоза не рисуется кружками`).toBe(0);
+      expect(added('closePath'), `${shape}: шестиугольники замкнуты`).toBeGreaterThan(0);
+      expect(added('lineTo'), `${shape}: по пять рёбер на шестиугольник`).toBe(5 * added('closePath'));
+    }
   });
 
   it('жгутики: пучок с заднего полюса, число по корзине, длина 7,2 + 7,2·(v − 0,6) (D283)', () => {
