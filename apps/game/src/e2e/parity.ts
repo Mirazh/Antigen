@@ -236,6 +236,8 @@ export interface AntigenUiHook {
     paused: boolean;
     speed: number;
     stack: readonly string[];
+    /** Клетка за краем карты под курсором при размещении или в «Где строить» (D322). */
+    hoverOut: { x: number; y: number } | null;
   };
   /** Враги на поле: id и точка окна, где нарисовано тело, CSS px. */
   creatures(): { id: number; x: number; y: number }[];
@@ -252,15 +254,17 @@ export interface AntigenUiHook {
   snapshot(): Promise<string>;
   /**
    * Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля, и сдвиг
-   * рисунка подводом ко входу (D322), px поля: 0 — тело не на подводе.
+   * рисунка подводом ко входу (D322), px поля: 0 — тело не на подводе, — и его проявление 0…1.
    */
-  poses(): { id: number; px: number; py: number; sx: number; sy: number; lead: number }[];
+  poses(): { id: number; px: number; py: number; sx: number; sy: number; lead: number; fade: number }[];
   /** Следы мира «Препарата»: вспышки и остатки гибели (D290); `null` у `infographic`. */
   worldStats(): {
     flashes: [string, number][];
     residues: [number, number][];
     tissueK: number;
     tissueTarget: number;
+    /** Где растр ткани на странице, CSS px (D322: закрывает окно). */
+    tissueRect: { x: number; y: number; w: number; h: number };
   } | null;
 }
 

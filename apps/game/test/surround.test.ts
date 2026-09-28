@@ -11,7 +11,10 @@ import { CellType, loadContent } from '@antigen/core';
 import { describe, expect, it } from 'vitest';
 
 import { calmAt, calmGrid, denseCover, extendedInput, inletEdge, walkDistance } from '../src/render/preparat/surround';
-import { REGION } from '../src/render/preparat/tissue';
+import paletteStainJson from '@antigen/content/data/palette-stain.json';
+
+import { loadPalette } from '../src/render/palette';
+import { REGION, shadeTissue, tissueColors, tissueFields } from '../src/render/preparat/tissue';
 import { surroundDensity } from '../src/render/preparat/tissue-client';
 import { outsideNote } from '../src/ui/input';
 
@@ -119,6 +122,28 @@ describe('успокоение периферии (D322)', () => {
     region[0 * 8 + 4] = REGION.dense;
     expect([...denseCover(region, 8, 4)]).toEqual([255, 16]);
   });
+});
+
+describe('ткань под картой не зависит от полей вокруг неё (D322)', () => {
+  it('растр 1× под картой одинаков при разных полях: шум, мозаика и ядра эндотелия — от угла карты', () => {
+    const colors = tissueColors(loadPalette(paletteStainJson).living?.field ?? ({} as never));
+    const cut = (m: { l: number; t: number; r: number; b: number }): Uint8ClampedArray => {
+      const inp = extendedInput(map, m);
+      const F = tissueFields(inp, 1);
+      const { pixels } = shadeTissue(F, colors, 1);
+      const out = new Uint8ClampedArray(768 * 512 * 4);
+      for (let y = 0; y < 512; y++) {
+        const from = ((y + m.t * 32) * F.W + m.l * 32) * 4;
+        out.set(pixels.subarray(from, from + 768 * 4), y * 768 * 4);
+      }
+      return out;
+    };
+    const a = cut({ l: 2, t: 2, r: 2, b: 2 });
+    const b = cut({ l: 3, t: 2, r: 5, b: 3 });
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff++;
+    expect(diff, 'разных байт под картой').toBe(0);
+  }, 60_000);
 });
 
 describe('растр на всё окно и ввод за краем карты (D322)', () => {

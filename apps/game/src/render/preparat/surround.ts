@@ -110,7 +110,14 @@ export function extendedInput(inp: TissueInput, m: Margins): TissueInput {
     const last = spawns[spawns.length - 1];
     cells[last.y * W + last.x] = SPAWN;
   }
-  return { width: W, height: H, cells, core: { x: inp.core.x + m.l, y: inp.core.y + m.t }, spawns };
+  return {
+    width: W,
+    height: H,
+    cells,
+    core: { x: inp.core.x + m.l, y: inp.core.y + m.t },
+    spawns,
+    origin: { x: m.l, y: m.t },
+  };
 }
 
 /**

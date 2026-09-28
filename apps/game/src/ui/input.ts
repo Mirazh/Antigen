@@ -238,6 +238,12 @@ export function attachInput(deps: InputDeps): AttachedInput {
     if (store.get().peek !== null) store.set({ peek: null });
   };
   const onMove = (e: FederatedPointerEvent): void => {
+    // Pixi слушает движение по всему документу: над полосами и панелью курсор не над тканью, и рамка
+    // клетки за листком обещала бы ответ, которого клик там не даст (D322).
+    if (immersive && e.nativeEvent.target !== app.app.canvas) {
+      onLeave();
+      return;
+    }
     const p = local(e);
     pointer = p;
     const s = store.get();
@@ -272,12 +278,12 @@ export function attachInput(deps: InputDeps): AttachedInput {
       else clearPeek();
     }, PEEK_MS);
   };
-  const onLeave = (): void => {
+  function onLeave(): void {
     pointer = null;
     clearPeek();
     if (store.get().hoverCell !== -1) store.set({ hoverCell: -1 });
     if (store.get().hoverOut !== null) store.set({ hoverOut: null });
-  };
+  }
 
   target.on('pointerdown', onDown);
   target.on('pointermove', onMove);

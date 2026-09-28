@@ -79,7 +79,7 @@ import { fbm, rngFor } from './noise';
 import type { Edge } from './surround';
 import { LOW, distAt, extendedInput, inletEdge } from './surround';
 import type { TissueFields, TissueInput } from './tissue';
-import { FIBER_TRIES, drawTissueOverlay, organCenter, spawnEdge, tissueColors } from './tissue';
+import { drawTissueOverlay, organCenter, spawnEdge, tissueColors } from './tissue';
 import type { SurroundReply } from './tissue-client';
 
 const TAU = Math.PI * 2;
@@ -102,14 +102,17 @@ const STATS_CAP = 512;
 
 /**
  * Подвод врага ко входу (D322), px поля. Ядро ставит врага в центр клетки входа, а сосуд идёт дальше,
- * до края окна: рисунок первых `LEAD_TO` пути сдвинут назад по сосуду — у центра клетки входа на
- * видимое продолжение сосуда и ещё `LEAD_EXTRA`, но не больше `LEAD_MAX`, — и к `LEAD_TO` догоняет
- * место ядра.
+ * до края окна: рисунок первых `LEAD_TO` пути сдвинут назад по сосуду так, чтобы тело начинало за
+ * краем окна — на видимое продолжение сосуда, полклетки до края карты и полдлины тела с запасом
+ * `LEAD_GAP`, — но не больше `LEAD_MAX`, и к `LEAD_TO` догоняет место ядра. Где продолжение сосуда
+ * длиннее (окна 21:9), тело проявляется за первые `LEAD_FADE` пути: иначе оно возникало бы посреди
+ * просвета.
  */
 const LEAD_FROM = 0.5 * CELL_PX;
 const LEAD_TO = 1.45 * CELL_PX;
-const LEAD_EXTRA = 0.6 * CELL_PX;
+const LEAD_GAP = 2;
 const LEAD_MAX = 2 * CELL_PX;
+const LEAD_FADE = 0.4 * CELL_PX;
 
 /** Пятно покоя под листком интерфейса (D322): сила и ширина спада от края листка, клетки. */
 const PATCH_ALPHA = 0.62;
@@ -208,6 +211,8 @@ interface StainView extends PathogenView {
   bornT: number;
   /** Сдвиг рисунка подводом ко входу, px поля (D322): 0 — рисунок у места ядра с блужданием. */
   lead: number;
+  /** Проявление на подводе, где сосуд за краем карты длиннее подвода (D322): 0…1. */
+  fade: number;
 }
 
 /** Выстрел по кадру. */
@@ -258,6 +263,7 @@ export class StainWorld {
   /** Пятна покоя под листками интерфейса и вуаль «здесь не строят» — ткань за краем карты (D322). */
   private readonly patch = new Sprite();
   private readonly veil = new Sprite();
+  private readonly laneBase = new Graphics();
   private patchCanvas: HTMLCanvasElement | null = null;
   /** Поля растра ткани вокруг карты, клетки; `null` — растр только под картой. */
   private margins: Margins | null = null;
@@ -358,6 +364,9 @@ export class StainWorld {
 
     const f = deps.app.field;
     // ткань: до готовности фонового растра — плоская заглушка по клеткам (растр 1× приходит за секунды)
+    // Под тканью — продолжение сосудов входов плоским просветом за край любой сетки (D322): пока растр
+    // догоняет выросшее окно, за его краем виден тон дальней периферии, а сосуд не обрывается.
+    f.addChild(this.laneBase);
     this.tissue = new Sprite(Texture.from(this.placeholder(this.mapInput())));
     f.addChild(this.tissue);
     // пятна покоя — сразу над тканью, под слоями, кровью и телами: листки лежат на периферии
@@ -376,6 +385,7 @@ export class StainWorld {
       const edge = inletEdge(deps.biome, sp);
       if (edge !== null) this.lanes.push({ edge, x: sp.x, y: sp.y });
     }
+    if (this.immersive) this.drawLaneBase();
     f.addChild(this.overlay, this.bloodLayer, this.inlets, this.plinths, this.under, this.towerLayer, this.ghostLayer);
     this.organSprite = new Sprite();
     this.organSprite.anchor.set(0.5);
@@ -384,6 +394,8 @@ export class StainWorld {
     deps.app.trails.addChild(this.flag);
     deps.app.effects.addChild(this.fx, this.ghosts, this.organTop, this.top, this.selLayer);
     this.drawInlets();
+    // устья входа — у поля на фоне; в погружённой композиции сосуд уходит за край окна (D322)
+    this.inlets.visible = !this.immersive;
     this.buildPaths();
     this.buildBlood();
     deps.registry.radiusOf = (g): number => bodyGeom(bodySpec(g, quantizeForVisual(g))).r;
@@ -453,16 +465,24 @@ export class StainWorld {
     if (pal.living === undefined) throw new Error('StainWorld: нет тонов ткани');
     const input = m === null ? this.mapInput() : extendedInput(this.mapInput(), m);
     if (this.tissueK === 0 && m !== null) {
+      // Растра ещё нет — заглушка сразу на всю сетку, а кровь — сразу в продолжение сосуда.
       const old = this.tissue.texture;
       this.tissue.texture = Texture.from(this.placeholder(input));
       if (old !== Texture.EMPTY) old.destroy(true);
       this.tissue.position.set(-m.l * CELL, -m.t * CELL);
+      this.useMargins(m);
     }
     return { input, colors: tissueColors(pal.living.field), seed, surround: m !== null };
   }
 
   /** Плотность растра ткани, который сейчас на поле: 0 — ткани из Worker-а ещё нет (заглушка). */
   tissueK = 0;
+
+  /** Где растр ткани на странице, CSS px: оснастка проверяет, что ткань закрывает окно (D322). */
+  tissueRect(): { x: number; y: number; w: number; h: number } {
+    const b = this.tissue.getBounds();
+    return { x: b.x, y: b.y, w: b.width, h: b.height };
+  }
 
   /**
    * Растр ткани из Worker-а: пиксели, карта областей и поля для волокон.
@@ -494,38 +514,56 @@ export class StainWorld {
     if (ctx === null || pal.living === undefined) return;
     ctx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, W * K, H * K), 0, 0);
     ctx.scale(K, K);
-    // волокна — пропорционально площади сетки: строма карты получает их столько же, сколько без полей
-    const tries = Math.round((FIBER_TRIES * W * H) / (biome.width * biome.height * CELL * CELL));
-    drawTissueOverlay(
-      ctx,
-      base.F,
-      base.region,
-      ext.input,
-      pal.living.field.fiber,
-      pal.living.field.plasma2,
-      seed,
-      tries,
-    );
+    // волокна — в прямоугольнике карты: строма есть только на ней
+    const map = { x: base.F.ox, y: base.F.oy, w: biome.width * CELL, h: biome.height * CELL };
+    drawTissueOverlay(ctx, base.F, base.region, ext.input, pal.living.field.fiber, pal.living.field.plasma2, seed, map);
     const old = this.tissue.texture;
     this.tissue.texture = new Texture({ source: new CanvasSource({ resource: cv, resolution: K }) });
     if (old !== Texture.EMPTY) old.destroy(true);
     this.tissue.position.set(m === null ? 0 : -m.l * CELL, m === null ? 0 : -m.t * CELL);
     this.fields = m === null ? base.F : mapWalk(base.F, m, biome.width * CELL, biome.height * CELL);
-    // сосуд уходит за край окна — устья входа на краю карты больше нет
-    this.inlets.visible = m === null;
-    if (!sameMargins(m, this.margins)) {
-      this.margins = m;
-      this.surround = null;
-      this.overlayKey = '';
-      const mw = m === null ? 0 : m.l + m.r;
-      const mh = m === null ? 0 : m.t + m.b;
-      this.driftAt = { x: m === null ? 0 : -m.l * CELL, y: m === null ? 0 : -m.t * CELL };
-      this.drift.width = (biome.width + mw) * CELL + 160;
-      this.drift.height = (biome.height + mh) * CELL + 160;
-      this.buildPaths();
-      this.buildBlood();
-    }
+    if (!sameMargins(m, this.margins)) this.useMargins(m);
     if (m !== null && ext.surround !== null) this.setSurround(m, ext.input, ext.surround);
+  }
+
+  /**
+   * Сетка ткани сменила поля вокруг карты: пути крови до края сетки, карта дрейфа на всю сетку, слои
+   * за краем карты — заново; пятна покоя и вуаль ждут ткань этой сетки.
+   *
+   * @param m поля вокруг карты, клетки; `null` — ткань только под картой
+   */
+  private useMargins(m: Margins | null): void {
+    const { biome } = this.d;
+    this.margins = m;
+    this.surround = null;
+    this.patch.visible = false;
+    this.veil.visible = false;
+    this.overlayKey = '';
+    const mw = m === null ? 0 : m.l + m.r;
+    const mh = m === null ? 0 : m.t + m.b;
+    this.driftAt = { x: m === null ? 0 : -m.l * CELL, y: m === null ? 0 : -m.t * CELL };
+    this.drift.width = (biome.width + mw) * CELL + 160;
+    this.drift.height = (biome.height + mh) * CELL + 160;
+    this.buildPaths();
+    this.buildBlood();
+  }
+
+  /** Продолжение сосудов входов плоским просветом за край любой сетки: видно только там, где растра нет. */
+  private drawLaneBase(): void {
+    const F = this.d.pal.living?.field;
+    if (F === undefined) return;
+    const FAR = 100_000;
+    const { biome } = this.d;
+    for (const lane of this.lanes) {
+      const y0 = lane.y * CELL + 5;
+      const x0 = lane.x * CELL + 5;
+      const w = CELL - 10;
+      if (lane.edge === 'left') this.laneBase.rect(-FAR, y0, FAR + CELL, w);
+      else if (lane.edge === 'right') this.laneBase.rect(biome.width * CELL - CELL, y0, FAR, w);
+      else if (lane.edge === 'top') this.laneBase.rect(x0, -FAR, w, FAR + CELL);
+      else this.laneBase.rect(x0, biome.height * CELL - CELL, w, FAR);
+    }
+    this.laneBase.fill({ color: F.lumen });
   }
 
   /** Ткань за краем карты пришла с растром 1× (D322): вуаль, пятна покоя, тон дальней периферии. */
@@ -664,10 +702,11 @@ export class StainWorld {
    *
    * @param sx место тела по ходу ядра, px поля
    * @param sy место тела по ходу ядра, px поля
-   * @returns сдвиг рисунка, px поля
+   * @param half полдлины тела по ходу, px поля
+   * @returns сдвиг рисунка, px поля, и проявление 0…1
    */
-  private leadIn(sx: number, sy: number): [number, number] {
-    if (!this.immersive) return [0, 0];
+  private leadIn(sx: number, sy: number, half: number): [number, number, number] {
+    if (!this.immersive) return [0, 0, 1];
     const { biome } = this.d;
     for (const lane of this.lanes) {
       const cx = (lane.x + 0.5) * CELL;
@@ -691,11 +730,14 @@ export class StainWorld {
             : lane.edge === 'top'
               ? this.inlet.t
               : this.inlet.b;
-      const D = Math.min(seen + LEAD_EXTRA, LEAD_MAX) * (1 - smooth01((along - LEAD_FROM) / (LEAD_TO - LEAD_FROM)));
+      // центр клетки входа — в полуклетке от края карты: тело начинает целиком за краем окна
+      const need = seen + LEAD_FROM + half + LEAD_GAP;
+      const D = Math.min(need, LEAD_MAX) * (1 - smooth01((along - LEAD_FROM) / (LEAD_TO - LEAD_FROM)));
+      const fade = need > LEAD_MAX ? smooth01((along - LEAD_FROM) / LEAD_FADE) : 1;
       const [ux, uy] = inward(lane.edge);
-      return [-ux * D, -uy * D];
+      return [-ux * D, -uy * D, fade];
     }
-    return [0, 0];
+    return [0, 0, 1];
   }
 
   /** Карта медленного дрейфа ткани двигается за кадром (ART, раздел 2.6). */
@@ -1015,6 +1057,7 @@ export class StainWorld {
       dyn: null,
       bornT: -1,
       lead: 0,
+      fade: 1,
       tick: (_dt: number, s: CreatureViewState): void => {
         v.sx = s.x;
         v.sy = s.y;
@@ -1307,7 +1350,7 @@ export class StainWorld {
       // приглушение при выбранной угрозе: слабое, у ядра — никакого (решение исследования v3-7)
       const inCard = carriers !== null && c !== undefined && carriers.has(c.groupIndex);
       const nearCore = clamp01((5 - Math.hypot(v.px - this.organAt.x, v.py - this.organAt.y) / CELL) / 2);
-      v.ct.alpha = (carriers !== null && !inCard ? 0.78 + 0.22 * nearCore : 1) * (ui.routes ? 0.85 : 1);
+      v.ct.alpha = (carriers !== null && !inCard ? 0.78 + 0.22 * nearCore : 1) * (ui.routes ? 0.85 : 1) * v.fade;
       const r = bodyGeom(v.spec).r;
       if (ui.creature === v.id) {
         const sp = this.poolSprite(this.retPool, nret++);
@@ -1388,8 +1431,9 @@ export class StainWorld {
       }
     }
     // Подвод ко входу (D322): рисунок, а с ним выбор, рамка и флажок, приходит из-за края окна.
-    const [lx, ly] = this.leadIn(v.sx, v.sy);
+    const [lx, ly, fade] = this.leadIn(v.sx, v.sy, G.half);
     v.lead = Math.hypot(lx, ly);
+    v.fade = fade;
     x += lx;
     y += ly;
     v.px = x;

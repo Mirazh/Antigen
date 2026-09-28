@@ -198,7 +198,8 @@ export function immersiveLayout(
   const fw = cellsW * cell;
   const fh = cellsH * cell;
   // Панель — после всей ширины карты (последний столбец — плотная ткань) и промежутка G, как у игры.
-  const xmin = M + MIN_INLET_CELLS * cell;
+  // целый пиксель, как все места раскладки D288: поле на дробном сдвиге рисуется размыто
+  const xmin = Math.ceil(M + MIN_INLET_CELLS * cell);
   let x = Math.max(xmin, Math.round((W - (fw + G + PW)) / 2));
   let px = Math.round(x + fw + G);
   if (px + PW > W - M) {

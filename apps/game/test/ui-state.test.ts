@@ -249,6 +249,8 @@ describe('раскладка окна (D288)', () => {
       const L = immersiveLayout(w, h, 24, 16, note);
       const cell = 32 * L.field.s;
       const at = `${w}×${h}`;
+      // места — в целых пикселях, как у раскладки D288: сдвинутое на долю пикселя поле рисуется размыто
+      expect([L.field.x, L.field.y, L.top.x, L.bottom.x].every(Number.isInteger), `${at}: целые места`).toBe(true);
       expect(L.field.y + cell, `${at}: ряд 1 ниже верхней полосы`).toBeGreaterThanOrEqual(L.top.y + L.top.h - 0.5);
       expect(L.field.y + 15 * cell, `${at}: ряд 14 выше нижней полосы`).toBeLessThanOrEqual(L.bottom.y + 0.5);
       expect(L.panel.x, `${at}: панель правее всей ширины карты`).toBeGreaterThanOrEqual(L.field.x + L.field.w - 0.5);

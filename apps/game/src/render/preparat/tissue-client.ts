@@ -76,7 +76,10 @@ export interface TissueFeed {
    * @param m поля вокруг карты до края страницы, клетки; `null` — ткань только под картой
    */
   refit(m: Margins | null): void;
-  /** Плотность растра, которую ткань догоняет при нынешнем окне: снимок сравним, когда она пришла. */
+  /**
+   * Плотность растра, которую ткань догоняет при нынешнем окне: снимок сравним, когда она пришла. Пока
+   * сетка ждёт пересчёта под выросшее окно или её растр ещё не пришёл — `Infinity`.
+   */
   target(): number;
 }
 
@@ -145,6 +148,8 @@ export function startTissue(world: StainWorld, render: RenderApp): TissueFeed {
           F: {
             W,
             H,
+            ox: (req.input.origin?.x ?? 0) * CELL_PX,
+            oy: (req.input.origin?.y ?? 0) * CELL_PX,
             rs: msg.rs,
             sdL: msg.sdL,
             sdD: msg.sdD,
@@ -170,6 +175,9 @@ export function startTissue(world: StainWorld, render: RenderApp): TissueFeed {
   return {
     refit: (m: Margins | null): void => {
       if (started && covers(margins, m)) {
+        // окно вернулось в запас нынешней сетки — отложенный пересчёт больше не нужен
+        if (waiting !== null) clearTimeout(waiting);
+        waiting = null;
         want();
         return;
       }
@@ -191,6 +199,7 @@ export function startTissue(world: StainWorld, render: RenderApp): TissueFeed {
         begin(next);
       }, REFIT_WAIT_MS);
     },
-    target: (): number => targetFor(margins),
+    // Пока сетка ждёт пересчёта или её растр 1× ещё не пришёл, ткань окно не закрывает: цели нет.
+    target: (): number => (waiting !== null || base === null ? Infinity : targetFor(margins)),
   };
 }

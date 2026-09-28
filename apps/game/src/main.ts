@@ -611,6 +611,7 @@ function publishHook(deps: {
         paused: s.paused,
         speed: s.speed,
         stack: s.stack,
+        hoverOut: s.hoverOut,
       };
     },
     creatures: () => {
@@ -649,8 +650,16 @@ function publishHook(deps: {
       return [...deps.registry.live()]
         .filter((c) => c.placed)
         .map((c) => {
-          const v = pb.view(c.id) as unknown as { sx?: number; sy?: number; lead?: number } | undefined;
-          return { id: c.id, px: c.px, py: c.py, sx: v?.sx ?? c.x, sy: v?.sy ?? c.y, lead: v?.lead ?? 0 };
+          const v = pb.view(c.id) as unknown as { sx?: number; sy?: number; lead?: number; fade?: number } | undefined;
+          return {
+            id: c.id,
+            px: c.px,
+            py: c.py,
+            sx: v?.sx ?? c.x,
+            sy: v?.sy ?? c.y,
+            lead: v?.lead ?? 0,
+            fade: v?.fade ?? 1,
+          };
         });
     },
     worldStats: () =>
@@ -662,6 +671,7 @@ function publishHook(deps: {
             tissueK: deps.world.tissueK,
             // Плотность, которую ткань догоняет при нынешнем окне: снимок сравним, когда она пришла.
             tissueTarget: deps.tissue?.target() ?? 1,
+            tissueRect: deps.world.tissueRect(),
           },
   };
   let manualNow = deps.pixi.app.ticker.lastTime > 0 ? deps.pixi.app.ticker.lastTime : 0;
@@ -991,7 +1001,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
       const L = store.get().layout;
       if (L === null) return;
       const rects: FieldRect[] = [...document.querySelectorAll<HTMLElement>(SHEETS)]
-        .map((el) => el.getBoundingClientRect())
+        .map(visibleRect)
         .filter((r) => r.width > 0 && r.height > 0)
         .map((r) => ({
           x: (r.left + globalThis.scrollX - L.field.x) / L.field.s,
@@ -1024,6 +1034,8 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     new MutationObserver((ms) => {
       if (structural(ms)) watch();
     }).observe(app, { childList: true, subtree: true });
+    // Прокрутка зоны подробностей двигает листки без смены их размера.
+    panel.addEventListener('scroll', refreshSheets, { capture: true, passive: true });
     watch();
   } else root.dataset.comp = 'original';
 
@@ -1123,6 +1135,27 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
  * и башни магазина.
  */
 const SHEETS = '.top > *, .bottom, .panel__head, .card, .hint, .panel__empty, .detail, .shop__item';
+
+/**
+ * Видимая часть листка: прямоугольник, обрезанный зоной прокрутки подробностей, — ушедшее за её край
+ * пятна покоя не получает.
+ *
+ * @param el листок
+ */
+function visibleRect(el: HTMLElement): { left: number; top: number; width: number; height: number } {
+  const r = el.getBoundingClientRect();
+  const box = el.parentElement?.closest('.dz');
+  if (box === null || box === undefined) return r;
+  const c = box.getBoundingClientRect();
+  const left = Math.max(r.left, c.left);
+  const top = Math.max(r.top, c.top);
+  return {
+    left,
+    top,
+    width: Math.max(0, Math.min(r.right, c.right) - left),
+    height: Math.max(0, Math.min(r.bottom, c.bottom) - top),
+  };
+}
 
 /** Сколько мс следа тела держит реестр: упреждение выбора 0,18 с с запасом на дрожь кадров. */
 const PICK_TRAIL_MS = 300;
