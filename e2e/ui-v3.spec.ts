@@ -51,6 +51,7 @@ interface HookGlobal {
         paused: boolean;
         speed: number;
         stack: readonly string[];
+        loading: boolean;
       };
       creatures(): { id: number; x: number; y: number }[];
       towers(): { type: string; x: number; y: number }[];
@@ -93,6 +94,10 @@ async function openRun(page: Page, look = ''): Promise<void> {
       (globalThis as HookGlobal).__antigen?.ui !== undefined &&
       (globalThis as HookGlobal).__antigen?.run?.state === 'build',
   );
+  // Экран загрузки (D323) закрывает интерфейс, пока считается ткань «Препарата».
+  await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.ui?.state().loading === false, undefined, {
+    timeout: 60_000,
+  });
   // Раскладка и замер нижней зоны — после первого кадра.
   await page.waitForTimeout(300);
 }

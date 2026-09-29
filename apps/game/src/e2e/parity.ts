@@ -238,6 +238,8 @@ export interface AntigenUiHook {
     stack: readonly string[];
     /** Клетка за краем карты под курсором при размещении или в «Где строить» (D322). */
     hoverOut: { x: number; y: number } | null;
+    /** Экран загрузки на месте (D323): клавиши игры не принимаются. */
+    loading: boolean;
   };
   /** Враги на поле: id и точка окна, где нарисовано тело, CSS px. */
   creatures(): { id: number; x: number; y: number }[];

@@ -169,6 +169,10 @@ body {
 #modal:empty {
   pointer-events: none;
 }
+/* Гаснущий экран загрузки (D323) — уже не экран: слой пропускает клики, пока экран досматривают. */
+#screen:has(> .loader[data-done='true']:only-child) {
+  pointer-events: none;
+}
 
 /* ── общее ── */
 button {
@@ -1056,4 +1060,46 @@ html[data-comp='immersive'] .panel__head {
   box-shadow: var(--imm-shadow);
   backdrop-filter: blur(6px);
   align-self: flex-start;
+}
+
+/* ── Экран загрузки (D323) ──
+ * Слой экранов: клетка ткани делится, пока фоновый Worker считает первый растр ткани «Препарата».
+ * Фон — тон дальней периферии (у прежней композиции — фон страницы), подпись — на листке бумаги:
+ * на ткани её текст не держал бы контраст 4,5:1 (C18.6). Когда ткань пришла, экран гаснет. */
+.loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--c-far, var(--c-bg));
+  opacity: 1;
+  transition: opacity 0.4s ease;
+}
+.loader[data-done='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.loader__cell {
+  display: block;
+  /* Мягкие края, как у поля зрения микроскопа: клетка у края кадра растворяется, а не обрезается.
+   * Маска берёт только непрозрачность, тон — любой из палитры. */
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--c-ui) 14%, var(--c-ui) 86%, transparent),
+    linear-gradient(to bottom, transparent, var(--c-ui) 14%, var(--c-ui) 86%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, var(--c-ui) 14%, var(--c-ui) 86%, transparent),
+    linear-gradient(to bottom, transparent, var(--c-ui) 14%, var(--c-ui) 86%, transparent);
+  mask-composite: intersect;
+}
+.loader__text {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--c-ui);
+  background: color-mix(in srgb, var(--c-bg) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 14%, transparent);
 }

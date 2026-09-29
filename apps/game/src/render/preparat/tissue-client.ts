@@ -90,10 +90,15 @@ export interface TissueFeed {
  *
  * @param world мир поля
  * @param render приложение Pixi
+ * @param failed Worker ткани упал: ткани не будет, поле остаётся на плоской заглушке, а экран загрузки
+ *   (D323) обязан уйти
  */
-export function startTissue(world: StainWorld, render: RenderApp): TissueFeed {
+export function startTissue(world: StainWorld, render: RenderApp, failed: () => void = (): void => {}): TissueFeed {
   const dpr = (): number => globalThis.devicePixelRatio || 1;
-  if (typeof Worker === 'undefined') return { refit: (): void => {}, target: (): number => 1 };
+  if (typeof Worker === 'undefined') {
+    failed();
+    return { refit: (): void => {}, target: (): number => 1 };
+  }
   let worker: Worker | null = null;
   let base: { region: Uint8Array; F: TissueFields } | null = null;
   /** Поля растра, который считается или уже на поле; `null` — растр только под картой. */
@@ -125,6 +130,10 @@ export function startTissue(world: StainWorld, render: RenderApp): TissueFeed {
     asked = 1;
     base = null;
     const req = world.tissueRequest(m);
+    w.onerror = (e: ErrorEvent): void => {
+      console.error(`ткань: Worker упал — ${e.message}`);
+      failed();
+    };
     w.onmessage = (e: MessageEvent): void => {
       const msg = e.data as
         | {

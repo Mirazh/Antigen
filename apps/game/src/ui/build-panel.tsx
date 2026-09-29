@@ -52,7 +52,7 @@ const DETAIL_MIN_STACK = 150;
 const DETAIL_MIN_COMPACT = 130;
 
 /** Поля стора, которых панель не рисует: их смена её не перерисовывает (D249). */
-const PANEL_IGNORE = ['coreHpLive', 'hoverCell', 'hoverOut', 'peek', 'note'] as const;
+const PANEL_IGNORE = ['coreHpLive', 'hoverCell', 'hoverOut', 'loading', 'peek', 'note'] as const;
 
 /** Режим нижней зоны панели (D288). */
 export type LowerMode = 'stack' | 'compact' | 'tight';

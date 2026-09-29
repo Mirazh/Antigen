@@ -293,6 +293,8 @@ export function attachInput(deps: InputDeps): AttachedInput {
     // Enter на кнопке в фокусе нажимает её — как везде (D294).
     if (e.target instanceof HTMLButtonElement && e.key === 'Enter') return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Экран загрузки (D323): поле и интерфейс под ним не видны — «Готов» по Enter начал бы волну вслепую.
+    if (store.get().loading) return;
     const k = e.key;
     // Пробел — пауза и на кнопке в фокусе: браузер кнопку не нажимает и страницу не листает (D294).
     // Отменяется и автоповтор — он тоже нажал бы кнопку.
@@ -330,6 +332,7 @@ export function attachInput(deps: InputDeps): AttachedInput {
   // подсказку сам, и шаг «назад» тогда снял бы уже выбранное. Ctrl+клик — та же правая кнопка
   // (однокнопочный трекпад macOS). Меню браузера `contextmenu` не открывает нигде на странице.
   const onBack = (e: PointerEvent | MouseEvent): void => {
+    if (store.get().loading) return;
     if (e.button === 2 || (e.button === 0 && e.ctrlKey)) unwindSelection(store, deps.hud);
   };
   const onMenu = (e: Event): void => e.preventDefault();

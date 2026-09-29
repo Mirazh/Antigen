@@ -17,7 +17,9 @@
  * 4. подвод врага: на первом кадре тело за краем окна и позади места ядра, к концу подвода догоняет
  *    его; в окне 21:9, где сосуд за краем карты длиннее подвода, тело проявляется;
  * 5. состояния карточки угрозы видны и на листке: открытые подробности — полоса акцента;
- * 6. `?comp=original` — прежняя раскладка D288: поле в прямоугольнике, группа по центру окна.
+ * 6. `?comp=original` — прежняя раскладка D288: поле в прямоугольнике, группа по центру окна;
+ * 7. экран загрузки (D323): пока считается ткань, клетка делится под подписью `ui.loading`, клавиши
+ *    игры не принимаются; с первым растром ткани экран уходит.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +52,7 @@ interface HookGlobal {
     };
     ui?: {
       advance(frames: number, dtMs: number): Promise<void>;
-      state(): { hoverOut: { x: number; y: number } | null };
+      state(): { hoverOut: { x: number; y: number } | null; loading: boolean };
       field(): { x: number; y: number; s: number };
       towers(): { type: string }[];
       creatures(): { id: number; x: number; y: number }[];
@@ -318,5 +320,33 @@ test.describe('состояния карточки угрозы на листк�
     );
     expect(shadow, 'полоса открытых подробностей').toContain('inset');
     expect(shadow, 'и тень листка').toMatch(/22px/);
+  });
+});
+
+test.describe('экран загрузки, 1280×720', () => {
+  test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+
+  test('пока считается ткань — деление клетки и подпись, Enter не начинает волну; потом экран уходит', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto(`/?seed=${SEED}`);
+    const loader = page.locator('[data-screen="loading"]');
+    await expect(loader, 'экран загрузки').toBeVisible();
+    await expect(loader).toHaveText(RU['ui.loading']);
+    await expect(loader.locator('canvas'), 'деление клетки').toBeVisible();
+    await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.run?.state === 'build');
+    // Ткань считается секунды, забег уже в строительстве: Enter — «Готов» — под экраном не срабатывает.
+    expect(await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.state().loading)).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => (globalThis as HookGlobal).__antigen?.run?.state)).toBe('build');
+    await expect(loader, 'экран ушёл с первым растром ткани').toHaveCount(0, { timeout: 60_000 });
+    const st = await page.evaluate(() => {
+      const ui = (globalThis as HookGlobal).__antigen?.ui;
+      return { loading: ui?.state().loading, tissueK: ui?.worldStats()?.tissueK };
+    });
+    expect(st.loading).toBe(false);
+    expect(st.tissueK, 'ткань на поле').toBeGreaterThan(0);
   });
 });

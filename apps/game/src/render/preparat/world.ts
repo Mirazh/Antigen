@@ -286,6 +286,8 @@ export class StainWorld {
   private driftAt = { x: 0, y: 0 };
   /** Средний тон дальней периферии пришёл с растром (D322): странице — под фон, пока растр догоняет окно. */
   onFar: (rgb: Rgb) => void = () => {};
+  /** Растр ткани лёг на поле: экран загрузки гаснет (D323). */
+  onTissue: () => void = () => {};
   /** Дрожь ткани (смещение по карте дрейфа): снимается в режиме «меньше движения». */
   private readonly tissueDrift: DisplacementFilter;
   private readonly drift: Sprite;
@@ -524,6 +526,7 @@ export class StainWorld {
     this.fields = m === null ? base.F : mapWalk(base.F, m, biome.width * CELL, biome.height * CELL);
     if (!sameMargins(m, this.margins)) this.useMargins(m);
     if (m !== null && ext.surround !== null) this.setSurround(m, ext.input, ext.surround);
+    this.onTissue();
   }
 
   /**

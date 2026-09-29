@@ -287,6 +287,8 @@ test('Полный забег доигрывается до конечного �
   // меньше. На ×1 раннер CI не уложился в `RUN_TIMEOUT_MS` на поле «Препарата» (D281): забег идёт по
   // кадрам, а headless-WebKit раннера отдаёт их реже одного шага волны за кадр, и уже эталонное поле
   // дня 6 шло там 27,6 мин из 30.
+  // Экран загрузки (D323) закрывает интерфейс, пока считается ткань «Препарата».
+  await expect(page.locator('[data-screen="loading"]'), 'экран загрузки ушёл').toHaveCount(0, { timeout: 60_000 });
   await page.locator('[data-hud="speed-3"]').click();
   await expect(page.locator('[data-hud="speed-3"]'), 'забег идёт на ×3').toHaveAttribute('aria-pressed', 'true');
 
