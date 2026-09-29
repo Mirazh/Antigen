@@ -73,6 +73,8 @@ const FIELD_H = 512;
 /** Окна проверки и масштаб интерфейса в них (D303): выписан числами, а не посчитан формулой. */
 const WINDOWS = [
   { w: 960, h: 540, dpr: 1, ui: 1 },
+  // окно в упор по ширине: погружённая композиция прижимает полосы к краям окна (D322)
+  { w: 1024, h: 768, dpr: 1, ui: 1 },
   { w: 1280, h: 720, dpr: 1, ui: 1 },
   { w: 1920, h: 1080, dpr: 1, ui: 1 },
   { w: 2560, h: 1440, dpr: 2, ui: 1.25 },
@@ -243,7 +245,12 @@ for (const win of WINDOWS) {
         expect(g.panel.width).toBeGreaterThanOrEqual(296 * k);
         expect(g.panel.width).toBeLessThanOrEqual(330 * k);
       }
-      expect(Math.abs(F.x - (win.w - g.panel.right)), 'группа по центру').toBeLessThanOrEqual(1.5);
+      // Группа по центру окна. Погружённая композиция (D322) сдвигает её вправо, чтобы левее поля было
+      // видно хотя бы 0,8 клетки сосуда, — до упора панели в отступ окна.
+      const centred = Math.abs(F.x - (win.w - g.panel.right)) <= 1.5;
+      const inlet = Math.abs(F.x - ((big ? 16 : 8) * k + 0.8 * (F.w / 24))) <= 1.5;
+      const pinned = Math.abs(win.w - g.panel.right - (big ? 16 : 8) * k) <= 1.5 && F.x > win.w - g.panel.right;
+      expect(centred || inlet || pinned, `группа по центру (поле с ${F.x}, панель до ${g.panel.right})`).toBe(true);
       expect(Math.abs(g.top.left - F.x), 'верхняя полоса от края поля').toBeLessThanOrEqual(1);
       expect(Math.abs(g.top.right - g.panel.right), 'до края панели').toBeLessThanOrEqual(1);
       expect(Math.abs(g.bottom.left - F.x), 'нижняя полоса — по ширине поля').toBeLessThanOrEqual(1);

@@ -17,7 +17,7 @@
  * (`drawTissueOverlay`) — только в главном потоке.
  */
 import type { Rgb } from './noise';
-import { clamp, fbm, mix, rgb, rgba, rngFor, smooth, valueNoise } from './noise';
+import { clamp, fbm, hashStr, mix, rgb, rgba, rngFor, smooth, valueNoise } from './noise';
 
 /** Клетка поля в пикселях (§14.3): все расстояния ткани — в пикселях поля 1×. */
 const CELL = 32;
@@ -36,6 +36,12 @@ export interface TissueInput {
   cells: Uint8Array;
   core: { x: number; y: number };
   spawns: readonly { x: number; y: number }[];
+  /**
+   * Где в сетке стоит угол карты биома, клетки (D322: сетка шире карты). Шум, мозаика клеток, ядра
+   * эндотелия и волокна привязаны к нему, поэтому ткань под картой одна при любых полях вокруг неё.
+   * Без поля — сетка и есть карта.
+   */
+  origin?: { x: number; y: number };
 }
 
 /** Тона ткани — группа `living.field` палитры, тремя каналами. */
@@ -78,6 +84,9 @@ export function tissueColors(f: Record<keyof TissueColors, number>): TissueColor
 export interface TissueFields {
   W: number;
   H: number;
+  /** Угол карты биома в сетке, px поля: от него считаются шум и мозаика (`TissueInput.origin`). */
+  ox: number;
+  oy: number;
   /** Сид шумов ткани. */
   rs: number;
   /** Логическая граница просвета: знаковое расстояние, внутри — отрицательно. */
@@ -279,6 +288,8 @@ export function tissueFields(inp: TissueInput, seed: number): TissueFields {
   const W = inp.width * CELL;
   const H = inp.height * CELL;
   const rs = seed * 7 + 3;
+  const ox = (inp.origin?.x ?? 0) * CELL;
+  const oy = (inp.origin?.y ?? 0) * CELL;
   const sdL0 = signedCells(inp, W, H, isLumen);
   const sdD0 = signedCells(inp, W, H, isDense);
   const sdWalk = signedCells(inp, W, H, isWalk);
@@ -296,10 +307,12 @@ export function tissueFields(inp: TissueInput, seed: number): TissueFields {
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       // неровность: длина волны ~1–1,5 клетки, амплитуда ≤ 1,5 px — «живой» край, а не шум
-      const nl = (fbm(x / 34, y / 34, rs + 61, 2) - 0.5) * 2.2;
-      const nd = (fbm(x / 26, y / 26, rs + 67, 2) - 0.5) * 3.0;
+      const ax = x - ox;
+      const ay = y - oy;
+      const nl = (fbm(ax / 34, ay / 34, rs + 61, 2) - 0.5) * 2.2;
+      const nd = (fbm(ax / 26, ay / 26, rs + 67, 2) - 0.5) * 3.0;
       sdL[i] = mix(sdLs[i], sdLb[i], jw[i]) + nl;
-      const wv = smooth(0.3, 0.7, fbm(x / 90, y / 90, rs + 71, 2));
+      const wv = smooth(0.3, 0.7, fbm(ax / 90, ay / 90, rs + 71, 2));
       sdD[i] = mix(sdDa[i], sdDb[i], wv) + nd;
     }
   }
@@ -318,7 +331,7 @@ export function tissueFields(inp: TissueInput, seed: number): TissueFields {
     }
   }
   const vertS = blur(vert, W, H, 12);
-  return { W, H, rs, sdL0, sdD0, sdWalk, sdL, sdD, vertS };
+  return { W, H, ox, oy, rs, sdL0, sdD0, sdWalk, sdL, sdD, vertS };
 }
 
 /** Центр клетки на дрожащей решётке. */
@@ -414,14 +427,14 @@ function grad(sd: Float32Array, W: number, H: number, x: number, y: number): [nu
 
 /** Клетка мозаики внутри сглаженного контура плотной ткани. */
 function cellIn(F: TissueFields, c: [number, number]): boolean {
-  return F.sdD[clamp(Math.round(c[1]), 0, F.H - 1) * F.W + clamp(Math.round(c[0]), 0, F.W - 1)] < -1.2;
+  return F.sdD[clamp(Math.round(c[1] + F.oy), 0, F.H - 1) * F.W + clamp(Math.round(c[0] + F.ox), 0, F.W - 1)] < -1.2;
 }
 
 /** Доля плотной ткани в пикселе: у кромки решает клетка мозаики целиком. */
 function denseCov(F: TissueFields, x: number, y: number, dd: number, d0: number): number {
   if (dd < -5) return 1;
   if (dd > 2.5 || d0 > 2.5) return 0;
-  const [c1, c2, e] = voronoi2(x, y, 13, F.rs + 5, 0.85);
+  const [c1, c2, e] = voronoi2(x - F.ox, y - F.oy, 13, F.rs + 5, 0.85);
   const in1 = cellIn(F, c1);
   const in2 = cellIn(F, c2);
   let cov = in1 === in2 ? (in1 ? 1 : 0) : in1 ? 0.5 + 0.5 * smooth(0, 1.6, e) : 0.5 - 0.5 * smooth(0, 1.6, e);
@@ -440,7 +453,7 @@ function fiberAngle(F: TissueFields, x: number, y: number): number {
   const i = y * W + x;
   const wl = Math.exp(-Math.max(0, sdL[i]) / 26);
   const wd = Math.exp(-Math.max(0, sdD[i]) / 16) * 0.8;
-  const an = fbm(x / 70, y / 70, F.rs + 51, 2) * Math.PI * 2;
+  const an = fbm((x - F.ox) / 70, (y - F.oy) / 70, F.rs + 51, 2) * Math.PI * 2;
   const wn = 0.35;
   const a1 = tang(sdL);
   const a2 = tang(sdD);
@@ -450,7 +463,10 @@ function fiberAngle(F: TissueFields, x: number, y: number): number {
 }
 
 /** Строма: рыхлая соединительная ткань с редкими фибробластами вдоль волокон. */
-function stromaColor(F: TissueFields, C: TissueColors, x: number, y: number, calm: number): Rgb {
+function stromaColor(F: TissueFields, C: TissueColors, gx: number, gy: number, calm: number): Rgb {
+  // шум и мозаика — от угла карты, поля — в координатах сетки
+  const x = gx - F.ox;
+  const y = gy - F.oy;
   const m = fbm(x / 34, y / 34, F.rs + 31, 3);
   let r = mix(C.stroma[0], C.stroma2[0], m * 0.7);
   let g = mix(C.stroma[1], C.stroma2[1], m * 0.7);
@@ -458,7 +474,7 @@ function stromaColor(F: TissueFields, C: TissueColors, x: number, y: number, cal
   const [, , id, cx, cy] = voronoi(x, y, 34, F.rs + 41, 0.9);
   const hc = hcell(id & 0xffff, id >>> 16, 13);
   if (hc[2] < 0.32) {
-    const ang = fiberAngle(F, clamp(Math.round(cx), 0, F.W - 1), clamp(Math.round(cy), 0, F.H - 1));
+    const ang = fiberAngle(F, clamp(Math.round(cx + F.ox), 0, F.W - 1), clamp(Math.round(cy + F.oy), 0, F.H - 1));
     const dx = x - cx;
     const dy = y - cy;
     const u = dx * Math.cos(ang) + dy * Math.sin(ang);
@@ -484,8 +500,8 @@ export const REGION = { lumen: 0, wall: 1, stroma: 2, dense: 3 } as const;
 function shade(
   F: TissueFields,
   C: TissueColors,
-  x: number,
-  y: number,
+  gx: number,
+  gy: number,
   dl: number,
   dd: number,
   sw: number,
@@ -494,6 +510,9 @@ function shade(
   out: number[],
 ): number {
   const calm = smooth(24, 96, sw);
+  // шум и мозаика — от угла карты, поля — в координатах сетки
+  const x = gx - F.ox;
+  const y = gy - F.oy;
   let r: number;
   let g: number;
   let b: number;
@@ -515,7 +534,7 @@ function shade(
   } else if (dl < 5.5) {
     // стенка сосуда: тонкая тёмная интима и плотная медиа
     reg = REGION.wall;
-    [r, g, b] = stromaColor(F, C, x, y, calm);
+    [r, g, b] = stromaColor(F, C, gx, gy, calm);
     const intima = 1 - smooth(0.2, 1.7, dl);
     const media = smooth(5.5, 2.4, dl) * 0.78;
     r = mix(r, C.wall[0], media);
@@ -524,7 +543,7 @@ function shade(
     r = mix(r, C.membrane[0], intima * 0.8);
     g = mix(g, C.membrane[1], intima * 0.8);
     b = mix(b, C.membrane[2], intima * 0.8);
-  } else if ((cov = Math.max(denseCov(F, x, y, dd, d0), smooth(-4.5, -6, d0))) > 0) {
+  } else if ((cov = Math.max(denseCov(F, gx, gy, dd, d0), smooth(-4.5, -6, d0))) > 0) {
     // плотная ткань: упакованные клетки; у края — уплощённые вдоль кромки
     const [f1, f2, id, cx, cy] = voronoi(x, y, 13, F.rs + 5, 0.85);
     const hc = hcell(id & 0xffff, id >>> 16, 7);
@@ -536,8 +555,14 @@ function shade(
     let ang = hc[1] * Math.PI;
     let asp = 1.2;
     if (nearEdge > 0.01) {
-      const [gx, gy] = grad(F.sdD, F.W, F.H, clamp(Math.round(cx), 0, F.W - 1), clamp(Math.round(cy), 0, F.H - 1));
-      ang = mix(ang, Math.atan2(gx, -gy), nearEdge);
+      const [tx, ty] = grad(
+        F.sdD,
+        F.W,
+        F.H,
+        clamp(Math.round(cx + F.ox), 0, F.W - 1),
+        clamp(Math.round(cy + F.oy), 0, F.H - 1),
+      );
+      ang = mix(ang, Math.atan2(tx, -ty), nearEdge);
       asp = mix(1.2, 1.8, nearEdge);
     }
     const dx = x - (cx + (hc[2] - 0.5) * 2.5);
@@ -562,7 +587,7 @@ function shade(
     g = mix(g, C.edge[1], rim * 0.12);
     b = mix(b, C.edge[2], rim * 0.12);
     if (cov < 1) {
-      const [sr, sg, sb] = stromaColor(F, C, x, y, calm);
+      const [sr, sg, sb] = stromaColor(F, C, gx, gy, calm);
       r = mix(sr, r, cov);
       g = mix(sg, g, cov);
       b = mix(sb, b, cov);
@@ -570,7 +595,7 @@ function shade(
     reg = cov > 0.5 ? REGION.dense : REGION.stroma;
   } else {
     reg = REGION.stroma;
-    [r, g, b] = stromaColor(F, C, x, y, calm);
+    [r, g, b] = stromaColor(F, C, gx, gy, calm);
   }
   // зерно препарата — мелкое и тихое
   const gr = (valueNoise(x / 2.2, y / 2.2, 91) - 0.5) * 6 + (fbm(x / 110, y / 110, 93, 2) - 0.5) * 10;
@@ -615,19 +640,27 @@ function stampK(
   }
 }
 
-/** Эндотелиальные ядра вдоль стенки сосуда, по касательной, шаг ~15 px; одни и те же в 1× и K×. */
+/**
+ * Эндотелиальные ядра вдоль стенки сосуда, по касательной, шаг ~15 px; одни и те же в 1× и K×. Выбор
+ * и размер ядра — хэшем точки от угла карты, а не очередью генератора по строкам сетки: иначе поля
+ * вокруг карты (D322) сдвигали бы очередь, и ядра под картой зависели бы от размера окна.
+ */
 function stampEndothelium(P: Uint8ClampedArray, F: TissueFields, C: TissueColors, seed: number, K: number): void {
-  const rng = rngFor('endo2', seed);
+  const hs = hashStr(`endo2:${seed}`);
   const taken = new Set<number>();
   for (let y = 1; y < F.H - 1; y++) {
     for (let x = 1; x < F.W - 1; x++) {
       const d = F.sdL[y * F.W + x];
       if (d < 2.4 || d > 3.6) continue;
-      const key = Math.floor(x / 15) * 4096 + Math.floor(y / 15);
-      if (taken.has(key) || rng() > 0.22) continue;
+      const ax = x - F.ox;
+      const ay = y - F.oy;
+      const key = Math.floor(ax / 15) * 4096 + Math.floor(ay / 15);
+      if (taken.has(key)) continue;
+      const [pick, size] = hcell(ax, ay, hs);
+      if (pick > 0.22) continue;
       taken.add(key);
       const [gx, gy] = grad(F.sdL, F.W, F.H, x, y);
-      stampK(P, F, K, x, y, 3.6 + rng() * 1.6, 1.15, Math.atan2(gx, -gy), C.endoNucleus, 0.42);
+      stampK(P, F, K, x, y, 3.6 + size * 1.6, 1.15, Math.atan2(gx, -gy), C.endoNucleus, 0.42);
     }
   }
 }
@@ -721,6 +754,9 @@ export function paintTissueK(F: TissueFields, C: TissueColors, seed: number, K: 
   return P;
 }
 
+/** Сколько точек пробуется под начало волокна на карте 768×512 (24×16 клеток). */
+const FIBER_TRIES = 1300;
+
 /**
  * Волокна коллагена и края входов — Canvas2D поверх растра, в единицах поля (контекст уже
  * масштабирован под плотность растра).
@@ -732,6 +768,8 @@ export function paintTissueK(F: TissueFields, C: TissueColors, seed: number, K: 
  * @param fiber тон волокон
  * @param plasma2 тон плазмы у входа
  * @param seed сид косметики
+ * @param map где в сетке карта биома, px поля: начала волокон пробуются в её прямоугольнике —
+ *   строма есть только на карте, и волокна под картой не зависят от полей вокруг неё (D322)
  */
 export function drawTissueOverlay(
   ctx: CanvasRenderingContext2D,
@@ -741,13 +779,14 @@ export function drawTissueOverlay(
   fiber: number,
   plasma2: number,
   seed: number,
+  map: { x: number; y: number; w: number; h: number } = { x: 0, y: 0, w: F.W, h: F.H },
 ): void {
   const { W, H } = F;
   const fr = rngFor('fibers2', seed);
   ctx.lineCap = 'round';
-  for (let k = 0; k < 1300; k++) {
-    let x = fr() * W;
-    let y = fr() * H;
+  for (let k = 0; k < FIBER_TRIES; k++) {
+    let x = map.x + fr() * map.w;
+    let y = map.y + fr() * map.h;
     if (region[(y | 0) * W + (x | 0)] !== REGION.stroma) continue;
     const len = 18 + fr() * 46;
     ctx.beginPath();

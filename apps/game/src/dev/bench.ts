@@ -40,7 +40,7 @@ import { applyEvents, beginStep, createPlayback, interpolate } from '../render/p
 import { startTissue, textureDensity } from '../render/preparat/tissue-client';
 import type { WorldUi } from '../render/preparat/world';
 import { StainWorld } from '../render/preparat/world';
-import { computeLayout } from '../ui/layout';
+import { computeLayout, immersiveLayout } from '../ui/layout';
 import { applyPaletteVars } from '../ui/palette-css';
 
 const content = loadContent({
@@ -60,6 +60,8 @@ const N = Math.max(1, Number(q.get('n') ?? 120));
 const SECONDS = Math.max(1, Number(q.get('s') ?? 5));
 const frozen = q.has('t') ? Number(q.get('t')) : null;
 const reduced = q.get('reduced') === '1';
+/** Композиция — как у игры по умолчанию: погружённая (D322); `?comp=original` — поле на фоне. */
+const immersive = q.get('comp') !== 'original';
 
 /** Единиц ядра на клетку (§17.2). */
 const UNITS = 1024;
@@ -204,18 +206,28 @@ async function main(): Promise<void> {
     thresholds: presentation.coreStates,
     seed: 1,
     // оболочка — как в игре по умолчанию: «Слои» (D298)
-    flags: { layers: true, rigid: false, reduced },
+    flags: { layers: true, rigid: false, reduced, immersive },
     ui: () => uiState,
   });
   world.redrawStatics(layout);
-  startTissue(world, app);
+  const tissue = startTissue(world, app);
   registry.begin(spec);
   const pb = createPlayback({ spec, layers: app, pal, views: (g, id) => world.view(g, id) });
 
   const fit = (): void => {
-    const L = computeLayout(innerWidth, innerHeight, biome.width, biome.height);
+    const IL = immersive ? immersiveLayout(innerWidth, innerHeight, biome.width, biome.height) : null;
+    const L = IL ?? computeLayout(innerWidth, innerHeight, biome.width, biome.height);
     app.resize({ W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s });
     world.setDensity(textureDensity(L.field.s, devicePixelRatio || 1));
+    // ткань на всё окно и подвод врагов — как в игре (D322)
+    const s = L.field.s;
+    world.setInlet({
+      l: L.field.x / s,
+      t: L.field.y / s,
+      r: (L.W - L.field.x - L.field.w) / s,
+      b: (L.H - L.field.y - L.field.h) / s,
+    });
+    tissue.refit(IL?.margins ?? null);
   };
   fit();
   addEventListener('resize', fit);

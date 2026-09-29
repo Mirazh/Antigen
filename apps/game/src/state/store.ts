@@ -57,6 +57,11 @@ export interface UiState {
   selectedTower: string | null;
   /** Плоский индекс клетки под курсором (C3) или −1, если курсор вне поля. */
   hoverCell: number;
+  /**
+   * Клетка за краем карты под курсором при размещении или в «Где строить» (D322), в клетках карты
+   * (отрицательные — левее и выше), или `null`: там периферия отвечает, как нестроимая клетка.
+   */
+  hoverOut: { x: number; y: number } | null;
   /** Ключ пространства `ui.*` последнего отказа (D252) или `null`. Текст собирает `t()`, не стор. */
   refusal: string | null;
   /** Остаток АТФ (D9, D253). */
@@ -130,6 +135,7 @@ export interface FieldNote {
 /** Начальные поля интерфейса D288 и D321 — одни на страницу и тесты. */
 export const UI_DEFAULTS = {
   income: null,
+  hoverOut: null,
   paused: false,
   speed: 1,
   creature: null,

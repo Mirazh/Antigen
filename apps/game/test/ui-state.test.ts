@@ -17,7 +17,7 @@ import { setLocale, t } from '../src/i18n/index';
 import type { UiState } from '../src/state/store';
 import { UI_DEFAULTS } from '../src/state/store';
 import { lowerMode } from '../src/ui/build-panel';
-import { computeLayout, isShrunk, MIN_H, MIN_W, SHRUNK_SCALE, uiScale } from '../src/ui/layout';
+import { computeLayout, immersiveLayout, isShrunk, MIN_H, MIN_W, SHRUNK_SCALE, uiScale } from '../src/ui/layout';
 import {
   closeDetail,
   detailTop,
@@ -185,6 +185,90 @@ describe('раскладка окна (D288)', () => {
     expect([L.W, L.H]).toEqual([720, 405]);
     // С полосой предупреждения страница выше на её высоту.
     expect(computeLayout(640, 400, 24, 16, 28).H).toBe(433);
+  });
+
+  it('погружённая композиция (D322), 1280×720: масштаб и размеры те же, левее поля видно 0,8 клетки сосуда', () => {
+    const L = immersiveLayout(1280, 720, 24, 16);
+    // Масштаб, интерфейс и размеры коробок — у раскладки D288.
+    expect([L.ui, L.big, L.field.s, L.panel.w]).toEqual([1, true, 1.09375, 380]);
+    // Клетка 35 px: 0,8 клетки сосуда — 28 px, но панель тогда вышла бы за окно; группа сдвигается
+    // вправо, пока панель не упрётся в отступ 16 от края окна: поле в 24, а не в 20.
+    expect(L.field).toEqual({ x: 24, y: 80, w: 840, h: 560, s: 1.09375 });
+    expect(L.panel).toEqual({ x: 884, y: 80, w: 380, h: 624 });
+    expect(L.top).toEqual({ x: 24, y: 16, w: 1240, h: 56 });
+    expect(L.bottom).toEqual({ x: 24, y: 648, w: 840, h: 56 });
+    // Ткань — до края окна: 24 px слева — это 1 клетка, 416 справа — 12, 80 сверху и снизу — 3, и ещё по клетке.
+    expect(L.margins).toEqual({ l: 2, t: 4, r: 13, b: 4 });
+  });
+
+  it('погружённая композиция (D322), 1920×1080: группа там же, где у раскладки D288', () => {
+    const L = immersiveLayout(1920, 1080, 24, 16);
+    const B = computeLayout(1920, 1080, 24, 16);
+    expect([L.field, L.panel, L.top, L.bottom]).toEqual([B.field, B.panel, B.top, B.bottom]);
+    expect(L.field).toEqual({ x: 70, y: 80, w: 1380, h: 920, s: 1.796875 });
+    expect(L.margins).toEqual({ l: 3, t: 3, r: 10, b: 3 });
+  });
+
+  it('погружённая композиция (D322), окно в упор по ширине 1024×768: полосы у краёв окна, панель до низа', () => {
+    const L = immersiveLayout(1024, 768, 24, 16);
+    expect([L.big, L.field.s, L.panel.w]).toEqual([false, 0.90625, 296]);
+    // Поле по центру по высоте, как у раскладки D288; полосы — у краёв окна, между ними ткань.
+    expect(L.field).toEqual({ x: 8, y: 151, w: 696, h: 464, s: 0.90625 });
+    expect(L.top).toEqual({ x: 8, y: 8, w: 1008, h: 48 });
+    expect(L.bottom).toEqual({ x: 8, y: 710, w: 696, h: 50 });
+    // Панель — от верхней полосы до низа окна: у раскладки D288 она 520 от 151.
+    expect(L.panel).toEqual({ x: 720, y: 62, w: 296, h: 698 });
+    expect(L.margins).toEqual({ l: 2, t: 7, r: 13, b: 7 });
+  });
+
+  it('погружённая композиция (D322), окно 800×500: всё в 0,75 под полосой предупреждения (D302)', () => {
+    const L = immersiveLayout(800, 500, 24, 16, 28);
+    expect([L.ui, L.shrunk, L.W, L.H]).toEqual([0.75, true, 800, 500]);
+    // Верхняя полоса — под предупреждением 28 px и отступом 6, панель — под полосой.
+    expect(L.top).toEqual({ x: 6, y: 34, w: 788, h: 36 });
+    expect(L.panel).toEqual({ x: 572, y: 75, w: 222, h: 419 });
+    expect(L.bottom).toEqual({ x: 6, y: 457, w: 554, h: 37.5 });
+    expect([L.field.x, L.field.y, L.field.w]).toEqual([6, 79, 554]);
+  });
+
+  it('погружённая композиция (D322): под полосы уходят только крайние ряды карты, панель поле не перекрывает', () => {
+    for (const [w, h, note] of [
+      [960, 540, 0],
+      [1280, 720, 0],
+      [1366, 768, 0],
+      [1440, 900, 0],
+      [1024, 768, 0],
+      [1920, 1080, 0],
+      [2560, 1080, 0],
+      [2560, 1440, 0],
+      [3440, 1440, 0],
+      [960, 1440, 0],
+      [800, 500, 28],
+      [640, 400, 28],
+    ] as const) {
+      const L = immersiveLayout(w, h, 24, 16, note);
+      const cell = 32 * L.field.s;
+      const at = `${w}×${h}`;
+      // места — в целых пикселях, как у раскладки D288: сдвинутое на долю пикселя поле рисуется размыто
+      expect([L.field.x, L.field.y, L.top.x, L.bottom.x].every(Number.isInteger), `${at}: целые места`).toBe(true);
+      expect(L.field.y + cell, `${at}: ряд 1 ниже верхней полосы`).toBeGreaterThanOrEqual(L.top.y + L.top.h - 0.5);
+      expect(L.field.y + 15 * cell, `${at}: ряд 14 выше нижней полосы`).toBeLessThanOrEqual(L.bottom.y + 0.5);
+      expect(L.panel.x, `${at}: панель правее всей ширины карты`).toBeGreaterThanOrEqual(L.field.x + L.field.w - 0.5);
+      expect(L.panel.x + L.panel.w, `${at}: панель в странице`).toBeLessThanOrEqual(L.W);
+      expect(L.top.x + L.top.w, `${at}: верхняя полоса в странице`).toBeLessThanOrEqual(L.W);
+      expect(L.bottom.x + L.bottom.w, `${at}: нижняя полоса не заходит под панель`).toBeLessThanOrEqual(L.panel.x);
+      expect(
+        L.field.x >= 0 && L.field.x + L.field.w <= L.W && L.field.y + L.field.h <= L.H,
+        `${at}: карта в странице`,
+      ).toBe(true);
+      // Поля ткани покрывают страницу: от края карты до края страницы и ещё клетка.
+      expect(L.margins.l * cell, `${at}: ткань слева`).toBeGreaterThanOrEqual(L.field.x + cell - 0.5);
+      expect(L.margins.t * cell, `${at}: ткань сверху`).toBeGreaterThanOrEqual(L.field.y + cell - 0.5);
+      expect(L.margins.r * cell, `${at}: ткань справа`).toBeGreaterThanOrEqual(
+        L.W - L.field.x - L.field.w + cell - 0.5,
+      );
+      expect(L.margins.b * cell, `${at}: ткань снизу`).toBeGreaterThanOrEqual(L.H - L.field.y - L.field.h + cell - 0.5);
+    }
   });
 
   it('нижняя зона: магазин целиком, полоса значков или подробности на месте полосы', () => {

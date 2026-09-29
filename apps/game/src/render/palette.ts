@@ -112,6 +112,7 @@ const LIVING_GROUPS = {
     'chromatin',
     'endoNucleus',
     'edge',
+    'shade',
   ],
   microbe: ['body', 'membrane', 'nucleoid', 'granule', 'flag', 'capsule', 'dead', 'ribShadow', 'bumpEdge'],
   cell: ['fill', 'edge', 'nucleus', 'granule', 'vacuole', 'protein', 'plinth'],

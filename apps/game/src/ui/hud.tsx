@@ -555,7 +555,7 @@ function Hud(props: { deps: HudDeps; refs: HudRefs; gone: GoneTracker }): ReactE
 }
 
 /** Поля стора, которых разметка HUD не рисует: HP ядра пишет `writeValues`, клетку читает поле (D249). */
-const HUD_IGNORE = ['coreHpLive', 'hoverCell'] as const;
+const HUD_IGNORE = ['coreHpLive', 'hoverCell', 'hoverOut'] as const;
 
 /**
  * Прямоугольник полосы — стилем из раскладки: место в CSS px окна, размер в пикселях раскладки и

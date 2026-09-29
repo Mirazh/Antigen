@@ -15,9 +15,15 @@
  *
  * **Правая кнопка мыши по полю** — шаг «назад» (D293): сначала подсказка «i», затем выбранное в
  * обратном порядке включения.
+ *
+ * **За краем карты** (D322, погружённая композиция): там та же плотная ткань, что клетки `wall`, и
+ * ввод отвечает, как над нестроимой клеткой: при размещении — курсор «нельзя» и рамка клетки без
+ * круга дальности, клик — заметка «Плотная ткань…», над продолжением сосуда входа — «Сосуд…». Враг,
+ * нарисованный там подводом ко входу, выбирается так же, как на карте.
  */
 import type { BiomeData, BuildAction, ContentIndex, Layout } from '@antigen/core';
 import { CellType, applyLayout, canPlace, makeGrid } from '@antigen/core';
+import { inletEdge } from '../render/preparat/surround';
 import type { FederatedPointerEvent } from 'pixi.js';
 import { Rectangle } from 'pixi.js';
 
@@ -64,6 +70,29 @@ export interface InputDeps {
   towerAt(x: number, y: number): string | null;
   /** Расстановка игрока: занятые клетки. */
   layout: Layout;
+  /** Погружённая композиция (D322): поле ткани за краем карты тоже принимает ввод. */
+  immersive?: boolean;
+}
+
+/**
+ * Что скажет справка о клетке за краем карты (D322): продолжение сосуда входа — путь врага, всё
+ * остальное — плотная ткань.
+ *
+ * @param biome биом
+ * @param x клетка, может быть вне карты
+ * @param y клетка, может быть вне карты
+ */
+export function outsideNote(biome: BiomeData, x: number, y: number): string {
+  for (const s of biome.spawns) {
+    const edge = inletEdge(biome, s);
+    const lane =
+      (edge === 'left' && x < 0 && y === s.y) ||
+      (edge === 'right' && x >= biome.width && y === s.y) ||
+      (edge === 'top' && y < 0 && x === s.x) ||
+      (edge === 'bottom' && y >= biome.height && x === s.x);
+    if (lane) return 'ui.cell.vessel';
+  }
+  return 'ui.cell.wall';
 }
 
 /**
@@ -106,6 +135,10 @@ export function attachInput(deps: InputDeps): AttachedInput {
   // Pixi считает весь её рисунок целью: клик по телу врага достаётся сцене, до поля не доходит, и
   // выбрать врага было бы нельзя. Поле с `hitArea` даёт сцене клики и по пустым клеткам.
   const target = app.app?.stage ?? field;
+  // За краем карты — ткань того же поля (D322): сцена принимает клики по всему канвасу, а не только
+  // там, где у неё рисунок.
+  const immersive = deps.immersive === true;
+  if (immersive && app.app?.stage !== undefined) app.app.stage.hitArea = { contains: (): boolean => true };
 
   const local = (e: FederatedPointerEvent): { x: number; y: number } => field.toLocal(e.global);
   const cellOf = (p: { x: number; y: number }): number => {
@@ -123,6 +156,30 @@ export function attachInput(deps: InputDeps): AttachedInput {
     const at = screen(p);
     store.set({ note: { key, x: at.x, y: at.y, seq: ++seq } });
   };
+  /** Клетка за краем карты под точкой (D322), в клетках карты; `null` — точка на карте. */
+  const outCell = (p: { x: number; y: number }): { x: number; y: number } | null => {
+    if (!immersive) return null;
+    const x = Math.floor(p.x / CELL_PX);
+    const y = Math.floor(p.y / CELL_PX);
+    return x >= 0 && y >= 0 && x < biome.width && y < biome.height ? null : { x, y };
+  };
+
+  /** Нажатие за краем карты (D322): враг подвода — первым, дальше — как по нестроимой клетке. */
+  const onDownOut = (p: { x: number; y: number }, out: { x: number; y: number }): void => {
+    const s = store.get();
+    const at = screen(p);
+    rememberPoint(at.x, at.y);
+    const c = registry.pick(p.x, p.y, s.paused ? 0 : PICK_LEAD_S, s.speed, performance.now());
+    if (c !== null) {
+      if (s.creature !== c.id) store.set(selectCreature(s, c.id));
+      return;
+    }
+    if (placingTower(s, deps.content) !== null || s.buildLayer) {
+      note(outsideNote(biome, out.x, out.y), p);
+      return;
+    }
+    if (s.creature !== null) store.set(selectCreature(s, null));
+  };
 
   const onDown = (e: FederatedPointerEvent): void => {
     // Правая кнопка и Ctrl+клик — шаг «назад» (D293), его ловит окно ниже, а не сцена: иначе над
@@ -131,7 +188,11 @@ export function attachInput(deps: InputDeps): AttachedInput {
     if (e.button !== 0 || e.ctrlKey) return;
     const p = local(e);
     const cell = cellOf(p);
-    if (cell < 0) return;
+    if (cell < 0) {
+      const out = outCell(p);
+      if (out !== null) onDownOut(p, out);
+      return;
+    }
     const s = store.get();
     const at = screen(p);
     rememberPoint(at.x, at.y);
@@ -177,6 +238,12 @@ export function attachInput(deps: InputDeps): AttachedInput {
     if (store.get().peek !== null) store.set({ peek: null });
   };
   const onMove = (e: FederatedPointerEvent): void => {
+    // Pixi слушает движение по всему документу: над полосами и панелью курсор не над тканью, и рамка
+    // клетки за листком обещала бы ответ, которого клик там не даст (D322).
+    if (immersive && e.nativeEvent.target !== app.app.canvas) {
+      onLeave();
+      return;
+    }
     const p = local(e);
     pointer = p;
     const s = store.get();
@@ -184,13 +251,15 @@ export function attachInput(deps: InputDeps): AttachedInput {
     const wantsCell = s.buildLayer || placingTower(s, deps.content) !== null;
     const hover = wantsCell ? cell : -1;
     if (s.hoverCell !== hover) store.set({ hoverCell: hover });
+    const out = wantsCell ? outCell(p) : null;
+    if (out?.x !== s.hoverOut?.x || out?.y !== s.hoverOut?.y) store.set({ hoverOut: out });
     const c = registry.pick(p.x, p.y, 0, s.speed);
     const canvas = app.app.canvas;
     const cursor =
       c !== null || deps.towerAt(p.x, p.y) !== null
         ? 'pointer'
         : placingTower(s, deps.content) !== null
-          ? cellNote(deps, cell) === 'ui.cell.buildable'
+          ? cell >= 0 && cellNote(deps, cell) === 'ui.cell.buildable'
             ? 'copy'
             : 'not-allowed'
           : s.buildLayer
@@ -209,11 +278,12 @@ export function attachInput(deps: InputDeps): AttachedInput {
       else clearPeek();
     }, PEEK_MS);
   };
-  const onLeave = (): void => {
+  function onLeave(): void {
     pointer = null;
     clearPeek();
     if (store.get().hoverCell !== -1) store.set({ hoverCell: -1 });
-  };
+    if (store.get().hoverOut !== null) store.set({ hoverOut: null });
+  }
 
   target.on('pointerdown', onDown);
   target.on('pointermove', onMove);
