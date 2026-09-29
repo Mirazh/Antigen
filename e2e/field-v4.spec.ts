@@ -45,6 +45,13 @@ const SEED = '3A7F19C2';
 /** Кадр 1/60 с. */
 const FRAME_MS = 1000 / 60;
 
+/**
+ * Потолок теста поля: сколько ждать, прежде чем признать его повисшим. С погружённой композицией (D322)
+ * кадр закрашивает всё окно, и на раннере CI с программной отрисовкой тесты файла шли 1,4–2,0 мин против
+ * 48–54 с до неё — прежние 120 с исчерпаны.
+ */
+const FIELD_TIMEOUT_MS = 240_000;
+
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 
 /**
@@ -99,7 +106,7 @@ async function snapshot(page: Page): Promise<string> {
 }
 
 test('два прогона одного забега до одного кадра волны дают побайтно один снимок', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(FIELD_TIMEOUT_MS);
   const shots: string[] = [];
   for (let k = 0; k < 2; k++) {
     const page = await browser.newPage();
@@ -115,7 +122,7 @@ test('два прогона одного забега до одного кадр
 test('«меньше движения»: тела идут ровно по своему ходу, без режима — блуждают; на паузе стоит всё', async ({
   browser,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(FIELD_TIMEOUT_MS);
   // Наибольший отход нарисованного тела от места симуляции за 15 с волны — тела успевают дойти до
   // узких мест и изломов пути, px поля.
   // Тела на подводе ко входу (D322) — отдельно: их рисунок нарочно отстаёт от места ядра до двух клеток
@@ -161,7 +168,7 @@ test('«меньше движения»: тела идут ровно по св�
 });
 
 test('тело качается и после поворота, а не только у входа (D291; ART, раздел 4.5)', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(FIELD_TIMEOUT_MS);
   // Однажды тело после первого поворота плыло ровно: блуждание было ограничено стенкой сосуда и гасло
   // в ноль там, где враги шли по строме (баг, найденный владельцем). С D309 волна 1 — дикий тип без
   // генов маршрута, и он весь путь идёт по сосуду: ряд 2 или 13, поворот у столбца 20, столбец 20 до
@@ -218,7 +225,7 @@ test('тело качается и после поворота, а не толь
 });
 
 test('без скачков на ×1: за кадр тело уходит от своего хода меньше чем на 0,8 px поля', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(FIELD_TIMEOUT_MS);
   await startWave(page);
   const jump = await page.evaluate(async (dt) => {
     const ui = (globalThis as HookGlobal).__antigen?.ui;
@@ -275,7 +282,7 @@ test('без скачков на ×1: за кадр тело уходит от �
 
 for (const speed of [1, 3]) {
   test(`×${speed}: вспышки источника не чаще 2 Гц, остаток гибели живёт 1,2 с реального времени`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(FIELD_TIMEOUT_MS);
     await startWave(page, '', speed);
     await advance(page, 900);
     const st = await page.evaluate(() => (globalThis as HookGlobal).__antigen?.ui?.worldStats() ?? null);
