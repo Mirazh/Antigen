@@ -286,6 +286,8 @@ export class StainWorld {
   private driftAt = { x: 0, y: 0 };
   /** Средний тон дальней периферии пришёл с растром (D322): странице — под фон, пока растр догоняет окно. */
   onFar: (rgb: Rgb) => void = () => {};
+  /** Растр ткани лёг на поле: экран загрузки гаснет (D323). */
+  onTissue: () => void = () => {};
   /** Дрожь ткани (смещение по карте дрейфа): снимается в режиме «меньше движения». */
   private readonly tissueDrift: DisplacementFilter;
   private readonly drift: Sprite;
@@ -524,6 +526,7 @@ export class StainWorld {
     this.fields = m === null ? base.F : mapWalk(base.F, m, biome.width * CELL, biome.height * CELL);
     if (!sameMargins(m, this.margins)) this.useMargins(m);
     if (m !== null && ext.surround !== null) this.setSurround(m, ext.input, ext.surround);
+    this.onTissue();
   }
 
   /**
@@ -548,20 +551,25 @@ export class StainWorld {
     this.buildBlood();
   }
 
-  /** Продолжение сосудов входов плоским просветом за край любой сетки: видно только там, где растра нет. */
+  /**
+   * Продолжение сосудов входов плоским просветом за край любой сетки: видно только там, где растра нет.
+   * Тянется до края страницы с запасом в клетку, а не «в бесконечность»: границы сцены — это и размер
+   * снимка `extract`, и прямоугольник фильтров; просвет в 100 000 px делал снимок шириной 110 000 px.
+   */
   private drawLaneBase(): void {
     const F = this.d.pal.living?.field;
     if (F === undefined) return;
-    const FAR = 100_000;
     const { biome } = this.d;
+    const far = { l: this.inlet.l + CELL, t: this.inlet.t + CELL, r: this.inlet.r + CELL, b: this.inlet.b + CELL };
+    this.laneBase.clear();
     for (const lane of this.lanes) {
       const y0 = lane.y * CELL + 5;
       const x0 = lane.x * CELL + 5;
       const w = CELL - 10;
-      if (lane.edge === 'left') this.laneBase.rect(-FAR, y0, FAR + CELL, w);
-      else if (lane.edge === 'right') this.laneBase.rect(biome.width * CELL - CELL, y0, FAR, w);
-      else if (lane.edge === 'top') this.laneBase.rect(x0, -FAR, w, FAR + CELL);
-      else this.laneBase.rect(x0, biome.height * CELL - CELL, w, FAR);
+      if (lane.edge === 'left') this.laneBase.rect(-far.l, y0, far.l + CELL, w);
+      else if (lane.edge === 'right') this.laneBase.rect(biome.width * CELL - CELL, y0, far.r + CELL, w);
+      else if (lane.edge === 'top') this.laneBase.rect(x0, -far.t, w, far.t + CELL);
+      else this.laneBase.rect(x0, biome.height * CELL - CELL, w, far.b + CELL);
     }
     this.laneBase.fill({ color: F.lumen });
   }
@@ -627,6 +635,7 @@ export class StainWorld {
    */
   setInlet(px: { l: number; t: number; r: number; b: number }): void {
     this.inlet = px;
+    if (this.immersive) this.drawLaneBase();
   }
 
   /**

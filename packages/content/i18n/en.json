@@ -142,6 +142,7 @@
   "ui.info.button": "i",
   "ui.info.keys": "Keys: Space or Esc — pause, Enter — Ready and the focused button, F — speed ×1 → ×2 → ×3, 1–4 — shop tower, M — shortest paths, G — where to build, Tab — move between buttons. Right mouse button — clear the last selection.",
   "ui.window.small": "The window is smaller than 960×540, so the interface is scaled to 75%. Enlarge the window to restore the full size.",
+  "ui.loading": "Preparing the slide…",
   "ui.panel.threats": "Enemy changes · generation {gen}",
   "ui.panel.no_cards": "No changes yet: wave 1 is the wild type. Cards appear after it.",
   "ui.card.count.in_wave": "{n} in the wave",

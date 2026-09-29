@@ -51,6 +51,7 @@ interface HookGlobal {
         paused: boolean;
         speed: number;
         stack: readonly string[];
+        loading: boolean;
       };
       creatures(): { id: number; x: number; y: number }[];
       towers(): { type: string; x: number; y: number }[];
@@ -93,6 +94,10 @@ async function openRun(page: Page, look = ''): Promise<void> {
       (globalThis as HookGlobal).__antigen?.ui !== undefined &&
       (globalThis as HookGlobal).__antigen?.run?.state === 'build',
   );
+  // Экран загрузки (D323) закрывает интерфейс, пока считается ткань «Препарата».
+  await page.waitForFunction(() => (globalThis as HookGlobal).__antigen?.ui?.state().loading === false, undefined, {
+    timeout: 60_000,
+  });
   // Раскладка и замер нижней зоны — после первого кадра.
   await page.waitForTimeout(300);
 }
@@ -369,12 +374,10 @@ test.describe('ввод и фокус, 1280×720', () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await openRun(page);
     const mode = (): Promise<string> => page.evaluate<string>(`document.querySelector('#panel .panel').dataset.mode`);
-    const big = await mode();
+    expect(await mode(), 'большое окно — магазин целиком').toBe('stack');
     await page.setViewportSize({ width: 960, height: 540 });
-    await page.waitForTimeout(300);
-    const small = await mode();
-    expect(big, 'большое окно — магазин целиком').toBe('stack');
-    expect(small, 'малое окно — полоса значков или подробности на её месте').not.toBe('stack');
+    // Замер идёт после перерисовки React, а её срок не назначен: на раннере CI 300 мс не хватило.
+    await expect.poll(mode, { message: 'малое окно — полоса значков или подробности на её месте' }).not.toBe('stack');
   });
 
   test('правая кнопка снимает выбранное в обратном порядке, а сначала прячет подсказку «i»; Esc — пауза (D293)', async ({
@@ -507,20 +510,51 @@ test.describe('ввод и фокус, 1280×720', () => {
       },
     );
 
+    // «Через 150 мс после того, как увидел»: цель читается в кадре, сразу за кадром игры, — там, где её
+    // видит игрок, — а нажатие приходит в страницу через 150 мс по её часам. Обмен с Playwright на
+    // медленном раннере сам съедает десятки миллисекунд: при паузе на стороне теста нажатие приходило
+    // через 200–420 мс после кадра, за окном следа выбора (1,5 × `PICK_LEAD_S`), и тест мерил раннер, а
+    // не выбор. Поэтому мышь подводится к цели сразу, а ожидание короче на замеренное запаздывание
+    // нажатия. Цель, погибшая до проверки, — не промах выбора, и нажатие позже 250 мс — не тот щелчок:
+    // такие попытки не засчитываются.
+    await page.evaluate(`addEventListener('pointerdown', () => { window.__downAt = performance.now(); }, true)`);
+    const TRIES = 12;
     let hits = 0;
-    const tries = 12;
-    for (let k = 0; k < tries; k++) {
-      await page.waitForTimeout(120);
-      const target = await page.evaluate((i) => {
-        const cs = ((globalThis as HookGlobal).__antigen?.ui?.creatures() ?? []).filter((c) => c.x > 60);
-        return cs.length === 0 ? null : cs[i % cs.length];
-      }, k);
+    let tries = 0;
+    let gone = 0;
+    let late = 0;
+    let lag = 0;
+    for (let k = 0; k < 40 && tries < TRIES; k++) {
+      const target = await page.evaluate<{ id: number; x: number; y: number; t0: number } | null>(`new Promise((done) =>
+        requestAnimationFrame(() => {
+          const cs = window.__antigen.ui.creatures().filter((c) => c.x > 60);
+          window.__downAt = NaN;
+          done(cs.length === 0 ? null : { ...cs[${k} % cs.length], t0: performance.now() });
+        }))`);
       if (target === null) continue;
-      await page.waitForTimeout(150);
-      await page.mouse.click(target.x, target.y);
-      if ((await uiState(page))?.creature === target.id) hits++;
+      await page.mouse.move(target.x, target.y);
+      const wait = 150 - lag;
+      await page.evaluate(`new Promise((done) => setTimeout(done, ${target.t0} + ${wait} - performance.now()))`);
+      await page.mouse.down();
+      await page.mouse.up();
+      const after = await page.evaluate<{ creature: number | null; age: number; alive: boolean }>(`({
+        creature: window.__antigen.ui.state().creature,
+        age: window.__downAt - ${target.t0},
+        alive: window.__antigen.ui.creatures().some((c) => c.id === ${target.id}),
+      })`);
+      if (Number.isFinite(after.age)) lag = Math.min(100, Math.max(0, after.age - wait));
+      if (!after.alive) gone++;
+      else if (!(after.age <= 250)) late++;
+      else {
+        tries++;
+        if (after.creature === target.id) hits++;
+      }
     }
-    expect(hits, `попаданий ${hits} из ${tries}`).toBeGreaterThanOrEqual(10);
+    // Волна на ×3 коротка, и на медленном раннере в неё может не уложиться двенадцать попыток: тогда
+    // доля попаданий — та же, 10 из 12, по не меньше чем восьми засчитанным.
+    const why = `попаданий ${hits} из ${tries}; цель погибла — ${gone}, нажатие позже 250 мс — ${late}`;
+    expect(tries, why).toBeGreaterThanOrEqual(8);
+    expect(hits * TRIES, why).toBeGreaterThanOrEqual(10 * tries);
 
     // Клик по башне на поле открывает её сведения.
     await page.click('[data-hud="play"]');

@@ -104,6 +104,8 @@ export interface UiState {
   note: FieldNote | null;
   /** Раскладка окна (D288) или `null` до первой подгонки. */
   layout: UiLayout | null;
+  /** Экран загрузки на месте (D323): ткань «Препарата» ещё считается, клавиши игры не принимаются. */
+  loading: boolean;
 }
 
 /**
@@ -147,6 +149,7 @@ export const UI_DEFAULTS = {
   stack: [],
   note: null,
   layout: null,
+  loading: false,
 } satisfies Partial<UiState>;
 
 /**

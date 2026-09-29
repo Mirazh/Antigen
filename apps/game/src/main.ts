@@ -72,6 +72,8 @@ import { panelPainters } from './ui/icons';
 import { attachInput } from './ui/input';
 import type { UiLayout } from './ui/layout';
 import { computeLayout, immersiveLayout, isShrunk } from './ui/layout';
+import type { Loader } from './ui/loader';
+import { mountLoader } from './ui/loader';
 import { applyPaletteVars, cssColor } from './ui/palette-css';
 import { detailTop, dropStale, selectTower } from './ui/selection';
 import { vsTower } from './ui/threats';
@@ -612,6 +614,7 @@ function publishHook(deps: {
         speed: s.speed,
         stack: s.stack,
         hoverOut: s.hoverOut,
+        loading: s.loading,
       };
     },
     creatures: () => {
@@ -720,6 +723,16 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   const panel = required<HTMLElement>('#panel');
   const hud = required<HTMLElement>('#hud');
   const toast = required<HTMLElement>('#toast');
+  // Экран загрузки (D323): растр ткани «Препарата» считается секунды — пока его нет, клетка делится.
+  // Ставится до Pixi и мира: и их подъём игрок видит уже на нём. У `infographic` грузить нечего.
+  const fieldTones = look === 'stain' ? pal.living?.field : undefined;
+  if (fieldTones !== undefined && flags.immersive) {
+    document.documentElement.style.setProperty('--c-far', cssColor(fieldTones.wall2));
+  }
+  let loader: Loader | null =
+    fieldTones !== undefined
+      ? mountLoader(required<HTMLElement>('#screen'), { pal, reduced: flags.reduced, label: t('ui.loading') })
+      : null;
   const render = await host.createRender(required<HTMLCanvasElement>('#field'), biome);
   // Ручной ход кадров: тикер стоит, кадры даёт оснастка (`window.__antigen.ui.advance`).
   if (flags.manual) render.app.ticker.stop();
@@ -741,6 +754,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // Снимок забега кладёт сюда автомат T-0.6.4 — он заводится ниже, когда есть куда писать.
     run: null,
     ...UI_DEFAULTS,
+    loading: loader !== null,
   });
 
   // Реестр существ — общий для обоих видов поля (D288). Мир «Препарата» — только при этом виде поля.
@@ -769,7 +783,15 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     // Мир рисует кадр ПОСЛЕ шага волны (интерполяция уже поставила существа в позиции кадра, D130) и
     // ДО отрисовки Pixi (она стоит на `LOW`): иначе кадр показывал бы позы прошлого.
     render.app.ticker.add((tk) => world.frame(tk.deltaMS), undefined, UPDATE_PRIORITY.LOW + 1);
-    tissue = startTissue(world, render);
+    // Первый растр ткани лёг — или Worker ткани упал, и поле остаётся на заглушке: экран загрузки уходит.
+    const loaded = (): void => {
+      if (loader === null) return;
+      loader.done();
+      loader = null;
+      store.set({ loading: false });
+    };
+    world.onTissue = loaded;
+    tissue = startTissue(world, render, loaded);
     // Тон дальней периферии — фоном страницы, пока растр ткани догоняет выросшее окно (D322).
     world.onFar = (rgb): void =>
       document.documentElement.style.setProperty('--c-far', `rgb(${rgb[0]} ${rgb[1]} ${rgb[2]})`);
@@ -1019,8 +1041,6 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
   };
   if (immersive) {
     root.dataset.comp = 'immersive';
-    const F = pal.living?.field;
-    if (F !== undefined) root.style.setProperty('--c-far', cssColor(F.wall2));
     const sizes = new ResizeObserver(refreshSheets);
     const watch = (): void => {
       sizes.disconnect();
