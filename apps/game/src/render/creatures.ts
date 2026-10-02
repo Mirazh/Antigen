@@ -59,6 +59,12 @@ export interface JournalListener {
   death?(c: CreatureInfo): void;
   leak?(c: CreatureInfo, damage: number, hpLeft: number): void;
   waveStart?(): void;
+  /**
+   * Срез журнала разобран целиком. Срез — целые тики (шаг лок-степа, D267), поэтому здесь уже видно
+   * всё про тик: например, `DEATH` идёт после всех `HIT` тика (шаг смертей ядра), и итог попадания
+   * разрешается только в конце среза.
+   */
+  end?(): void;
 }
 
 /**
@@ -203,6 +209,7 @@ export class CreatureRegistry {
           break;
       }
     }
+    for (const l of this.listeners) l.end?.();
   }
 
   /** Спека идущей волны или `null` до первой волны. */

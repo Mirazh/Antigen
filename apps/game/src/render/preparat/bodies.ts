@@ -891,13 +891,7 @@ export function flagellaPoints(b: BodySpec, t: number, phase = 0): [number, numb
   return out;
 }
 
-// ── союзники, орган, кровь, служебные метки ──
-
-/** Тона союзника: группа `living.cell`, роль «Союзник» и цвета типов урона. */
-function cellTone(pal: Palette): LivingTones['cell'] {
-  if (pal.living === undefined) throw new Error('bodies: у палитры нет тонов живого поля (living)');
-  return pal.living.cell;
-}
+// ── орган, кровь, служебные метки ──
 
 function blob(
   ctx: CanvasRenderingContext2D,
@@ -927,218 +921,6 @@ function blob(
 export interface Tex {
   canvas: HTMLCanvasElement;
   res: number;
-}
-
-/** Тип башни без префикса: `tower:macrophage` → `macrophage`. */
-export function towerKind(id: string): string {
-  return id.slice(id.indexOf(':') + 1);
-}
-
-/**
- * Иммунная клетка — белое тело со строением своей клетки и контуром роли «Союзник» (D287).
- *
- * @param pal палитра
- * @param kind тип башни без префикса
- * @param s плотность растра
- */
-export function immuneCell(pal: Palette, kind: string, s: number): Tex {
-  const C = cellTone(pal);
-  const D = Math.ceil(46 * s);
-  const cv = canvas(D, D);
-  const ctx = cv.getContext('2d');
-  if (ctx === null) throw new Error('bodies: нет контекста Canvas2D');
-  const cx = D / 2;
-  const cy = D / 2;
-  const rng = rngFor('cell2', kind);
-  const edgeW = 2.3 * s;
-  const body = (r: number, seedN: number, amp: number, lobes = 0, lobeAmp = 0): void => {
-    const gr = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r * 1.1);
-    gr.addColorStop(0, rgba(C.fill));
-    gr.addColorStop(1, rgba(mixc(C.fill, C.edge, 0.1)));
-    ctx.fillStyle = gr;
-    blob(ctx, cx, cy, r, seedN, amp, lobes, lobeAmp);
-    ctx.fill();
-    ctx.strokeStyle = rgba(C.edge);
-    ctx.lineWidth = edgeW;
-    ctx.stroke();
-  };
-  const gran = (n: number, r: number, rad: number, color: number, alpha: number): void => {
-    ctx.fillStyle = rgba(color, alpha);
-    for (let k = 0; k < n; k++) {
-      const a = rng() * TAU;
-      const d = r * Math.sqrt(rng()) * 0.85;
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, rad * s, 0, TAU);
-      ctx.fill();
-    }
-  };
-  if (kind === 'macrophage') {
-    body(14 * s, 3, 0.09, 4, 0.26);
-    gran(7, 9 * s, 1.7, C.vacuole, 1);
-    ctx.fillStyle = rgba(C.nucleus);
-    ctx.beginPath();
-    ctx.ellipse(cx + 2 * s, cy + 1 * s, 6 * s, 4 * s, 0.4, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = rgba(C.fill);
-    ctx.beginPath();
-    ctx.ellipse(cx + 4.4 * s, cy - 1 * s, 2.1 * s, 1.5 * s, 0.4, 0, TAU);
-    ctx.fill();
-  } else if (kind === 'neutrophil') {
-    body(12.5 * s, 5, 0.05);
-    gran(24, 10 * s, 0.55, C.granule, 0.35);
-    ctx.fillStyle = rgba(C.nucleus);
-    for (const [dx, dy] of [
-      [-4, 2.5],
-      [0, -3.5],
-      [4, 2.5],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(cx + dx * s, cy + dy * s, 3 * s, 0, TAU);
-      ctx.fill();
-    }
-    ctx.strokeStyle = rgba(C.nucleus);
-    ctx.lineWidth = 1.5 * s;
-    ctx.beginPath();
-    ctx.moveTo(cx - 4 * s, cy + 2.5 * s);
-    ctx.lineTo(cx, cy - 3.5 * s);
-    ctx.lineTo(cx + 4 * s, cy + 2.5 * s);
-    ctx.stroke();
-  } else if (kind === 'complement') {
-    // кольцо белков вокруг поры — отдельные шарики с общим контуром
-    ctx.fillStyle = rgba(C.fill);
-    ctx.strokeStyle = rgba(C.edge);
-    ctx.lineWidth = edgeW;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 12.5 * s, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * TAU;
-      const x = cx + Math.cos(a) * 7.6 * s;
-      const y = cy + Math.sin(a) * 7.6 * s;
-      ctx.fillStyle = rgba(C.protein);
-      ctx.strokeStyle = rgba(C.nucleus, 0.85);
-      ctx.lineWidth = 1 * s;
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2 * s, 0, TAU);
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.fillStyle = rgba(C.nucleus, 0.25);
-    ctx.beginPath();
-    ctx.arc(cx, cy, 3 * s, 0, TAU);
-    ctx.fill();
-  } else if (kind === 'mast_cell') {
-    body(12.5 * s, 7, 0.06);
-    gran(40, 10.5 * s, 1.1, C.granule, 0.8);
-  } else if (kind === 'dendritic') {
-    ctx.strokeStyle = rgba(C.edge);
-    ctx.lineCap = 'round';
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * TAU + 0.3;
-      ctx.lineWidth = 4.4 * s;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.quadraticCurveTo(
-        cx + Math.cos(a + 0.3) * 9 * s,
-        cy + Math.sin(a + 0.3) * 9 * s,
-        cx + Math.cos(a) * 18 * s,
-        cy + Math.sin(a) * 18 * s,
-      );
-      ctx.stroke();
-    }
-    ctx.strokeStyle = rgba(C.fill);
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * TAU + 0.3;
-      ctx.lineWidth = 2 * s;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.quadraticCurveTo(
-        cx + Math.cos(a + 0.3) * 9 * s,
-        cy + Math.sin(a + 0.3) * 9 * s,
-        cx + Math.cos(a) * 17 * s,
-        cy + Math.sin(a) * 17 * s,
-      );
-      ctx.stroke();
-    }
-    body(8 * s, 9, 0.1);
-    ctx.fillStyle = rgba(C.nucleus);
-    ctx.beginPath();
-    ctx.arc(cx, cy, 3.4 * s, 0, TAU);
-    ctx.fill();
-  } else if (kind === 'fibroblast') {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.35);
-    ctx.fillStyle = rgba(C.fill);
-    ctx.strokeStyle = rgba(C.edge);
-    ctx.lineWidth = edgeW;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 17 * s, 5.5 * s, 0, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = rgba(C.nucleus);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 6 * s, 2.2 * s, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  } else {
-    // башни фаз 1–2 своих клеток ещё не имеют (T-2.29): белая клетка с ядром — не повод ронять кадр
-    body(12.5 * s, 11, 0.06);
-    ctx.fillStyle = rgba(C.nucleus);
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4 * s, 0, TAU);
-    ctx.fill();
-  }
-  return { canvas: cv, res: s };
-}
-
-/** Тип урона башни по её типу — для засечки площадки (D287). */
-const TOWER_DMG: Record<string, 'kinetic' | 'oxidative' | 'enzymatic' | 'signal'> = {
-  macrophage: 'kinetic',
-  neutrophil: 'oxidative',
-  complement: 'enzymatic',
-  mast_cell: 'signal',
-};
-
-/**
- * Площадка союзника: светлое «расчищенное» пятно, кольцо роли «Союзник» и засечка цвета типа урона.
- *
- * @param pal палитра
- * @param kind тип башни без префикса
- * @param s плотность растра
- */
-export function plinth(pal: Palette, kind: string, s: number): Tex {
-  const C = cellTone(pal);
-  const D = Math.ceil(56 * s);
-  const cv = canvas(D, D);
-  const ctx = cv.getContext('2d');
-  if (ctx === null) throw new Error('bodies: нет контекста Canvas2D');
-  const cx = D / 2;
-  const cy = D / 2;
-  const g = ctx.createRadialGradient(cx, cy, 12 * s, cx, cy, 24 * s);
-  g.addColorStop(0, rgba(C.plinth, 0.95));
-  g.addColorStop(0.75, rgba(C.plinth, 0.85));
-  g.addColorStop(1, rgba(C.plinth, 0));
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 24 * s, 0, TAU);
-  ctx.fill();
-  ctx.strokeStyle = rgba(pal.ally);
-  ctx.lineWidth = 2.2 * s;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 19 * s, 0, TAU);
-  ctx.stroke();
-  const dmg = TOWER_DMG[kind];
-  if (dmg !== undefined) {
-    ctx.strokeStyle = rgba(pal[dmg]);
-    ctx.lineWidth = 4 * s;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 19 * s, clk(-28), clk(28));
-    ctx.stroke();
-  }
-  return { canvas: cv, res: s };
 }
 
 /** Состояние органа-ядра (D286). */
@@ -1283,7 +1065,9 @@ export function rbc(pal: Palette, s: number): Tex {
 }
 
 /**
- * Тромбоцит: мелкий неровный диск с зернистым центром.
+ * Тромбоцит (кровоток Б): неровный овал 3,2×2,2 с наклоном 0,4 и тремя зёрнами — тихий: контур светлее
+ * заливки на треть к контуру игры, зёрна тоном заливки. Мельче он масштабом спрайта (×0,75): в игровом
+ * размере виден, но не спорит с врагами.
  *
  * @param pal палитра
  * @param s плотность растра
@@ -1296,13 +1080,13 @@ export function platelet(pal: Palette, s: number): Tex {
   if (ctx === null) throw new Error('bodies: нет контекста Canvas2D');
   if (s !== 1) ctx.scale(cv.width / 8, cv.height / 8);
   ctx.fillStyle = rgba(B.plateletFill);
-  ctx.strokeStyle = rgba(B.plateletEdge);
-  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = rgba(mixc(B.plateletFill, B.plateletEdge, 0.35));
+  ctx.lineWidth = 0.6;
   ctx.beginPath();
   ctx.ellipse(4, 4, 3.2, 2.2, 0.4, 0, TAU);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = rgba(B.plateletEdge, 0.8);
+  ctx.fillStyle = rgba(mixc(B.plateletFill, B.plateletEdge, 0.3), 0.8);
   for (const [dx, dy] of [
     [-0.8, -0.3],
     [0.7, 0.4],
