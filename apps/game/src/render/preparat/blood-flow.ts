@@ -227,14 +227,14 @@ export interface Stream {
   gate: Line;
 }
 
-/** Орган для потока: центр, радиус диска рисунка и полуширина ворот в ткани. */
+/** Орган для потока: центр, места контакта и непрозрачное тело рисунка. */
 export interface OrganSpec {
   x: number;
   y: number;
-  /** Радиус диска органа на рисунке, px (`organ` в `bodies.ts`: 31). */
-  R: number;
-  /** Полуширина ворот в стенке сосуда, px (`gateMask` в `tissue.ts`: ±20). */
-  gateHalf: number;
+  /** Смещение оси ворот потока от оси органа, px: поток входит в свой ряд ядра (орган F: ±16). */
+  gateOff: number;
+  /** Непрозрачное тело органа в угле `th` от центра, px (орган F — капсула в покое, `organOpaqueR`). */
+  radius: (th: number) => number;
 }
 
 const dirOf = (ax: number, ay: number, bx: number, by: number): { ux: number; uy: number; len: number } => {
@@ -244,8 +244,9 @@ const dirOf = (ax: number, ay: number, bx: number, by: number): { ux: number; uy
 
 /**
  * Ось потока по пути крови мира: начало вынесено на `far` за край карты по направлению входа, изгибы —
- * дугами, последний отрезок — по оси ворот своей стороны (±0,4 полуширины ворот от оси органа: два
- * потока входят рядом и не пересекаются) и дальше под орган на полклетки за его центр.
+ * дугами, последний отрезок — по оси ворот своей стороны (свой ряд ядра, `gateOff` от оси органа: два
+ * потока входят своими участками контакта и не пересекаются) и дальше под орган на полклетки за его
+ * центр.
  *
  * @param pts путь мира: ломаная по центрам клеток просвета от входа до клетки ядра
  * @param edge точка входа на краю карты, px (центр клетки входа на её внешнем ребре)
@@ -271,7 +272,7 @@ export function buildStream(
   const nx = -u.uy;
   const ny = u.ux;
   const side = Math.sign((prev[0] - organ.x) * nx + (prev[1] - organ.y) * ny) || -1;
-  const g = side * organ.gateHalf * 0.4;
+  const g = side * organ.gateOff;
   // точка начала ворот: проекция предпоследнего узла на ось ворот
   const along = (prev[0] - organ.x) * u.ux + (prev[1] - organ.y) * u.uy;
   const Vg: [number, number] = [organ.x + u.ux * along + nx * g, organ.y + u.uy * along + ny * g];
@@ -424,7 +425,7 @@ function laneBounds(S: Stream, lat: number, gateK: number, out: Float64Array, o:
   return d;
 }
 
-/** Где под органом начинается угасание (px по полосе): частица целиком внутри диска с запасом 2 px. */
+/** Где под органом начинается угасание (px по полосе): частица целиком под телом органа с запасом 2 px. */
 function fadeStart(
   S: Stream,
   b: Float64Array,
@@ -436,14 +437,19 @@ function fadeStart(
 ): number {
   const g = S.gate;
   const off = gateK * lat;
-  // точка полосы на последней прямой: начало + u·t + n·off; ищем t входа в диск R − r − 2
-  const inner = organ.R - r - 2;
+  // точка полосы на последней прямой: начало + u·t + n·off; первое t, где частица целиком под телом
+  // органа: расстояние до центра + радиус + 2 px не больше непрозрачного радиуса в этом угле
   const px = g.x0 - Math.sin(g.h) * off - organ.x;
   const py = g.y0 + Math.cos(g.h) * off - organ.y;
-  const bq = px * g.ux + py * g.uy;
-  const cq = px * px + py * py - inner * inner;
-  const disc = bq * bq - cq;
-  const t = disc <= 0 ? g.len : Math.max(0, -bq - Math.sqrt(disc));
+  let t = g.len;
+  for (let q = 0; q <= g.len; q += 0.25) {
+    const x = px + g.ux * q;
+    const y = py + g.uy * q;
+    if (Math.hypot(x, y) + r + 2 <= organ.radius(Math.atan2(y, x))) {
+      t = q;
+      break;
+    }
+  }
   return b[o + S.pieces.indexOf(g)] + t;
 }
 

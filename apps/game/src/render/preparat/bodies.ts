@@ -21,8 +21,7 @@ import type { Genome } from '@antigen/core';
 import { GENE } from '@antigen/core';
 
 import type { LivingTones, Palette } from '../palette';
-import type { Rgb } from './noise';
-import { mix, mixc, rgb, rgba, rngFor, valueNoise } from './noise';
+import { mix, mixc, rgb, rgba, valueNoise } from './noise';
 
 const TAU = Math.PI * 2;
 
@@ -893,30 +892,6 @@ export function flagellaPoints(b: BodySpec, t: number, phase = 0): [number, numb
 
 // ── орган, кровь, служебные метки ──
 
-function blob(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-  seed: number,
-  amp = 0.12,
-  lobes = 0,
-  lobeAmp = 0,
-): void {
-  ctx.beginPath();
-  const N = 48;
-  for (let k = 0; k <= N; k++) {
-    const a = (k / N) * TAU;
-    let rr = r * (1 + (valueNoise(Math.cos(a) * 1.6 + 5, Math.sin(a) * 1.6 + 5, seed) - 0.5) * 2 * amp);
-    if (lobes) rr *= 1 + lobeAmp * Math.max(0, Math.cos(a * lobes + seed));
-    const x = cx + Math.cos(a) * rr;
-    const y = cy + Math.sin(a) * rr;
-    if (k) ctx.lineTo(x, y);
-    else ctx.moveTo(x, y);
-  }
-  ctx.closePath();
-}
-
 /** Текстура и её плотность. */
 export interface Tex {
   canvas: HTMLCanvasElement;
@@ -936,108 +911,6 @@ export type OrganState = 'healthy' | 'damaged' | 'critical';
 export function organState(permille: number, damagedBelow: number, criticalAtOrBelow: number): OrganState {
   if (permille <= criticalAtOrBelow) return 'critical';
   return permille >= damagedBelow ? 'healthy' : 'damaged';
-}
-
-/**
- * Орган-ядро по состоянию: здоровый, повреждённый, критический — разное тело, а не только затемнение.
- *
- * @param pal палитра
- * @param state состояние органа
- * @param s плотность растра
- */
-export function organ(pal: Palette, state: OrganState, s: number): Tex & { R: number } {
-  if (pal.living === undefined) throw new Error('bodies: у палитры нет тонов живого поля (living)');
-  const O = pal.living.organ;
-  const F = pal.living.field;
-  const D = Math.ceil(80 * s);
-  const cv = canvas(D, D);
-  const ctx = cv.getContext('2d');
-  if (ctx === null) throw new Error('bodies: нет контекста Canvas2D');
-  const cx = D / 2;
-  const cy = D / 2;
-  const R = 31 * s;
-  const rng = rngFor('organ2', state);
-  const crit = state === 'critical';
-  const dam = state !== 'healthy';
-  const base: Rgb = crit ? mixc(O.base, O.critical, 0.55) : rgb(O.base);
-  // оболочка из сплющенных клеток ткани вокруг капсулы; у ворот (запад, куда входит сосуд) её нет
-  for (let k = 0; k < 26; k++) {
-    const a = (k / 26) * TAU + 0.06;
-    if (Math.cos(a) < -0.86) continue;
-    const rr = R + 4.2 * s;
-    ctx.save();
-    ctx.translate(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
-    ctx.rotate(a + Math.PI / 2);
-    ctx.fillStyle = rgba(F.wall, 0.9);
-    ctx.strokeStyle = rgba(F.membrane, 0.8);
-    ctx.lineWidth = 0.9 * s;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 4.6 * s, 2.4 * s, 0, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = rgba(F.nucleus, 0.55);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 2 * s, 0.9 * s, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  }
-  // капсула: у повреждённого — воспалённый ободок, у критического — рваная, тёмная
-  ctx.fillStyle = rgba(crit ? O.necrosis : dam ? O.inflamed : O.rim);
-  blob(ctx, cx, cy, R + (dam ? 1.5 * s : 0), 31, crit ? 0.1 : 0.05);
-  ctx.fill();
-  // паренхима — матовая, без блика: светлее к центру
-  const gr = ctx.createRadialGradient(cx, cy, R * 0.15, cx, cy, R);
-  const lob: Rgb = crit ? mixc(O.lobule, O.critical, 0.6) : rgb(O.lobule);
-  gr.addColorStop(0, rgba(mixc(lob, base, 0.3)));
-  gr.addColorStop(1, rgba(base));
-  ctx.fillStyle = gr;
-  blob(ctx, cx, cy, R - 3 * s, 31, 0.05);
-  ctx.fill();
-  // фолликулы: у повреждённого часть потемнела, у критического — большинство
-  for (let k = 0; k < 9; k++) {
-    const a = (k / 9) * TAU + rng() * 0.4;
-    const d = R * (0.55 + rng() * 0.15);
-    const x = cx + Math.cos(a) * d;
-    const y = cy + Math.sin(a) * d;
-    const rr = (5 + rng() * 2.5) * s;
-    const dead = crit ? k % 3 !== 0 : dam ? k % 3 === 0 : false;
-    const c = dead ? O.necrosis : O.follicle;
-    const g2 = ctx.createRadialGradient(x, y, 0, x, y, rr);
-    g2.addColorStop(0, rgba(c, 0.95));
-    g2.addColorStop(0.7, rgba(c, 0.7));
-    g2.addColorStop(1, rgba(c, 0));
-    ctx.fillStyle = g2;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, TAU);
-    ctx.fill();
-  }
-  // сосуды ворот — спокойного лилового, не цвета опасности: красное на органе значит только урон
-  ctx.strokeStyle = rgba(crit ? O.critical : O.follicle, 0.55);
-  ctx.lineWidth = 1.5 * s;
-  ctx.lineCap = 'round';
-  for (let k = 0; k < 4; k++) {
-    ctx.beginPath();
-    ctx.moveTo(cx - R * 0.9, cy + (k - 1.5) * 4 * s);
-    ctx.bezierCurveTo(
-      cx - R * 0.4,
-      cy + (k - 1.5) * 9 * s,
-      cx,
-      cy + (k - 1.5) * 3 * s,
-      cx + R * 0.3,
-      cy + (k - 1.5) * 10 * s,
-    );
-    ctx.stroke();
-  }
-  if (crit) {
-    for (let k = 0; k < 5; k++) {
-      const a = rng() * TAU;
-      const d = R * 0.45 * rng();
-      ctx.fillStyle = rgba(O.necrosis, 0.75);
-      blob(ctx, cx + Math.cos(a) * d, cy + Math.sin(a) * d, (4 + rng() * 4) * s, 40 + k, 0.3);
-      ctx.fill();
-    }
-  }
-  return { canvas: cv, res: s, R: R / s };
 }
 
 /**

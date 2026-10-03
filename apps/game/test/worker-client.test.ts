@@ -938,10 +938,10 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // появится новый `ArrayBuffer` вместо подменяемой пары.
     const journals = watched.sent.filter((one) => one.type === 'events');
     expect(journals.length, 'волна прошла многими шагами, иначе проверять нечего').toBeGreaterThan(1);
-    expect(journals[0].named, 'у сообщения events ровно один буфер').toBe(1);
+    expect(journals[0].named, 'у сообщения events два буфера: журнал и факты HP (D325)').toBe(2);
     const results = watched.sent.filter((one) => one.type === 'waveResult');
     expect(results.length).toBe(1);
-    expect(results[0].named, 'итог волны везёт три буфера: две карты и хвост журнала').toBe(3);
+    expect(results[0].named, 'итог волны везёт четыре буфера: две карты, хвост журнала и факты HP').toBe(4);
     for (const one of watched.sent) {
       expect(one.attached, `сообщение ${one.type} увезло буферы копией, а не переносом`).toBe(0);
     }
@@ -1087,7 +1087,12 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(worker.received.filter((msg) => msg.type === 'stepWave').length, 'в Worker ушёл один шаг').toBe(1);
 
     // Зеркало: отвеченный шаг открывает дорогу следующему, и журнал уезжает обратно между ними.
-    worker.reply({ type: 'events', events: new Int32Array(EVENT_STRIDE * FAKE_RECORDS), count: FAKE_RECORDS });
+    worker.reply({
+      type: 'events',
+      events: new Int32Array(EVENT_STRIDE * FAKE_RECORDS),
+      count: FAKE_RECORDS,
+      facts: new Int32Array(0),
+    });
     await step;
     const next = client.stepWave(1, []);
     await worker.wait(5);
@@ -1199,7 +1204,7 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // Ход поколения и его итог прошли насквозь, а шаг волны всё ещё ждёт своего ответа.
     expect(stepped, 'чужое сообщение закрыло ожидание шага').toBe(false);
 
-    worker.reply({ type: 'events', events: new Int32Array(0), count: 0 });
+    worker.reply({ type: 'events', events: new Int32Array(0), count: 0, facts: new Int32Array(0) });
     await stepping;
     expect(stepped).toBe(true);
   });
@@ -1387,7 +1392,7 @@ describe('R14 · Worker, упавший вне протокола', () => {
     client.startWave(protoLayout(content, biome), testSpec(), SEED);
     const finished = client.finish();
     const first = client.stepWave(1, []);
-    worker.answer({ type: 'events', events: new Int32Array(0), count: 0 });
+    worker.answer({ type: 'events', events: new Int32Array(0), count: 0, facts: new Int32Array(0) });
     await first;
 
     const second = client.stepWave(1, []);

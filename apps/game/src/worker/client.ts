@@ -76,7 +76,10 @@ export type ProgressHandler = (done: number, total: number) => void;
  * `count` — записи по `EVENT_STRIDE` слов, а не слова. Читать срез нужно синхронно: сразу после
  * обработчика буфер уезжает обратно `eventsReturn`-ом и отсоединяется (D266).
  */
-export type EventsHandler = (events: Int32Array, count: number) => void;
+/**
+ * Обработчик журнала шага: срез журнала (`count` записей) и факты HP тех же тиков (D325).
+ */
+export type EventsHandler = (events: Int32Array, count: number, facts: Int32Array) => void;
 
 /**
  * Ядро за каналом сообщений — единственный интерфейс, которым главный поток трогает симуляцию.
@@ -201,6 +204,9 @@ function measureSimsPerSec(wallMs: number, runs: number): number {
 
 /** Миллисекунд в секунде: единица пересчёта `simsPerSec`, а не число игры. */
 const MS_PER_SEC = 1000;
+
+/** Пустая лента фактов: хвост волны без шага (волна закрылась на нулевом тике). */
+const NO_FACTS = new Int32Array(0);
 
 /** Реализация клиента. Класс, а не замыкание: у `msPerRun` в интерфейсе объявлено поле. */
 class PortClient implements CoreClient {
@@ -372,10 +378,10 @@ class PortClient implements CoreClient {
         this.acceptEvolved(msg);
         break;
       case 'events':
-        this.acceptEvents(msg.events, msg.count);
+        this.acceptEvents(msg.events, msg.count, msg.facts);
         break;
       case 'waveResult':
-        this.acceptWaveResult(msg.result);
+        this.acceptWaveResult(msg.result, msg.facts);
         break;
       case 'error':
         // Сообщение объявляется наблюдателю ДО того, как упадут промиси: отказ роняет только то,
@@ -419,8 +425,8 @@ class PortClient implements CoreClient {
    * там же и по `count` записей: хвост предвыделенного буфера в «волну целиком» не входит, а
    * сравнение D129 идёт по первым `count × EVENT_STRIDE` словам.
    */
-  private acceptEvents(events: Int32Array, count: number): void {
-    this.eventsCb?.(events, count);
+  private acceptEvents(events: Int32Array, count: number, facts: Int32Array): void {
+    this.eventsCb?.(events, count, facts);
     this.chunks.push(events.slice(0, count * EVENT_STRIDE));
     const back: EventsReturnMsg = { type: 'eventsReturn', events };
     this.send(back);
@@ -438,12 +444,12 @@ class PortClient implements CoreClient {
    * Итог разрешается ПЕРЕД шагом: обе промиси разрешаются микрозадачами в порядке разрешения, и
    * цикл, ждущий шаг, обязан увидеть уже закрытую волну — иначе он шагнёт по кончившейся.
    */
-  private acceptWaveResult(result: WaveResult): void {
+  private acceptWaveResult(result: WaveResult, facts: Int32Array = NO_FACTS): void {
     const records = result.events.length / EVENT_STRIDE;
     if (records < 1 || result.events[(records - 1) * EVENT_STRIDE + 1] !== EventType.WAVE_END) {
       throw new Error('CoreClient: хвост журнала волны не кончается записью WAVE_END — конец волны пишет ядро (D251)');
     }
-    this.eventsCb?.(result.events, records - 1);
+    this.eventsCb?.(result.events, records - 1, facts);
     const pending = this.waving;
     this.waving = null;
     pending?.resolve({ ...result, events: this.assemble(result.events) });

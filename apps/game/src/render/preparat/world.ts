@@ -28,7 +28,7 @@ import {
   wildTypeGenome,
 } from '@antigen/core';
 import type { MeshSimple } from 'pixi.js';
-import { CanvasSource, Container, DisplacementFilter, Graphics, Sprite, Texture } from 'pixi.js';
+import { CanvasSource, Container, DisplacementFilter, Graphics, Mesh, MeshGeometry, Sprite, Texture } from 'pixi.js';
 
 import { CELL_PX } from '../app';
 import type { RenderApp } from '../app';
@@ -36,7 +36,7 @@ import type { CreatureInfo, CreatureRegistry } from '../creatures';
 import { carrierMap } from '../creatures';
 import type { Palette } from '../palette';
 import type { CreatureViewState, PathogenView } from '../pathogen';
-import type { BodySpec, BodyTexture, MicrobeTones, OrganState, Tex } from './bodies';
+import type { BodySpec, BodyTexture, MicrobeTones, Tex } from './bodies';
 import {
   PIN,
   bodyGeom,
@@ -45,8 +45,6 @@ import {
   hitShape,
   microbeTexture,
   microbeTones,
-  organ,
-  organState,
   paintDynamic,
   pin,
   platelet,
@@ -60,9 +58,14 @@ import type { CombatTower, Dmg, Pose } from './combat';
 import { CombatLog } from './combat';
 import type { FieldCover, LiveBody } from './combat-fx';
 import { CombatFx, coverOf } from './combat-fx';
+import { HealthLog } from './health';
+import type { OrganLevel } from './organ-art';
+import { CONTACT_OFF, OrganRig, drawSickle, organOpaqueR, paintOrganF, paintVestibuleF } from './organ-art';
+import { OrganModel, breachSide } from './organ-model';
 import { dashedRing, drawFlagella, hatch, makeGate } from './effects';
 import type { Margins } from '../../ui/layout';
 import { PoseTrack, animateBody, phases, smooth01 } from './motion';
+import { SelectedHud } from './selected';
 import type { Rgb } from './noise';
 import { fbm } from './noise';
 import type { TowerKind } from './tower-art';
@@ -82,8 +85,6 @@ const CELL = CELL_PX;
  * Рисунок органа и ворота в ткани — для конца пути крови под органом: радиус диска органа (`organ` в
  * `bodies.ts`: `R = 31·s`) и полуширина ворот в стенке сосуда (`gateMask` в `tissue.ts`: ±20 px).
  */
-const ORGAN_DISC_R = 31;
-const ORGAN_GATE_HALF = 20;
 
 /** Наименьший вынос начала пути крови за край карты, px поля: дальше видимого продолжения сосуда. */
 const FLOW_FAR_MIN = 6 * CELL_PX;
@@ -158,6 +159,8 @@ export interface WorldUi {
   cards: readonly MutationCard[];
   /** HP ядра в промилле от стартового (D286). */
   hpPermille: number;
+  /** HP ядра — точное: уничтоженный вид органа — при ровно нуле (D325). */
+  coreHp: number;
 }
 
 /** Всё, что мир берёт при сборке. */
@@ -227,6 +230,13 @@ export class StainWorld {
   private readonly tones: MicrobeTones;
   private K = 1;
   private readonly caches = new Map<number, TexCache>();
+  /**
+   * Волна, в которой текстура тела вида последний раз понадобилась (ключ кэша → номер волны): виды,
+   * которых не было и в прошлой волне, освобождаются на старте следующей — геном меняется от волны
+   * к волне, и без этого кэш тел рос бы на каждый вид за весь забег.
+   */
+  private readonly bodyUse = new Map<string, number>();
+  private waveNo = 0;
   private cache: TexCache;
   // слои
   private readonly tissue: Sprite;
@@ -269,8 +279,28 @@ export class StainWorld {
   private readonly under = new Graphics();
   private readonly towerLayer = new Container();
   private readonly ghostLayer = new Container();
-  private readonly organSprite: Sprite;
   private organKey = '';
+  // Орган F (D325): тело — над кровью, преддверие — под ней; канвы и текстуры переиспользуются. Обе
+  // канвы рисуются в покое и лежат на одной сетке: жизнь и вдавливание — поза её узлов (`OrganRig`)
+  private readonly organRig = new OrganRig();
+  private readonly organGeom = new MeshGeometry({
+    positions: this.organRig.vertices,
+    uvs: this.organRig.uvs,
+    indices: this.organRig.indices,
+  });
+  private readonly organMesh = new Mesh({ geometry: this.organGeom, texture: Texture.EMPTY });
+  private readonly vestMesh = new Mesh({ geometry: this.organGeom, texture: Texture.EMPTY });
+  private readonly organCv = document.createElement('canvas');
+  private readonly vestCv = document.createElement('canvas');
+  private organTex: Texture | null = null;
+  private vestTex: Texture | null = null;
+  /** Орган по данным игры: уровень, урон долей, реакции, ноль (`organ-model.ts`). */
+  private readonly organ = new OrganModel();
+  /** Перерисовок органа — для проверок. */
+  organPaints = 0;
+  /** Что орган показывает сейчас — для проверок. */
+  organLog: { level: OrganLevel; hp: number; lobes: number[]; hits: number; bright: number; fall: number } | null =
+    null;
   private readonly flag = new Graphics();
   private readonly ghosts = new Container();
   private readonly organTop = new Graphics();
@@ -288,8 +318,6 @@ export class StainWorld {
   private readonly views = new Map<number, StainView>();
   /** Прорывы к ядру: тела гаснут у ворот. */
   private readonly dead: Ghost[] = [];
-  private readonly breaches: { a: number; t0: number }[] = [];
-  private readonly foci = new Map<number, { sa: number; n: number; dmg: number }>();
   private readonly gate = makeGate(0.5);
   private towers: {
     x: number;
@@ -308,6 +336,12 @@ export class StainWorld {
   private readonly bodies: TowerBodies;
   /** Боевая подача вида E: действия, контакты, гибель, статусы, поле тучной. */
   private readonly combat: CombatFx;
+  /** HP существ по ленте фактов Worker-а (D325): полоса и числа выбранного. */
+  private readonly health = new HealthLog();
+  /** Подписи выбранного врага — в пикселях окна, над всеми слоями. */
+  private readonly hud = new Container();
+  /** Плашка HP и табло чисел выбранного врага (D325). */
+  private readonly selected: SelectedHud;
   /** Покрытие тучной под курсором при размещении: клетка и покрытие. */
   private preview: { cell: number; cover: FieldCover } | null = null;
   // кровоток — вариант Б исследования «Кровоток» (`blood-flow.ts`)
@@ -386,7 +420,10 @@ export class StainWorld {
     });
     // Порядок слоёв вида E: поле тучной и всплеск — под основаниями; тела башен, фагосомы, гибель и
     // отростки — над ними, но под живыми врагами (слой существ выше поля): живой враг виден всегда.
+    // преддверие органа F — продолжение просвета сосуда: под кровью, кровь в нём течёт
+    this.vestMesh.position.set(this.organAt.x, this.organAt.y);
     f.addChild(
+      this.vestMesh,
       this.overlay,
       this.bloodLayer,
       this.inlets,
@@ -405,13 +442,23 @@ export class StainWorld {
     this.ghostBody.alpha = 0.5;
     this.ghostLayer.addChild(this.ghostPlinth, this.ghostBody);
     this.ghostLayer.visible = false;
-    this.organSprite = new Sprite();
-    this.organSprite.anchor.set(0.5);
-    this.organSprite.position.set(this.organAt.x, this.organAt.y);
-    f.addChild(this.organSprite);
+    this.organMesh.position.set(this.organAt.x, this.organAt.y);
+    f.addChild(this.organMesh);
     deps.app.trails.addChild(this.flag);
     // статусы — над врагами, эффекты — над ними
     deps.app.effects.addChild(this.combat.status, this.combat.fx, this.ghosts, this.organTop, this.top, this.selLayer);
+    // подписи выбранного — над иконками поведения: числа и плашка не уходят под тела соседей
+    deps.app.icons.addChild(this.hud);
+    const pixi = deps.app.app;
+    this.selected = new SelectedHud({
+      pal: deps.pal,
+      health: this.health,
+      log: this.log,
+      hud: this.hud,
+      stage: () => ({ x: pixi.stage.position.x, y: pixi.stage.position.y, s: pixi.stage.scale.x }),
+      screen: () => ({ w: pixi.screen.width, h: pixi.screen.height }),
+      resolution: () => pixi.renderer.resolution,
+    });
     this.drawInlets();
     // устья входа — у поля на фоне; в погружённой композиции сосуд уходит за край окна (D322)
     this.inlets.visible = !this.immersive;
@@ -435,6 +482,7 @@ export class StainWorld {
       death: (c) => this.onDeath(c),
       leak: (c, dmg) => this.onLeak(c, dmg),
       waveStart: () => this.onWaveStart(),
+      facts: (f) => this.health.onFacts(f, this.tr),
       end: () => this.onSliceEnd(),
     });
   }
@@ -845,7 +893,7 @@ export class StainWorld {
 
   /** Органа диск и ворота — для конца пути крови под органом. */
   private organSpec(): OrganSpec {
-    return { x: this.organAt.x, y: this.organAt.y, R: ORGAN_DISC_R, gateHalf: ORGAN_GATE_HALF };
+    return { x: this.organAt.x, y: this.organAt.y, gateOff: CONTACT_OFF, radius: organOpaqueR };
   }
 
   private buildFlow(): void {
@@ -1232,10 +1280,15 @@ export class StainWorld {
     this.views.delete(c.id);
     if (v !== undefined) releaseDyn(v);
     this.log.onDeath(this.d.registry.ticks, c.id, c.death?.tower ?? -1, c.death?.cause ?? 1, this.tr, pose);
+    // выбранный погиб: плашка снимается, последнее число доигрывает в месте гибели
+    this.selected.onEnd(c.id, pose, this.tr);
+    this.health.forget(c.id);
   }
 
   private onLeak(c: CreatureInfo, damage: number): void {
     const v = this.views.get(c.id);
+    this.selected.onEnd(c.id, this.poseOf(c.id, c), this.tr);
+    this.health.forget(c.id);
     this.views.delete(c.id);
     this.log.onLeak(this.d.registry.ticks, c.id);
     if (v !== undefined) {
@@ -1243,18 +1296,14 @@ export class StainWorld {
       const at = v.placed ? { x: v.px, y: v.py } : { x: c.x, y: c.y };
       this.addGhost({ spec: v.spec, key: v.key, x: at.x, y: at.y, h: v.h, t0: this.tr, sp: null });
     }
-    const a = Math.atan2(c.py - this.organAt.y, c.px - this.organAt.x);
-    if (this.gate('breach', this.tr)) {
-      this.breaches.push({ a, t0: this.tr });
-      this.note(this.stats.flashes, ['breach', this.tr]);
-    }
-    if (damage > 0) {
-      const f = this.foci.get(c.entrance) ?? { sa: 0, n: 0, dmg: 0 };
-      f.sa += a;
-      f.n++;
-      f.dmg += damage;
-      this.foci.set(c.entrance, f);
-    }
+    // Орган F: сторона — по месту ЯДРА тела тиком раньше прорыва (без блуждания рисунка): тела входят
+    // в ядро двумя полосами, по рядам. Урон долей копится всегда, яркий серп — не чаще 2 Гц на сторону
+    const dx = c.prevX - this.organAt.x;
+    const dy = c.prevY - this.organAt.y;
+    const side = breachSide(dx, dy);
+    const bright = this.gate(`breach:${side}`, this.tr);
+    if (bright) this.note(this.stats.flashes, [`breach:${side}`, this.tr]);
+    this.organ.onLeak(dx, dy, damage, this.tr, bright);
   }
 
   /**
@@ -1263,6 +1312,10 @@ export class StainWorld {
    */
   private onSliceEnd(): void {
     const done = this.log.endSlice(this.d.registry.live(), this.d.registry.ticks);
+    // место ядра выбранного по тикам — ось хода для подписей (без блуждания рисунка)
+    const sid = this.selected.id;
+    const sc = sid === null ? undefined : this.d.registry.byId.get(sid);
+    if (sid !== null && sc !== undefined && sc.placed) this.selected.track(sid, this.d.registry.ticks, sc.x, sc.y);
     for (const s of done) {
       if (s.dmg !== 'kinetic' || !s.shown) continue;
       let shown = false;
@@ -1289,6 +1342,28 @@ export class StainWorld {
     // id существ начинаются заново: записи прошлой волны не переходят на новых владельцев id
     this.log.waveStart();
     this.combat.waveStart();
+    this.health.waveStart();
+    this.selected.waveStart();
+    this.pruneBodies();
+  }
+
+  /**
+   * Новая волна: текстуры тел видов, не понадобившихся ни в этой, ни в прошлой волне, освобождаются во
+   * всех кэшах плотности. Живых пользователей у них нет: тела берут текстуру каждый кадр, а призраки
+   * прорыва и спрайты гибели живут секунды и отмечают её в волне, где появились.
+   */
+  private pruneBodies(): void {
+    this.waveNo++;
+    for (const [k, w] of this.bodyUse) {
+      if (w >= this.waveNo - 1) continue;
+      this.bodyUse.delete(k);
+      for (const cache of this.caches.values()) {
+        const t = cache.get(k);
+        if (t === undefined) continue;
+        t.destroy(true);
+        cache.delete(k);
+      }
+    }
   }
 
   private addGhost(g: Ghost): void {
@@ -1303,9 +1378,9 @@ export class StainWorld {
 
   private bodyTex(spec: BodySpec, key: number, halo = 1): Texture {
     const layers = this.d.flags.layers;
-    return this.tex(`body:${key}:${layers ? 1 : 0}:${halo}`, () =>
-      microbeTexture(this.tones, spec, this.K, { layers, halo }),
-    );
+    const k = `body:${key}:${layers ? 1 : 0}:${halo}`;
+    this.bodyUse.set(k, this.waveNo);
+    return this.tex(k, () => microbeTexture(this.tones, spec, this.K, { layers, halo }));
   }
 
   // ── кадр ──
@@ -1366,6 +1441,8 @@ export class StainWorld {
     const carriers = this.carrierSet(ui);
     let npin = 0;
     let nret = 0;
+    // флажок «Найти» над выбранным: числа табло встают над ним
+    let selPin = false;
     for (const v of this.views.values()) {
       if (!v.placed || v.ct.parent === null) continue;
       this.poseBody(v, t, dt, reduced, ui);
@@ -1386,6 +1463,7 @@ export class StainWorld {
         sp.position.set(v.px, v.py);
       }
       if (inCard) {
+        if (ui.creature === v.id) selPin = true;
         const sp = this.poolSprite(this.pinPool, npin++);
         sp.texture = this.tex('pin:new', () => pin(pal, 'new', this.K));
         sp.anchor.set(0.5, 1);
@@ -1403,8 +1481,29 @@ export class StainWorld {
     const preview = ui.placing !== null && ui.hoverCell >= 0 ? this.coverAt(ui.placing, ui.hoverCell) : null;
     this.combat.draw(tr, reduced, exact, preview);
     this.log.prune(tr);
+    // выбранный враг: плашка HP и табло чисел (D325) — после поз тел этого кадра
+    this.selected.update(ui.creature, tr);
+    const sid = this.selected.id;
+    const sc = sid === null ? undefined : this.d.registry.byId.get(sid);
+    this.selected.draw(
+      tr,
+      reduced,
+      sid === null ? null : this.liveBody(sid),
+      sc !== undefined && sc.placed ? { x: sc.x, y: sc.y } : null,
+      selPin ? PIN.h + 5 : 0,
+    );
+    this.health.prune(tr);
     this.drawLeaks(tr);
-    this.drawOrgan(ui, t, tr, reduced);
+    this.drawOrgan(ui, tr, reduced);
+  }
+
+  /**
+   * Плашка HP и числа выбранного врага (D325) в px окна `[x, y, w, h]` — их не закрывает карточка врага.
+   */
+  selectedLabels(): readonly (readonly [number, number, number, number])[] {
+    const l = this.selected.last;
+    if (l === null) return [];
+    return l.plate === null ? l.boxes : [l.plate, ...l.boxes];
   }
 
   /** Группы носителей выбранной угрозы — все с её геномом (D289, D306) — или `null`, если угроза не выбрана. */
@@ -1580,70 +1679,43 @@ export class StainWorld {
     }
   }
 
-  /** Орган: состояние по HP (D286), пульс, очаги со стороны входов и дуга прорыва (D290). */
-  private drawOrgan(ui: WorldUi, t: number, tr: number, reduced: boolean): void {
+  /**
+   * Орган F (D325) по настоящему HP ядра: уровень — порогами игры (`organState`, D286), уничтоженный — при
+   * HP ровно 0. Урон долей — от прорывов с последнего полного HP по стороне входа; реакция — вдавливание
+   * капсулы у участка контакта и тёмный серп (яркий — не чаще 2 Гц на сторону, D290). Канвы
+   * перерисовываются только при смене уровня, урона долей, оседания и плотности; жизнь и вдавливание —
+   * поза сетки, в «меньше движения» и у уничтоженного жизни нет.
+   */
+  private drawOrgan(ui: WorldUi, tr: number, reduced: boolean): void {
     const { pal, thresholds } = this.d;
     const living = pal.living;
     if (living === undefined) return;
-    const st: OrganState = organState(
-      ui.hpPermille,
-      thresholds.damagedBelowPermille,
-      thresholds.criticalAtOrBelowPermille,
-    );
-    const key = `${st}:${this.K}`;
-    if (key !== this.organKey) {
-      this.organKey = key;
-      this.organSprite.texture = this.tex(`organ:${st}`, () => organ(pal, st, this.K));
+    const f = this.organ.frame(ui.coreHp, this.coreHpStart, thresholds, tr, reduced, this.K);
+    const { st } = f;
+    for (const s of f.sickles) drawSickle(this.organTop, this.organAt, s.a, s.k, st.level, st.lobes, living, st.fall);
+    if (f.key !== this.organKey) {
+      this.organKey = f.key;
+      paintOrganF(this.organCv, pal, this.K, f.paint);
+      paintVestibuleF(this.vestCv, pal, this.K, f.paint);
+      this.organTex = uploadCanvas(this.organTex, this.organCv, this.K);
+      this.vestTex = uploadCanvas(this.vestTex, this.vestCv, this.K);
+      this.organMesh.texture = this.organTex;
+      this.vestMesh.texture = this.vestTex;
+      // обе канвы одного размера и с центром органа в середине: сетка общая
+      this.organRig.setRest(f.paint, this.organCv.width / (2 * this.K));
+      this.organGeom.getBuffer('aUV').update();
+      this.organGeom.getBuffer('aPosition').update();
+      this.organPaints++;
     }
-    const pulseA = reduced ? 0 : st === 'healthy' ? 0.03 : st === 'damaged' ? 0.02 : 0.01;
-    const pulseF = st === 'critical' ? 0.6 : 0.9;
-    this.organSprite.scale.set(1 + pulseA * Math.sin(TAU * pulseF * t));
-    const O = living.organ;
-    const OT = this.organTop;
-    const C = this.organAt;
-    // Очаги — урон, который орган несёт СЕЙЧАС: восстановленное между волнами HP (`coreHpRestore`)
-    // убирает их, иначе «здоровый» орган носил бы очаги всего забега (D286: ровная паренхима).
-    const missing = Math.max(0, this.coreHpStart - Math.trunc((this.coreHpStart * ui.hpPermille) / 1000));
-    if (missing === 0) this.foci.clear();
-    let total = 0;
-    for (const b of this.foci.values()) total += b.dmg;
-    const carried = total > missing ? missing / total : 1;
-    const buckets = [...this.foci.values()]
-      .map((b) => ({ a: b.sa / b.n, dmg: b.dmg * carried }))
-      .sort((p, q) => p.a - q.a);
-    for (const b of buckets) {
-      const f = Math.min(1, b.dmg / this.coreHpStart / 0.3);
-      const la = b.a + (Math.sin(b.a) < 0 ? 1 : -1) * ((55 * Math.PI) / 180);
-      const x0 = C.x + Math.cos(la) * 22;
-      const y0 = C.y + Math.sin(la) * 22;
-      const R = 4 + 6 * f;
-      const pts: number[] = [];
-      for (let q = 0; q < 9; q++) {
-        const bb = la + (q / 9) * TAU;
-        const rr = R * (q % 2 ? 0.62 : 1) * (0.85 + (0.3 * ((q * 7) % 5)) / 4);
-        pts.push(x0 + Math.cos(bb) * rr, y0 + Math.sin(bb) * rr);
-      }
-      OT.poly(pts)
-        .fill({ color: O.damage, alpha: 0.5 + 0.3 * f })
-        .stroke({ width: 1.4, color: O.inflamed, alpha: 0.9 });
-    }
-    for (let i = this.breaches.length - 1; i >= 0; i--) {
-      const b = this.breaches[i];
-      const since = tr - b.t0;
-      if (since > 0.5) {
-        this.breaches.splice(i, 1);
-        continue;
-      }
-      const k = since / 0.5;
-      const R = reduced ? 37 : 34 + 7 * k;
-      const al = reduced ? 0.85 : 0.95 * (1 - k);
-      OT.moveTo(C.x + Math.cos(b.a - 0.55) * R, C.y + Math.sin(b.a - 0.55) * R)
-        .arc(C.x, C.y, R, b.a - 0.55, b.a + 0.55)
-        .stroke({ width: 6, color: living.effect.breachDark, alpha: al * 0.8, cap: 'round' });
-      OT.moveTo(C.x + Math.cos(b.a - 0.55) * R, C.y + Math.sin(b.a - 0.55) * R)
-        .arc(C.x, C.y, R, b.a - 0.55, b.a + 0.55)
-        .stroke({ width: 3.2, color: living.effect.breach, alpha: al, cap: 'round' });
-    }
+    if (this.organRig.pose(st)) this.organGeom.getBuffer('aPosition').update();
+    this.organLog = {
+      level: st.level,
+      hp: Math.max(0, ui.coreHp),
+      lobes: st.lobes,
+      hits: st.hits.length,
+      bright: f.sickles.length,
+      fall: st.fall,
+    };
   }
 
   /** Главный коридор: клетки кратчайшего пути от каждого входа до ядра. */
@@ -1905,4 +1977,22 @@ function driftMap(seed: number): HTMLCanvasElement {
   }
   ctx.putImageData(img, 0, 0);
   return cv;
+}
+
+/**
+ * Текстура канвы, которую рисуют заново: источник один на размер канвы, перерисовка — `update()`.
+ * Сравнивается ширина в ПИКСЕЛЯХ: `source.width` Pixi 8 — логическая (пиксели ÷ разрешение), и
+ * сравнение с ней пересоздавало бы текстуру на каждой перерисовке.
+ *
+ * @param tex прежняя текстура или `null`
+ * @param cv канва
+ * @param res разрешение канвы
+ */
+function uploadCanvas(tex: Texture | null, cv: HTMLCanvasElement, res: number): Texture {
+  if (tex !== null && tex.source.pixelWidth === cv.width && tex.source.pixelHeight === cv.height) {
+    tex.source.update();
+    return tex;
+  }
+  tex?.destroy(true);
+  return new Texture({ source: new CanvasSource({ resource: cv, resolution: res }) });
 }

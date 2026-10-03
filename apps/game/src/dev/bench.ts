@@ -223,6 +223,7 @@ async function main(): Promise<void> {
     placing: null,
     cards: [],
     hpPermille: 1000,
+    coreHp: content.tuning.run.coreHp,
   };
   const world = new StainWorld({
     app,

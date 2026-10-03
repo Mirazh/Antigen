@@ -56,6 +56,11 @@ export interface HudDeps {
   toastRoot: HTMLElement;
   /** «Готов» — единственный выход из фазы строительства (§4.2). */
   onReady(): void;
+  /**
+   * Плашка HP и числа выбранного врага на поле (D325), прямоугольники в px окна `[x, y, w, h]`:
+   * карточка врага их не закрывает. Без мира поля — пусто.
+   */
+  fieldLabels?(): readonly (readonly [number, number, number, number])[];
 }
 
 /** Поднятый HUD. */
@@ -502,17 +507,31 @@ function placeCreatureCard(card: HTMLDivElement | null, s: Readonly<UiState>, de
   const gap = 22 * F.s;
   const dy = 16 * F.s;
   const m = 16 * F.s;
+  // Плашка HP и числа выбранного (D325) стоят под телом и над ним: нижние места карточки встают под
+  // подписи, верхние — над ними, иначе карточка и подписи делили бы одну полосу у тела.
+  const labels = deps.fieldLabels?.() ?? [];
+  let below = py + dy;
+  let above = py - dy;
+  for (const [bx, by, bw, bh] of labels) {
+    if (bx > px + gap + w || bx + bw < px - gap - w) continue;
+    if (by >= py) below = Math.max(below, by + bh + 4);
+    else above = Math.min(above, by - 4);
+  }
   const spots = [
-    [px + gap, py + dy],
-    [px - w - gap, py + dy],
-    [px + gap, py - h - dy],
-    [px - w - gap, py - h - dy],
+    [px + gap, below],
+    [px - w - gap, below],
+    [px + gap, above - h],
+    [px - w - gap, above - h],
   ].map(([x, y]) => {
     const cx = Math.max(F.x + 4, Math.min(x, F.x + F.w - w - 4));
     const cy = Math.max(F.y + 4, Math.min(y, F.y + F.h - h - 4));
     // Клетки сосуда под карточкой — по одной, башни и ядро — дороже: их закрывать нельзя (v2-34).
     let cost = coverCost(cx, cy, w, h, F, biome, deps.layout);
     if (px > cx - m && px < cx + w + m && py > cy - m && py < cy + h + m) cost += 100;
+    // плашку HP и числа выбранного (D325) карточка не закрывает: это тот же выбор, что и она
+    for (const [bx, by, bw, bh] of labels) {
+      if (bx < cx + w && bx + bw > cx && by < cy + h && by + bh > cy) cost += 100;
+    }
     for (const o of registry.live()) {
       if (o.id === c.id || !o.placed) continue;
       const ox = F.x + o.px * F.s;

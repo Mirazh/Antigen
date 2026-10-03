@@ -42,7 +42,7 @@ import type { Playback } from '../render/playback';
  * Читать срез обязательно СИНХРОННО: буфер приходит видом на чужую память и уезжает обратно
  * сообщением `eventsReturn` сразу после обработчика (D266, D118).
  */
-export type JournalWatcher = (events: Int32Array, count: number) => void;
+export type JournalWatcher = (events: Int32Array, count: number, facts: Int32Array) => void;
 import { applyEvents, beginStep, interpolate } from '../render/playback';
 import type { CoreClient } from '../worker/client';
 
@@ -155,9 +155,9 @@ class ClientWaveLoop implements WaveLoop {
     // `CoreClient.onEvents` держит ровно одного подписчика, а заводить второго значило бы решать,
     // кто из двух опоздает к отсоединению буфера. Порядок: сперва представление, потом наблюдатель
     // — у представления есть право на кадр, у наблюдателя только на число.
-    client.onEvents((events, count) => {
+    client.onEvents((events, count, facts) => {
       applyEvents(this.pb, events, count);
-      watch?.(events, count);
+      watch?.(events, count, facts);
     });
     client.startWave(layout, spec, seed, coreHp);
     this.result = client.finish().then((wave) => ({

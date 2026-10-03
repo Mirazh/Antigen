@@ -180,7 +180,7 @@ class FakeClient implements FakeCoreClient {
     if (pending === null) throw new Error('FakeCoreClient.settleWave: волна не начата');
     // Журнал подставная волна не везёт: его читает `Playback` (T-0.5.4), а забег — нет. Обработчик
     // всё равно зовётся, чтобы потеря `onEvents` у автомата была видна, если она однажды случится.
-    this.eventsCb?.(result.events, 0);
+    this.eventsCb?.(result.events, 0, new Int32Array(0));
     pending.resolve(result);
   }
 }

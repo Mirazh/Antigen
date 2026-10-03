@@ -174,6 +174,8 @@ function transferRows(): Record<MsgType, TransferRow> {
   const fitnessValues = new Int32Array(population.size);
   const telemetry = new Int32Array(population.size);
   const events = new Int32Array(EVENT_STRIDE);
+  // факты HP шага (D325): шесть слов на запись, свой буфер переноса
+  const facts = new Int32Array(6);
 
   const state = startWave(testContent, testLayout(), testWaveSpec(), SEED);
   stepWave(state, [], 1);
@@ -209,12 +211,12 @@ function transferRows(): Record<MsgType, TransferRow> {
     },
     startWave: { msg: { type: 'startWave', layout, waveSpec, seed: SEED }, buffers: [] },
     stepWave: { msg: { type: 'stepWave', ticks: 1, actions: [] }, buffers: [] },
-    events: { msg: { type: 'events', events, count: 1 }, buffers: [events.buffer] },
+    events: { msg: { type: 'events', events, count: 1, facts }, buffers: [events.buffer, facts.buffer] },
     eventsReturn: { msg: { type: 'eventsReturn', events }, buffers: [events.buffer] },
     simulate: { msg: { type: 'simulate', layout, waveSpec, seed: SEED, actions: [] }, buffers: [] },
     waveResult: {
-      msg: { type: 'waveResult', result },
-      buffers: [result.deathHeat.buffer, result.leakHeat.buffer, result.events.buffer],
+      msg: { type: 'waveResult', result, facts },
+      buffers: [result.deathHeat.buffer, result.leakHeat.buffer, result.events.buffer, facts.buffer],
     },
     lab: { msg: { type: 'lab', generations: 1, layout }, buffers: [] },
     abort: { msg: { type: 'abort' }, buffers: [] },
@@ -308,7 +310,7 @@ const REQUIRED_FIELDS: { [T in MsgType]: { readonly [K in RequiredKey<MsgOf<T>>]
   },
   startWave: { type: true, layout: true, waveSpec: true, seed: true },
   stepWave: { type: true, ticks: true, actions: true },
-  events: { type: true, events: true, count: true },
+  events: { type: true, events: true, count: true, facts: true },
   eventsReturn: { type: true, events: true },
   simulate: { type: true, layout: true, waveSpec: true, seed: true, actions: true },
   // Колонка «Поля» называет здесь тип, а не имя: итог волны лежит одним полем `result`, потому что
@@ -354,7 +356,8 @@ const OPTIONAL_FIELDS: { [T in MsgType]: OptionalFieldsOf<T> } = {
   events: {},
   eventsReturn: {},
   simulate: {},
-  waveResult: {},
+  // D325: факты HP шага несёт только боевая волна; итог `simulate` (реплеи, лаборатория) — без них.
+  waveResult: { facts: true },
   lab: {},
   abort: {},
   error: {},
@@ -621,7 +624,7 @@ describe('T-0.6.1 · протокол Worker и владение буферам�
     }
   });
 
-  it('Необязательным объявлено ровно одно поле таблицы, и поля stats обязательны все', () => {
+  it('Необязательных полей в таблице ровно два — coreHp и facts итога волны, — и поля stats обязательны все', () => {
     const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
     const rows = transferRows();
 
@@ -629,14 +632,16 @@ describe('T-0.6.1 · протокол Worker и владение буферам�
     // проскочит мимо проверки обязательности.
     expect(Object.keys(OPTIONAL_FIELDS).sort(byName)).toEqual(Object.keys(rows).sort(byName));
 
-    // Необязательное поле в таблице §17.7 ровно одно, и это `coreHp` (D260). Проверяется и то, что
-    // оно есть, и то, что больше таких нет: второе необязательное поле — это поле, которое кто-то
-    // сделал таковым, не тронув ни одного документа.
+    // Необязательных полей в таблице §17.7 ровно два: `coreHp` (D260) и факты HP у итога волны
+    // (D325 — у итога `simulate` их нет). Проверяется и то, что они есть, и то, что других нет:
+    // третье необязательное поле — это поле, которое кто-то сделал таковым, не тронув ни одного
+    // документа.
     const withOptional = Object.keys(OPTIONAL_FIELDS)
       .filter((type) => Object.keys(OPTIONAL_FIELDS[type as MsgType]).length > 0)
       .sort(byName);
-    expect(withOptional).toEqual(['startWave']);
+    expect(withOptional).toEqual(['startWave', 'waveResult']);
     expect(Object.keys(OPTIONAL_FIELDS.startWave)).toEqual(['coreHp']);
+    expect(Object.keys(OPTIONAL_FIELDS.waveResult)).toEqual(['facts']);
 
     // Вложенный объект: §17.7 объявляет `stats` четырьмя полями, и все четыре обязательны.
     expect(Object.keys(STATS_REQUIRED).sort(byName)).toEqual(['H', 'H_pheno', 'msPerRun', 'simsPerSec']);

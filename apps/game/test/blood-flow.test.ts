@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { OrganSpec, Stream } from '../src/render/preparat/blood-flow';
 import { ALPHA, FLOW_B, OUT, V0, bloodPaths, buildSet, buildStream, place } from '../src/render/preparat/blood-flow';
+import { CONTACT_OFF, VEST_HALF, VEST_X0, organOpaqueR } from '../src/render/preparat/organ-art';
 import { organCenter, spawnEdge, tissueFields } from '../src/render/preparat/tissue';
 
 const content = loadContent({
@@ -33,8 +34,10 @@ const content = loadContent({
 const biome = content.biomes['biome:bloodstream'];
 const inp = { width: biome.width, height: biome.height, cells: biome.cells, core: biome.core, spawns: biome.spawns };
 const CELL = 32;
-/** Диск органа и ворота — как у рисунка органа и ткани игры (`world.ts`). */
-const organ: OrganSpec = { ...organCenter(inp), R: 31, gateHalf: 20 };
+/** Орган F — как у мира (`world.ts`, `organSpec`): ряды контакта и непрозрачная капсула в покое. */
+const organ: OrganSpec = { ...organCenter(inp), gateOff: CONTACT_OFF, radius: organOpaqueR };
+/** Непрозрачный радиус органа в направлении точки, px. */
+const opaqueAt = (x: number, y: number): number => organ.radius(Math.atan2(y - organ.y, x - organ.x));
 
 /** Потоки и набор частиц — так же, как их собирает мир. */
 function flow(far: number): { streams: Stream[]; set: ReturnType<typeof buildSet> } {
@@ -73,16 +76,18 @@ describe('кровоток «Препарата», вариант Б', () => {
   const DT = 1 / 60;
   const FRAMES = 60 * 40;
 
-  it('пути биома: два входа, изгибы скруглены, конец — под органом по оси своих ворот', () => {
+  it('пути биома: два входа, изгибы скруглены, конец — под органом по оси своего ряда контакта', () => {
     expect(streams.length).toBe(2);
     for (const S of streams) {
       expect(S.pieces.filter((p) => p.kind === 'arc').length, 'дуг на пути').toBeGreaterThanOrEqual(2);
       const g = S.gate;
       const endX = g.x0 + g.ux * g.len;
       const endY = g.y0 + g.uy * g.len;
-      expect(Math.hypot(endX - organ.x, endY - organ.y), 'конец оси под диском органа').toBeLessThan(organ.R - 10);
-      // оси ворот двух потоков разведены: ±0,4 полуширины ворот
-      expect(Math.abs(Math.abs(g.y0 - organ.y) - 0.4 * organ.gateHalf)).toBeLessThan(1e-6);
+      expect(Math.hypot(endX - organ.x, endY - organ.y), 'конец оси под телом органа').toBeLessThan(
+        opaqueAt(endX, endY) - 6,
+      );
+      // два потока входят своими рядами ядра: ±16 px от оси органа (участки контакта F)
+      expect(Math.abs(Math.abs(g.y0 - organ.y) - CONTACT_OFF)).toBeLessThan(1e-6);
     }
   });
 
@@ -137,7 +142,8 @@ describe('кровоток «Препарата», вариант Б', () => {
         if (a < ALPHA - 1e-9 && a > 0.003) {
           fades++;
           const [rx, ry] = axes(set.pl[k] === 1, cur[j + 3], cur[j + 4]);
-          if (Math.hypot(cur[j] - organ.x, cur[j + 1] - organ.y) + Math.max(rx, ry) > organ.R - 1) fadeOutside++;
+          if (Math.hypot(cur[j] - organ.x, cur[j + 1] - organ.y) + Math.max(rx, ry) > opaqueAt(cur[j], cur[j + 1]) - 1)
+            fadeOutside++;
         }
       }
       prev.set(cur);
@@ -160,6 +166,8 @@ describe('кровоток «Препарата», вариант Б', () => {
     const cur = new Float64Array(set.n * OUT);
     let worst = Infinity;
     let checked = 0;
+    let worstVest = Infinity;
+    let vestChecked = 0;
     for (let f = 0; f < FRAMES; f += 3) {
       place(set, streams, FLOW_B, { D: f * DT, Dspin: f * DT }, cur);
       for (let k = 0; k < set.n; k++) {
@@ -167,9 +175,19 @@ describe('кровоток «Препарата», вариант Б', () => {
         const x = cur[j];
         const y = cur[j + 1];
         if (cur[j + 5] < 0.5 || x < 2 || y < 2 || x > F.W - 2 || y > F.H - 2) continue;
-        // под органом и в воротах частица уходит под рисунок органа — там не стенка
-        if (Math.hypot(x - organ.x, y - organ.y) < organ.R + 6) continue;
         const [rx, ry, tilt] = axes(set.pl[k] === 1, cur[j + 3], cur[j + 4]);
+        // под органом частица уходит под его тело — там не стенка
+        if (Math.hypot(x - organ.x, y - organ.y) < opaqueAt(x, y) + 2) continue;
+        // в преддверии F просвет рисует сам орган — слоем под кровью (±VEST_HALF от оси, от западного
+        // края блока ядра до грани): частица целиком внутри его высоты с запасом
+        if (x - organ.x >= VEST_X0 && x <= organ.x) {
+          vestChecked++;
+          worstVest = Math.min(worstVest, VEST_HALF - (Math.abs(y - organ.y) + Math.max(rx, ry)));
+          continue;
+        }
+        // точка края в преддверии — тоже в просвете: запас до верхнего и нижнего края преддверия
+        const inVest = (ex: number, ey: number): number =>
+          ex - organ.x >= VEST_X0 && ex <= organ.x ? VEST_HALF - Math.abs(ey - organ.y) : -Infinity;
         const rot = cur[j + 2] + tilt;
         for (let q = 0; q < 16; q++) {
           const t = (q / 16) * Math.PI * 2;
@@ -177,15 +195,19 @@ describe('кровоток «Препарата», вариант Б', () => {
           const ey = Math.sin(t) * ry;
           const px = x + ex * Math.cos(rot) - ey * Math.sin(rot);
           const py = y + ex * Math.sin(rot) + ey * Math.cos(rot);
-          worst = Math.min(worst, -at(px, py));
+          worst = Math.min(worst, Math.max(-at(px, py), inVest(px, py)));
         }
         checked++;
       }
     }
     expect(checked).toBeGreaterThan(10_000);
+    expect(vestChecked, 'частицы проходили преддверие').toBeGreaterThan(100);
+    expect(worstVest, 'наименьший запас края частицы до края преддверия, px').toBeGreaterThan(2);
     // знаковое расстояние внутри просвета отрицательно: запас края частицы до стенки, px
     expect(worst, 'наименьший запас края частицы до границы просвета, px').toBeGreaterThan(0.5);
-  });
+    // один прогон — около 3 с (поле ткани, тысячи частиц в каждом кадре); под нагрузкой полного набора
+    // тестов и браузера рядом он переходил 5 с по умолчанию
+  }, 30_000);
 
   it('случайных перекрытий мало: расталкивание при обгоне держит долю перекрытых частиц', () => {
     const cur = new Float64Array(set.n * OUT);

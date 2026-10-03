@@ -60,7 +60,7 @@ test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
  * @param page страница
  * @param extra добавка к адресу
  * @param speed скорость волны
- * @param towers ставить ли три башни: без них враги доходят до ядра и идут дольше
+ * @param towers ставить ли башни: без них враги доходят до ядра и идут дольше
  */
 async function startWave(page: Page, extra = '', speed = 1, towers = true): Promise<void> {
   await page.goto(`/?seed=${SEED}&frames=manual${extra}`);
@@ -74,9 +74,10 @@ async function startWave(page: Page, extra = '', speed = 1, towers = true): Prom
   await page.evaluate((build) => {
     const run = (globalThis as HookGlobal).__antigen?.run;
     if (build) {
+      // Две башни — 220 АТФ из стартовых 300: хук держит бюджет панели (D253), и третья (комплемент,
+      // 140) в долг не встала бы. Вспышки и попадания проверок дают макрофаг и нейтрофил.
       run?.build({ type: 'build', tower: 'tower:macrophage', cell: 1 * 24 + 4 });
       run?.build({ type: 'build', tower: 'tower:neutrophil', cell: 12 * 24 + 8 });
-      run?.build({ type: 'build', tower: 'tower:complement', cell: 3 * 24 + 8 });
     }
     void run?.ready();
   }, towers);
