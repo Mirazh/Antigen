@@ -3,7 +3,8 @@
  * снимет шаг «назад» — правая кнопка мыши по полю (D293).
  *
  * Выбранное лежит стеком в порядке включения: враг, башня (магазин, «Показать», клик по башне),
- * подробности карты, «Найти», слой путей, справка «Где строить». Шаг «назад» снимает последнее. Какие
+ * подробности карты, «Найти», слой путей, справка «Где строить». Шаг «назад» снимает последнее, клик
+ * по пустому месту поля — всё, кроме слоёв (D327). Какие
  * подробности видны в нижней зоне панели — решает тот же стек: последнее открытое из подробностей
  * карты и башни.
  *
@@ -189,6 +190,26 @@ export function toggleBuild(s: Sel): Partial<UiState> {
  */
 export function closeDetail(s: Sel): Partial<UiState> {
   return detailTop(s) === 'tower' ? selectTower(s, null) : { detail: null, stack: drop(s.stack, 'detail') };
+}
+
+/**
+ * Клик по пустому месту поля (D327): снять всё выбранное — врага, башню (обводку, дальность и её
+ * сведения), подробности карты и «Найти». Слои «Кратчайшие пути» и «Где строить» остаются: это
+ * переключатели, а не выбор.
+ *
+ * @param s снимок
+ * @returns правка или `null` — снимать нечего
+ */
+export function clearFocus(s: Sel): Partial<UiState> | null {
+  if (s.creature === null && s.selectedTower === null && s.detail === null && s.find === null) return null;
+  return {
+    creature: null,
+    selectedTower: null,
+    detail: null,
+    find: null,
+    refusal: null,
+    stack: s.stack.filter((k) => k === 'routes' || k === 'build'),
+  };
 }
 
 /**

@@ -6,7 +6,8 @@
  * за время щелчка уходит на треть клетки, и берётся ближайший к отрезку «где был 0,18 с назад → где
  * сейчас». Враг — всегда первым: ни справка «Где строить», ни размещение не перехватывают клик по
  * нему. Дальше по порядку: размещение башни (постройка через `dispatch`), клик по башне (её
- * подробности), справка по клетке, снятие выбора.
+ * подробности), справка по клетке. Клик по пустому месту снимает всё выбранное — врага, башню,
+ * подробности карты, «Найти»; слои остаются (D327).
  *
  * **Клавиши.** Пробел и Esc — пауза всегда, и на кнопке в фокусе тоже: кнопку Пробел не нажимает
  * (D293, D294). Enter — кнопка в фокусе, без неё в строительстве — «Готов». F — скорость по кругу
@@ -34,7 +35,7 @@ import type { Store, UiState } from '../state/store';
 import { shopTowers } from './build-panel';
 import type { MountedHud } from './hud';
 import { placingTower, rememberPoint, unwindSelection } from './hud';
-import { selectCreature, selectTower, showTower, toggleBuild, toggleRoutes } from './selection';
+import { clearFocus, selectCreature, selectTower, showTower, toggleBuild, toggleRoutes } from './selection';
 
 /** Поправка выбора на движение врага: человек жмёт туда, где видел его мгновение назад (v3-5), с. */
 export const PICK_LEAD_S = 0.18;
@@ -178,7 +179,8 @@ export function attachInput(deps: InputDeps): AttachedInput {
       note(outsideNote(biome, out.x, out.y), p);
       return;
     }
-    if (s.creature !== null) store.set(selectCreature(s, null));
+    const clear = clearFocus(s);
+    if (clear !== null) store.set(clear);
   };
 
   const onDown = (e: FederatedPointerEvent): void => {
@@ -219,7 +221,9 @@ export function attachInput(deps: InputDeps): AttachedInput {
       note(cellNote(deps, cell), p);
       return;
     }
-    if (s.creature !== null) store.set(selectCreature(s, null));
+    // Пустое место — снять всё выбранное, кроме слоёв (D327)
+    const clear = clearFocus(s);
+    if (clear !== null) store.set(clear);
   };
 
   // Наведение: клетка под курсором — призраку и справке; враг под курсором дольше 300 мс — карточке.
