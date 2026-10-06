@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Антиген · лаборатория сложности</title>
+  </head>
+  <!--
+    «Лаборатория сложности» (docs/research/difficulty-review.md, 7.3): профили сложности — накладки на
+    tuning.json в пределах канона — и мониторинг автономных забегов бота dense на раннере sim-cli.
+
+    Страница существует ТОЛЬКО на сервере разработки: её нет в build.rollupOptions.input
+    (vite.config.ts), поэтому в dist и в сборку плейтеста она не попадает. Решение про доставку
+    записано в docs/agents/difficulty-lab-log.md.
+  -->
+  <body data-antigen-page="difficulty">
+    <div id="lab"></div>
+    <script type="module" src="/src/dev/difficulty/main.tsx"></script>
+  </body>
+</html>
