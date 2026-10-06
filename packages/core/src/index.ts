@@ -154,7 +154,7 @@ export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneou
 // сигнатур не трогает. `evolve` получает `content` и `GenomeLimits` вместо номера волны (D202) —
 // разбор при самой функции. `generationLimits` — вся арифметика волны D202 одним именем.
 export type { DiversityState } from './evolve/diversity';
-export { emptyDiversity } from './evolve/diversity';
+export { emptyDiversity, entropyPermille } from './evolve/diversity';
 export { select } from './evolve/select';
 export { evolve } from './evolve/evolve';
 // `stepGenerationIter` и его пара «сделано / всего» — T-0.6.3 (D265): генераторная форма нужна
@@ -176,6 +176,23 @@ export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave
 // разошёлся бы с первым молча.
 export { waveIncome, waveIncomeParts } from './economy';
 export type { WaveIncomeParts } from './economy';
+
+// Вход конвейера забега — общий для автомата забега `apps/game` и раннера ботов `sim-cli` (T-0.8.4):
+// две копии сборки разошлись бы молча, и автономные забеги мерили бы не ту игру.
+export {
+  COMPOSE_STREAM,
+  EVO_STREAM,
+  SIM_STREAM,
+  battleSeed,
+  evalBudgetOf,
+  evolutionStream,
+  fallbackWaveSpec,
+  firstWaveSpec,
+  lockedGenes,
+  runArsenal,
+  runBudget,
+  startPopulation,
+} from './run/inputs';
 
 // explain — T-0.4.4, последний шаг дня 4. Наружу уходят два имени: сама функция и `Arsenal`, без
 // которого её не вызвать (D114). Третье имя контракта карточки — `MutationCard` — стоит в бочке с
@@ -289,7 +306,16 @@ export { packFitness, packTelemetry, unpackFitness, unpackTelemetry } from './wo
 
 // flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
 // полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит
-// вместе с зонами после раннего доступа (D24).
+// вместе с зонами после раннего доступа (D24). `buildBaseField` — то же базовое поле с направлениями:
+// по ним бот `dense` идёт кратчайшим маршрутом D329, не заводя своей копии цен клеток.
 export type { ClassParams, FlowField } from './flowfield/flowfield';
-export { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from './flowfield/flowfield';
+export {
+  INF,
+  buildBaseField,
+  buildDistBase,
+  buildFlowField,
+  costK,
+  expectedDamage,
+  passableFor,
+} from './flowfield/flowfield';
 export { IntMinHeap } from './flowfield/heap';

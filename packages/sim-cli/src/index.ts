@@ -21,9 +21,10 @@
  * завершаться ненулевым кодом (D194), иначе «команда отработала» подменяет собой критерий дня.
  */
 
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-import type { ContentIndex } from '@antigen/core';
+import type { ContentIndex, DifficultyId } from '@antigen/core';
 
 import type { BaselineVerdict } from './batch/bench';
 import {
@@ -39,6 +40,10 @@ import {
   renderBench,
   writeReport,
 } from './batch/bench';
+import { denseBot } from './bots/dense';
+import { runBots } from './bots/index';
+import type { GitState, RunsReport } from './bots/report';
+import { buildRunsReport, seedHex } from './bots/report';
 import { loadContentFromDisk } from './content';
 
 /** Куда команда пишет. Отдельным типом, чтобы вывод можно было проверить тестом, а не глазами. */
@@ -55,6 +60,8 @@ export interface CliDeps {
   /** Календарь: имя файла отчёта и поле `at`. */
   at: () => Date;
   content: () => ContentIndex;
+  /** Коммит и чистота рабочего дерева — шапка отчёта `bots`; `null` — git недоступен. */
+  git: () => GitState | null;
 }
 
 /** Разобранное значение флага. */
@@ -128,7 +135,7 @@ const benchCommand: Command = {
     }
 
     const report = buildReport(content, result, at, enforced, baseline);
-    const out = stringFlag(flags, 'out') ?? defaultReportPath(at);
+    const out = stringFlag(flags, 'out') ?? defaultReportPath('bench', at);
     writeReport(out, report);
 
     for (const line of renderBench(result, report)) deps.io.out(line);
@@ -166,6 +173,122 @@ const benchCommand: Command = {
   },
 };
 
+/** Боты фазы 0: только `dense` (T-0.8.5). Бота `static` не существует ни на одном дне. */
+const BOTS = { dense: denseBot } as const;
+
+/** Сложности §12.3 — те же три ключа, что у ветки `difficulty` ручек; умолчания нет (D213). */
+const DIFFICULTIES: readonly DifficultyId[] = ['carrier', 'outbreak', 'pandemic'];
+
+/**
+ * Мастер-сид выборки по умолчанию: тот же, что у замеров ревью сложности
+ * (`docs/research/difficulty-review.md`), чтобы выборка без `--seed` была одной и той же у всех.
+ */
+export const BOTS_DEFAULT_SEED = 0x3a7f19c2;
+
+/** Забегов в выборке по умолчанию — выборка критерия дня (D133: медиана по 100 прогонам). */
+export const BOTS_DEFAULT_RUNS = 100;
+
+/** Флаги `bots` (T-0.8.6): имена — словарь дня 2 (`--runs`, `--seed`, `--out`) и три своих. */
+const BOTS_FLAGS: Readonly<Record<string, FlagSpec>> = {
+  bot: { kind: 'string', help: 'бот-строитель: dense — единственный в фазе 0' },
+  difficulty: { kind: 'string', help: 'сложность: carrier, outbreak или pandemic — обязательна (D213)' },
+  runs: { kind: 'number', help: `забегов в выборке (по умолчанию ${BOTS_DEFAULT_RUNS}, D133)` },
+  waves: { kind: 'number', help: 'волн в забеге (по умолчанию run.waves)' },
+  seed: { kind: 'number', help: 'мастер-сид выборки, десятичное или 0x-hex (по умолчанию 0x3a7f19c2)' },
+  out: { kind: 'string', help: 'куда положить отчёт (по умолчанию reports/bots-<дата>.json)' },
+};
+
+const botsCommand: Command = {
+  help: 'выборка автономных забегов бота: медиана утечки последней волны и погибшие забеги (D133, D196)',
+  flags: BOTS_FLAGS,
+  run(flags, deps): number {
+    const botName = stringFlag(flags, 'bot');
+    if (botName === undefined || !Object.prototype.hasOwnProperty.call(BOTS, botName)) {
+      throw new Error(`--bot ждёт один из: ${Object.keys(BOTS).join(', ')}`);
+    }
+    const difficulty = stringFlag(flags, 'difficulty') as DifficultyId | undefined;
+    if (difficulty === undefined || !DIFFICULTIES.includes(difficulty)) {
+      throw new Error(`--difficulty ждёт один из: ${DIFFICULTIES.join(', ')} — умолчания у сложности нет (D213)`);
+    }
+    const content = deps.content();
+    const biomes = Object.keys(content.biomes);
+    if (biomes.length !== 1) {
+      // Флага `--biome` в форме команды нет: в фазе 0 биом один. Второй биом — повод завести флаг, а не
+      // выбирать за пользователя первый по алфавиту.
+      throw new Error(`в контенте ${biomes.length} биомов, а команда фазы 0 знает один — нужен флаг --biome`);
+    }
+    const biome = biomes[0];
+    const waves = numberFlag(flags, 'waves') ?? content.tuning.run.waves;
+    const runs = numberFlag(flags, 'runs') ?? BOTS_DEFAULT_RUNS;
+    // `| 0` — к Int32, как сид забега игры: hex из восьми цифр даёт до 2³²−1.
+    const masterSeed = (numberFlag(flags, 'seed') ?? BOTS_DEFAULT_SEED) | 0;
+
+    const started = deps.now();
+    const results = runBots(content, {
+      seed: masterSeed,
+      difficulty,
+      biome,
+      waves,
+      runs,
+      builder: BOTS[botName as keyof typeof BOTS](),
+      onRun: (index, run) => {
+        const fate = run.defeatWave < 0 ? 'ядро выстояло' : `ядро уничтожено на волне ${run.defeatWave}`;
+        deps.io.err(`  забег ${index + 1}/${runs} · сид ${seedHex(run.seed)} · ${fate}`);
+      },
+    });
+    const msTotal = deps.now() - started;
+
+    const at = deps.at();
+    const report = buildRunsReport(content, results, {
+      at,
+      git: deps.git(),
+      conditions: {
+        bot: botName,
+        difficulty,
+        biome,
+        waves,
+        runs,
+        masterSeed: seedHex(masterSeed),
+        leakTargetPermille: content.tuning.difficulty[difficulty].leakTargetPermille,
+        profile: null,
+      },
+      timing: { msTotal: Math.round(msTotal), msPerRun: Math.round(msTotal / runs) },
+    });
+    const out = stringFlag(flags, 'out') ?? defaultReportPath('bots', at);
+    writeReport(out, report, 0);
+
+    for (const line of renderBots(report)) deps.io.out(line);
+    deps.io.out(`  отчёт              ${out}`);
+    return 0;
+  },
+};
+
+/**
+ * Сводка выборки в stdout: медиана утечки последней волны и её разница с целью, а рядом — две
+ * величины D196: сколько забегов погибло и на каких волнах.
+ */
+function renderBots(report: RunsReport): string[] {
+  const { conditions: c, summary: s } = report;
+  const sign = s.deltaPermille > 0 ? '+' : '';
+  // Волны гибели — гистограммой «волна ×число»: у сотни забегов список подряд не читается.
+  const byWave = new Map<number, number>();
+  for (const wave of s.defeatWaves) byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
+  const defeats =
+    byWave.size === 0
+      ? 'нет'
+      : [...byWave.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([wave, count]) => `${wave} ×${count}`)
+          .join(', ');
+  return [
+    `bots ${c.bot} · ${c.difficulty} · забегов: ${c.runs}, волн: ${c.waves} · сид ${c.masterSeed} · контент ${report.contentHash}`,
+    `  leak_permille[${s.leakWave}]  медиана ${s.medianLeakPermille} ‰, цель ${c.leakTargetPermille} ‰, разница ${sign}${s.deltaPermille} ‰`,
+    `  defeated_runs      ${s.defeatedRuns} из ${c.runs}; волны гибели: ${defeats}`,
+    `  fallback_rate      ${s.fallbackRatePermille} ‰; аномалий ${s.anomalies}; отказов конвейера ${s.pipelineErrors}`,
+    `  время              ${(report.timing.msTotal / 1000).toFixed(1)} с, ${report.timing.msPerRun} мс на забег`,
+  ];
+}
+
 /**
  * Команды раннера. Ключ — имя команды целиком, включая пробел у двусоставных (`replay verify`).
  *
@@ -174,6 +297,7 @@ const benchCommand: Command = {
  */
 export const COMMANDS: Readonly<Record<string, Command>> = {
   bench: benchCommand,
+  bots: botsCommand,
 };
 
 /** Найденная команда: её имя, она сама и оставшиеся аргументы. */
@@ -260,16 +384,28 @@ function stringFlag(flags: Readonly<Record<string, FlagValue>>, name: string): s
 }
 
 /**
- * Куда лечь отчёту по умолчанию: `reports/bench-<дата>-<время>.json`.
+ * Куда лечь отчёту по умолчанию: `reports/<команда>-<дата>-<время>.json`.
  *
  * Время в имени, а не только дата: T-0.2.8 сравнивает замер до правок с замером после, и два прогона
  * не должны затирать друг друга — миллисекунды в имени стоят ровно за это (два прогона подряд
  * укладываются в одну секунду). Каталог `reports/` в репозитории не заводится — его содержимое
  * игнорируется (`.gitignore`), а команда создаёт его сама.
  */
-function defaultReportPath(at: Date): string {
+function defaultReportPath(command: string, at: Date): string {
   const stamp = at.toISOString().replace(/[:.]/g, '').replace('T', '-').replace('Z', '');
-  return `reports/bench-${stamp}.json`;
+  return `reports/${command}-${stamp}.json`;
+}
+
+/**
+ * Коммит и чистота рабочего дерева. Отказ git (нет репозитория, нет git) — `null`, а не падение
+ * команды: выборка ценна и без шапки, но шапка без коммита честно говорит, что его нет.
+ */
+function readGit(): GitState | null {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+  if (head.status !== 0) return null;
+  const status = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8' });
+  if (status.status !== 0) return null;
+  return { sha: head.stdout.trim(), dirty: status.stdout.trim() !== '' };
 }
 
 /** Справка: перечень команд и их флагов. */
@@ -317,6 +453,7 @@ export function main(argv: readonly string[], deps: Partial<CliDeps> = {}): numb
       now: deps.now ?? ((): number => performance.now()),
       at: deps.at ?? ((): Date => new Date()),
       content: deps.content ?? loadContentFromDisk,
+      git: deps.git ?? readGit,
     });
   } catch (cause) {
     io.err(`sim-cli ${resolved.name}: ${cause instanceof Error ? cause.message : String(cause)}`);

@@ -366,11 +366,29 @@ function fillField(grid: Grid, k: ClassParams, byClass: boolean, out: FlowField)
  * Поэтому D309 базового поля не сдвинул ни на клетку.
  */
 export function buildDistBase(biome: BiomeData): Int32Array {
+  return buildBaseField(biome).dist;
+}
+
+/**
+ * Базовое поле целиком — расстояние `distBase` и направления того же прохода Дейкстры (D77, D329).
+ *
+ * Направления нужны боту `dense`: «покрытие пути по `distBase`» D329 — это клетки кратчайших
+ * маршрутов от входов к ядру, а кратчайший маршрут по полю — цепочка его собственных направлений.
+ * Спуск по одному `dist` (шаг в соседа с меньшим расстоянием) с ним не совпадает: диагональ дороже
+ * прямой (1448/1024), и сосед с меньшим `dist` не обязан лежать на кратчайшем пути. Восстановить же
+ * шаг по ценам значило бы держать вторую копию `costK` и класса поля вне этого файла.
+ *
+ * Поле одно на биом и не видит ни башен, ни барьеров — как и `distBase`, половиной которого оно
+ * является. Аллокация допустима по той же причине: в тике этот код не работает.
+ *
+ * @param biome данные биома
+ */
+export function buildBaseField(biome: BiomeData): FlowField {
   const grid = makeGrid(biome);
   const out: FlowField = {
     dist: new Int32Array(grid.cells.length),
     dir: new Int8Array(grid.cells.length),
   };
   fillField(grid, BASE_CLASS, false, out);
-  return out.dist;
+  return out;
 }

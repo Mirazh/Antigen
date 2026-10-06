@@ -3256,6 +3256,39 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     ).toThrow(/D313/);
   });
 
+  it('Карты детерминированы из телеметрии: изменившийся ген только среди названных — закрепление его повторяет (D328)', () => {
+    // Свободные элиты — дикий тип, кроме слота 1, у которого изменилась стойкость к окислению, а этот
+    // ген уже назван предыдущей картой. По D313 закреплять вне названных нечего; D328 берёт тот же
+    // ген у этого элита, а не роняет конвейер: карт остаётся три, дикий ген не называется.
+    const population = uniformPopulation(wildTypeGenome(testContent));
+    const oxidative = testContent.genes[GENE.resist_oxidative];
+    population.genomes[1 * GENE_COUNT + GENE.resist_oxidative] =
+      toStorage(oxidative.default, oxidative.scale) + RAISED_RESIST;
+    population.niches.set([0, 1, 2]);
+    const fitness = new Array<Fitness>(POPULATION_SIZE);
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
+    }
+    const usedGene = new Set<number>([GENE.resist_oxidative]);
+    const usedNiche = new Set<number>();
+    const usedElite = new Set<number>();
+
+    const card = consolidation(
+      population,
+      fitness,
+      new Int16Array([0, 1, 2]),
+      testContent,
+      usedNiche,
+      usedGene,
+      usedElite,
+    );
+    expect(card.template).toBe('T_CONSOLIDATE');
+    expect(card.e, 'элит с изменившимся геном').toBe(1);
+    expect(card.gene, 'повторён уже названный, но изменившийся ген').toBe(GENE.resist_oxidative);
+    expect(usedElite.has(1)).toBe(true);
+    expect(usedNiche.has(1)).toBe(true);
+  });
+
   it('Карты детерминированы из телеметрии: карта несёт атрибуцию и одну-две контрмеры (C6)', () => {
     const cards = explainFixture(buildExplainInput(FIXTURE_SEED));
 

@@ -10,7 +10,7 @@
  * **Диспетчер — чистая функция от сообщения плюс контент из `init`.** Часов он не знает: `wallMs`
  * и `msPerRun` меряет обёртка главного потока (§8.12), а состояние забега целиком приезжает в
  * сообщении `evolve` (D264) и целиком уезжает обратно в `evolved`. Поэтому поток `rng.evo` по
- * проводу не едет никогда: он выводится здесь как `stream(masterSeed, 'evo', generation)` (§17.3).
+ * проводу не едет никогда: он выводится здесь как `evolutionStream(masterSeed, generation)` (§17.3).
  *
  * **Пару буферов журнала держит диспетчер** (D266): `startWave` берёт одну ёмкость, второй буфер
  * заводится здесь один раз за волну, уходящий отдаётся `transfer`-ом и возвращается сообщением
@@ -30,6 +30,7 @@ import type {
 } from '@antigen/core';
 import {
   detachEvents,
+  evolutionStream,
   finishWave,
   loadContent,
   packFitness,
@@ -39,16 +40,12 @@ import {
   startWave,
   stepGenerationIter,
   stepWave,
-  stream,
   transfers,
   waveOver,
 } from '@antigen/core';
 
 import type { MessageEndpoint } from './client';
 import { FactRecorder } from './facts';
-
-/** Имя потока эволюции (§17.3): `rng.evo` = `stream(masterSeed, 'evo', generation)`. */
-const EVO_STREAM = 'evo';
 
 /**
  * Каждые сколько прогонов оценки уходит `progress` (§17.7: «`done`, `total` — каждые 16 прогонов»).
@@ -217,7 +214,7 @@ class MessageDispatcher implements Dispatcher {
       msg.evalBudget,
       // Поток эволюции выводится, а не передаётся (D264, §17.3): по проводу ездит сид забега и
       // номер поколения, а генератор из них собирается на месте.
-      stream(msg.masterSeed, EVO_STREAM, msg.generation),
+      evolutionStream(msg.masterSeed, msg.generation),
       msg.masterSeed,
       msg.generation,
       msg.diversity,
