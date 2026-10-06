@@ -19,6 +19,7 @@ import { UI_DEFAULTS } from '../src/state/store';
 import { lowerMode } from '../src/ui/build-panel';
 import { computeLayout, immersiveLayout, isShrunk, MIN_H, MIN_W, SHRUNK_SCALE, uiScale } from '../src/ui/layout';
 import {
+  clearFocus,
   closeDetail,
   detailTop,
   dropStale,
@@ -303,6 +304,26 @@ describe('выбор и шаг «назад» (D288, D293, исследован�
     }
     expect(order).toEqual(['creature', 'tower', 'detail', 'find', 'routes']);
     expect([s.creature, s.selectedTower, s.detail, s.find, s.routes]).toEqual([null, null, null, null, false]);
+  });
+
+  it('клик по пустому месту поля снимает всё выбранное, кроме слоёв (D327)', () => {
+    let s = sel({ refusal: 'ui.build.path_blocked' });
+    s = apply(s, toggleRoutes(s));
+    s = apply(s, toggleFind(s, 'w2-e0', null));
+    s = apply(s, toggleDetail(s, 'w2-e1'));
+    s = apply(s, toggleBuild(s));
+    s = apply(s, selectTower(s, 'tower:neutrophil'));
+    s = apply(s, selectCreature(s, 7));
+    const patch = clearFocus(s);
+    expect(patch).not.toBeNull();
+    s = apply(s, patch);
+    expect([s.creature, s.selectedTower, s.detail, s.find, s.refusal]).toEqual([null, null, null, null, null]);
+    // слои — переключатели, а не выбор: остаются и в стеке, в прежнем порядке
+    expect([s.routes, s.buildLayer]).toEqual([true, true]);
+    expect(s.stack).toEqual(['routes', 'build']);
+    // снимать больше нечего — правки нет, и правая кнопка дальше снимает слои
+    expect(clearFocus(s)).toBeNull();
+    expect(unwind(s)).toEqual({ buildLayer: false, stack: ['routes'] });
   });
 
   it('видны последние открытые подробности; повторный выбор скрытых поднимает их, а не снимает', () => {

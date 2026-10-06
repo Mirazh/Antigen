@@ -45,6 +45,7 @@ import {
 } from '@antigen/core';
 
 import type { MessageEndpoint } from './client';
+import { FactRecorder } from './facts';
 
 /** Имя потока эволюции (§17.3): `rng.evo` = `stream(masterSeed, 'evo', generation)`. */
 const EVO_STREAM = 'evo';
@@ -116,6 +117,8 @@ interface WaveSession {
   state: SimState;
   /** Свободный буфер пары (D266); `null` — он в полёте у главного потока. */
   spare: Int32Array | null;
+  /** Факты HP существ по тикам (D325): снимаются между тиками, уходят с журналом шага. */
+  facts: FactRecorder;
 }
 
 class MessageDispatcher implements Dispatcher {
@@ -283,7 +286,7 @@ class MessageDispatcher implements Dispatcher {
     // поля в сообщении нет вовсе, и волна берёт полное `tuning.run.coreHp`. Своего умолчания здесь
     // не заводится — второе место, знающее стартовое HP, разошлось бы с первым молча.
     const state = startWave(content, msg.layout, msg.waveSpec, msg.seed, msg.coreHp);
-    this.wave = { state, spare: new Int32Array(state.events.length) };
+    this.wave = { state, spare: new Int32Array(state.events.length), facts: new FactRecorder() };
     // Волна без единого существа закрыта условием §8.17 уже на нулевом тике, и ждать от неё
     // `stepWave` не приходится. Итогом такая волна не станет: `finishWave` отказывается сводить
     // телеметрию пустого списка групп, как и `simulateWave` отказывается такую волну считать, —
@@ -311,7 +314,14 @@ class MessageDispatcher implements Dispatcher {
    */
   private stepWave(msg: StepWaveMsg): void {
     const wave = this.session('stepWave');
-    stepWave(wave.state, msg.actions, msg.ticks);
+    // По одному тику: между тиками диспетчер снимает факты HP (D325). Шаг из `ticks` тиков — тот же
+    // цикл `oneTick`, что и внутри `stepWave` ядра, с той же проверкой конца волны (D267): журнал и
+    // хэш не меняются.
+    for (let i = 0; i < msg.ticks && !this.over(wave); i++) {
+      const from = wave.state.eventCount;
+      stepWave(wave.state, msg.actions, 1);
+      wave.facts.afterTick(wave.state, from, wave.state.eventCount);
+    }
     if (this.over(wave)) {
       this.finish(wave);
       return;
@@ -326,7 +336,7 @@ class MessageDispatcher implements Dispatcher {
       );
     }
     wave.spare = null;
-    this.send({ type: 'events', events: full, count });
+    this.send({ type: 'events', events: full, count, facts: wave.facts.flush() });
   }
 
   /** Прогон волны целиком — реплеи и лаборатория (§17.7). Лок-степа не трогает. */
@@ -350,7 +360,7 @@ class MessageDispatcher implements Dispatcher {
   private finish(wave: WaveSession): void {
     const result = finishWave(wave.state);
     this.wave = null;
-    this.send({ type: 'waveResult', result });
+    this.send({ type: 'waveResult', result, facts: wave.facts.flush() });
   }
 
   private require(): ContentIndex {

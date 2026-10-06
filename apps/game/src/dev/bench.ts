@@ -148,10 +148,38 @@ const pathLen = paths.map((pts) =>
 );
 
 // Башни — на строме у путей: восемь клеток, по одной на отрезок пути, из прототипного арсенала.
+// `?towers=N` — больше башен для замера верхнего предела §17.8 (40 башен): после первых восьми —
+// строимые клетки, ближайшие к просвету, по порядку расстояния и индекса.
+const TOWERS = Math.max(0, Math.min(80, Number(q.get('towers') ?? 8)));
 const layout: Layout = { biome: biome.id, towers: [], barriers: [], zones: [] };
 const arsenal = ['tower:macrophage', 'tower:neutrophil', 'tower:complement', 'tower:mast_cell'];
-for (let i = 0, t = 0; i < grid.cells.length && t < 8; i += 23) {
-  if (grid.cells[i] !== CellType.buildable) continue;
+const cellsFor: number[] = [];
+for (let i = 0; i < grid.cells.length && cellsFor.length < Math.min(8, TOWERS); i += 23) {
+  if (grid.cells[i] === CellType.buildable) cellsFor.push(i);
+}
+if (TOWERS > cellsFor.length) {
+  const lumenDist = (i: number): number => {
+    const x = i % biome.width;
+    const y = Math.trunc(i / biome.width);
+    let best = Infinity;
+    for (let j = 0; j < grid.cells.length; j++) {
+      const c = grid.cells[j];
+      if (c !== CellType.tissue && c !== CellType.spawn_vessel) continue;
+      best = Math.min(best, Math.abs((j % biome.width) - x) + Math.abs(Math.trunc(j / biome.width) - y));
+    }
+    return best;
+  };
+  const rest: [number, number][] = [];
+  for (let i = 0; i < grid.cells.length; i++) {
+    if (grid.cells[i] === CellType.buildable && !cellsFor.includes(i)) rest.push([lumenDist(i), i]);
+  }
+  rest.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, i] of rest) {
+    if (cellsFor.length >= TOWERS) break;
+    cellsFor.push(i);
+  }
+}
+cellsFor.forEach((i, t) => {
   const data = content.towers[arsenal[t % 4]];
   layout.towers.push({
     id: t,
@@ -165,8 +193,7 @@ for (let i = 0, t = 0; i < grid.cells.length && t < 8; i += 23) {
     disabledTicks: 0,
     invested: data.cost,
   });
-  t++;
-}
+});
 
 /** Существо толпы. */
 interface Walker {
@@ -196,6 +223,7 @@ async function main(): Promise<void> {
     placing: null,
     cards: [],
     hpPermille: 1000,
+    coreHp: content.tuning.run.coreHp,
   };
   const world = new StainWorld({
     app,

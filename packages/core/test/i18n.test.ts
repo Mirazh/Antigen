@@ -105,6 +105,11 @@ const NON_TEMPLATE_PLACEHOLDERS: Record<string, readonly string[]> = {
   'ui.hud.wave': ['wave', 'waves'],
   'ui.hud.generation': ['generation'],
   'ui.hud.core': ['hp'],
+  // D325: плашка и табло выбранного врага — HP точным числом, замедление, снятое HP и сумма группы
+  'ui.selected.hp': ['hp', 'max'],
+  'ui.selected.slow': ['pct'],
+  'ui.selected.loss': ['n'],
+  'ui.selected.sum': ['n'],
   'ui.hud.seed': ['seed'],
   'ui.hud.defeat': ['wave', 'waves'],
   'ui.hud.victory': ['waves'],

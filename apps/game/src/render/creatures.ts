@@ -59,6 +59,17 @@ export interface JournalListener {
   death?(c: CreatureInfo): void;
   leak?(c: CreatureInfo, damage: number, hpLeft: number): void;
   waveStart?(): void;
+  /**
+   * Факты HP тех же тиков (D325): записи по `FACT_STRIDE` слов `[tick, kind, id, a, b, c]` (см.
+   * `worker/facts.ts`). Приходят после всех записей среза, до `end`.
+   */
+  facts?(facts: Int32Array): void;
+  /**
+   * Срез журнала разобран целиком. Срез — целые тики (шаг лок-степа, D267), поэтому здесь уже видно
+   * всё про тик: например, `DEATH` идёт после всех `HIT` тика (шаг смертей ядра), и итог попадания
+   * разрешается только в конце среза.
+   */
+  end?(): void;
 }
 
 /**
@@ -109,8 +120,9 @@ export class CreatureRegistry {
    *
    * @param events плоский журнал записями по `EVENT_STRIDE` Int32
    * @param count число записей
+   * @param facts факты HP тех же тиков (D325); у оснастки без Worker-а — пусто
    */
-  apply(events: Int32Array, count: number): void {
+  apply(events: Int32Array, count: number, facts?: Int32Array): void {
     for (let i = 0; i < count; i++) {
       const at = i * EVENT_STRIDE;
       const tick = events[at];
@@ -203,6 +215,8 @@ export class CreatureRegistry {
           break;
       }
     }
+    if (facts !== undefined && facts.length > 0) for (const l of this.listeners) l.facts?.(facts);
+    for (const l of this.listeners) l.end?.();
   }
 
   /** Спека идущей волны или `null` до первой волны. */

@@ -882,6 +882,63 @@ describe('точка входа', () => {
     vi.unstubAllGlobals();
   });
 
+  it('постройка в долг не проходит: воронка молча её не принимает, хук отвечает своим кодом (D253)', async () => {
+    // Бюджет проверяла только панель: хук оснастки звал `dispatch` напрямую, и сценарий строил в долг
+    // (АТФ уходил в минус). Теперь бюджет держит сама воронка, а хук отдаёт код, по которому сценарий
+    // видит отказ. Тоста нет: интерфейс такой постройки не предлагает, и строки для неё в §14 нет.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    stubContentFetch();
+
+    const content = diskContent();
+    const biome = pickBiome(content.biomes);
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field: new Container(),
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+    const { store, dispatch, layout } = wiring as BootstrapWiring;
+    const cells = buildableCells(biome, 4);
+    // 300 АТФ: макрофаг (100) — через хук, как строит сценарий, нейтрофил (120) — воронкой; остаётся 80
+    let verdict: string | null = 'не звали';
+    await act(async () => {
+      verdict = window.__antigen?.run?.build({ type: 'build', tower: 'tower:macrophage', cell: cells[0] }) ?? null;
+    });
+    expect(verdict, 'доступная постройка через хук проходит, как прежде').toBeNull();
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:neutrophil', cell: cells[1] });
+    });
+    const atp = store.get().atp;
+    expect(atp).toBe(content.tuning.economy.startAtp - 220);
+    expect(content.towers['tower:complement'].cost, 'проверке нужна башня дороже остатка').toBeGreaterThan(atp);
+    expect(layout.towers).toHaveLength(2);
+
+    // воронка: в долг — ни башни, ни списания, ни тоста
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:complement', cell: cells[2] });
+    });
+    expect(layout.towers, 'постройка в долг расстановку не меняет').toHaveLength(2);
+    expect(store.get().atp, 'остаток цел').toBe(atp);
+    expect(store.get().refusal, 'тоста для недоступной постройки нет').toBeNull();
+
+    // хук: тот же отказ, но с кодом — сценарий его видит
+    await act(async () => {
+      verdict = window.__antigen?.run?.build({ type: 'build', tower: 'tower:complement', cell: cells[3] }) ?? null;
+    });
+    expect(verdict, 'хук отвечает кодом отказа оснастки').toBe('hook.unaffordable');
+    expect(layout.towers).toHaveLength(2);
+    expect(store.get().atp).toBe(atp);
+    vi.unstubAllGlobals();
+  });
+
   it('bootstrap доносит выбранную среду ядра до хука неизменной', async () => {
     // Свидетельство (2) критерия T-0.6.6 («`run.mode` равен `worker`») в спеке самоподтверждающееся:
     // он сравнивает поле хука с литералом, а не с наблюдаемой величиной. Проводку держит эта

@@ -525,6 +525,39 @@ describe('T-0.5.7 · стор, строки, магазин и ввод поля
     expect(m.dispatched, 'справка не строит').toEqual([]);
   });
 
+  it('клик по пустому месту поля снимает всё выбранное, кроме слоёв; размещение и справка — как прежде (D327)', () => {
+    const { x, y } = buildableCell();
+    const wall = firstWallCell();
+    const m = mountAll({
+      atp: 0,
+      creature: 7,
+      selectedTower: 'tower:complement',
+      routes: true,
+      stack: ['routes', 'tower', 'creature'],
+    });
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    const s = m.store.get();
+    expect([s.creature, s.selectedTower], 'враг и показанная башня сняты').toEqual([null, null]);
+    expect([s.routes, s.stack], 'слой путей — переключатель, он остаётся').toEqual([true, ['routes']]);
+    expect(m.dispatched, 'клик по пустому месту не строит').toEqual([]);
+
+    // «Где строить»: клик по клетке объясняет её и выбранного не снимает
+    act(() =>
+      m.store.set({ selectedTower: 'tower:complement', buildLayer: true, stack: ['routes', 'tower', 'build'] }),
+    );
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.store.get().note?.key).toBe('ui.cell.buildable');
+    expect(m.store.get().selectedTower).toBe('tower:complement');
+
+    // размещение: на башню хватает АТФ — клик по стене объясняет клетку, а выбор остаётся
+    const price = content.towers['tower:macrophage'].cost;
+    act(() => m.store.set({ atp: price, selectedTower: 'tower:macrophage', buildLayer: false, stack: ['tower'] }));
+    act(() => m.field.emit('pointerdown', pointerAtCell(wall % biome.width, Math.trunc(wall / biome.width))));
+    expect(m.store.get().note?.key).toBe('ui.cell.wall');
+    expect(m.store.get().selectedTower).toBe('tower:macrophage');
+    expect(m.dispatched).toEqual([]);
+  });
+
   it('призрак постройки стоит в клетке под курсором и только при выборе', () => {
     const field = new Container();
     // Выбрана НЕ та башня, которой пользуются остальные случаи файла: на макрофаге подмена
@@ -585,9 +618,11 @@ describe('T-0.5.7 · стор, строки, магазин и ввод поля
     expect(shopButton(cheapest).getAttribute('aria-disabled'), 'на единицу дешевле цены — недоступна').toBe('true');
     act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
     expect(m.dispatched, 'и нажатием такая башня не ставится').toEqual([]);
+    // недоступная башня — не размещение, а показ: клик по пустому месту снимает его (D327)
+    expect(m.store.get().selectedTower).toBeNull();
 
     // Граница — ровно на цене: на ней видно подмену `>` на `>=`.
-    act(() => m.store.set({ atp: price }));
+    act(() => m.store.set({ atp: price, selectedTower: cheapest, stack: ['tower'] }));
     expect(shopButton(cheapest).getAttribute('aria-disabled')).toBe('false');
     act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
     expect(m.dispatched, 'ровно на цене башня ставится').toEqual([{ type: 'build', tower: cheapest, cell }]);

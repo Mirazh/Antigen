@@ -282,6 +282,13 @@ export interface BootstrapWiring {
 const BUILD_PHASE_ONLY = 'ui.toast.build_phase_only';
 
 /**
+ * Код отказа хука оснастки: постройке не хватает АТФ. Ключом словаря он не является и игроку не
+ * показывается — интерфейс такой постройки не предлагает (панель проверяет бюджет, D253, D257), а
+ * `dispatch` её молча не принимает. Хук отдаёт код, чтобы сценарий не строил в долг незаметно.
+ */
+const HOOK_UNAFFORDABLE = 'hook.unaffordable';
+
+/**
  * Сколько живёт тост отказа, мс. Число не выдумано и не настраивается: §14.2 пишет «отказ — красная
  * подсветка разорванного пути 1,5 с и тост «Путь перекрыт»», и вайрфрейм фазы строительства
  * повторяет ту же полторы секунды. Ручки с таким смыслом нет ни в `tuning.json`, ни в перечне
@@ -466,8 +473,8 @@ function playWaveWith(
     // Живое HP ядра (D280): запись `LEAK` журнала несёт остаток после утечки, и это единственный
     // канал, по которому число вообще доходит до главного потока — `SimState` за Worker-ом ему не
     // виден. Снимок ставится только на утечках: между ними HP ядра не меняется по построению.
-    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp, (events, count) => {
-      registry.apply(events, count);
+    const loop = createWaveLoop(client, waveLayout, spec, seed, pb, coreHp, (events, count, facts) => {
+      registry.apply(events, count, facts);
       const hp = coreHpFromJournal(events, count);
       if (hp === null) return;
       store.set({ coreHpLive: hp });
@@ -573,6 +580,8 @@ function publishHook(deps: {
   render: RunRenderTrace;
   store: Store<UiState>;
   dispatch(a: BuildAction): void;
+  /** Хватает ли АТФ на действие — та же проверка, что у панели и `dispatch` (D253). */
+  affordable(a: BuildAction): boolean;
   registry: CreatureRegistry;
   layout: Layout;
   stage(): { x: number; y: number; s: number };
@@ -592,6 +601,8 @@ function publishHook(deps: {
     // кладёт в стор ключ отказа. Ключ и возвращается наружу — иначе отвергнутое действие сценария
     // прошло бы молча, и спек играл бы забег на пустой расстановке.
     build: (action) => {
+      // бюджет — тот же, что у панели: постройка в долг не проходит и через хук (D253)
+      if (!deps.affordable(action)) return HOOK_UNAFFORDABLE;
       deps.dispatch(action);
       return deps.store.get().refusal;
     },
@@ -860,6 +871,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     thresholds: presentation.coreStates,
     toastRoot: toast,
     onReady,
+    fieldLabels: () => world?.selectedLabels() ?? [],
   });
 
   // Счётчик кадров §17.8 на тикере Pixi. Окно замера — флаг `evolving` снимка забега: он поднят
@@ -921,6 +933,14 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     }, REFUSAL_MS);
   };
 
+  /**
+   * Хватает ли АТФ на действие. Цену списывает только постройка; бюджет проверяет та же функция, что и
+   * панель (`affordableTower`, D253): интерфейс дорогой башни не предлагает, а воронка не примет её
+   * и от любого другого вызывающего — хука оснастки, будущих горячих клавиш.
+   */
+  const affordable = (a: BuildAction): boolean =>
+    a.type !== 'build' || affordableTower(a.tower, store.get().atp, content) !== null;
+
   const dispatch = (a: BuildAction): void => {
     // «Готов» замораживает расстановку (столп P-A, контракт T-0.6.4): с этого момента и волна, и
     // оценка идут против неё. Охрана стоит здесь, а не в панели, потому что `dispatch` — единственная
@@ -934,6 +954,8 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
       refuse(BUILD_PHASE_ONLY);
       return;
     }
+    // постройка в долг: интерфейс её не предлагает, тоста для неё нет — воронка её молча не принимает
+    if (!affordable(a)) return;
     const before = layout.towers.length;
     const verdict = applyBuildAction(content, layout, a);
     if (!verdict.ok) {
@@ -974,6 +996,7 @@ export async function bootstrap(host: BootstrapHost = DEFAULT_BOOTSTRAP_HOST): P
     render: renderTrace,
     store,
     dispatch,
+    affordable,
     registry,
     layout,
     stage: () => {
@@ -1222,6 +1245,7 @@ export function worldUi(s: Readonly<UiState>, content: ContentIndex): WorldUi {
     placing,
     cards: run?.cards ?? [],
     hpPermille: Math.trunc((hp * 1000) / content.tuning.run.coreHp),
+    coreHp: hp,
   };
 }
 

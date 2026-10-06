@@ -138,6 +138,12 @@ export interface EventsMsg {
   events: Int32Array;
   /** Число ЗАПИСЕЙ (не слов) — то же `eventCount` §17.5. */
   count: number;
+  /**
+   * Факты HP существ за те же тики (D325): записи по шесть слов `[tick, kind, id, a, b, c]` — появление
+   * с запасом HP, фактически снятое ударом и горением, прочая смена HP. Снимает их диспетчер с
+   * состояния между тиками; в журнал они не входят, хэш и реплеи их не знают.
+   */
+  facts: Int32Array;
 }
 
 /** `eventsReturn` (main → sim): свободный буфер возвращается владельцу пары — диспетчеру (D118, D266). */
@@ -164,6 +170,8 @@ export interface SimulateMsg {
 export interface WaveResultMsg {
   type: 'waveResult';
   result: WaveResult;
+  /** Факты HP последнего шага боевой волны (D325); у `simulate` их нет. */
+  facts?: Int32Array;
 }
 
 /** `lab` (main → evo): прогнать поколения без игрока — поток `generation` (T-0.10.6). */
@@ -221,10 +229,16 @@ export function transfers(msg: ToWorker | FromWorker): ArrayBufferLike[] {
     case 'evolved':
       return [...populationBuffers(msg.population), msg.fitnessValues.buffer, msg.telemetry.buffer];
     case 'events':
+      return [msg.events.buffer, msg.facts.buffer];
     case 'eventsReturn':
       return [msg.events.buffer];
     case 'waveResult':
-      return [msg.result.deathHeat.buffer, msg.result.leakHeat.buffer, msg.result.events.buffer];
+      return [
+        msg.result.deathHeat.buffer,
+        msg.result.leakHeat.buffer,
+        msg.result.events.buffer,
+        ...(msg.facts === undefined ? [] : [msg.facts.buffer]),
+      ];
     default:
       return [];
   }

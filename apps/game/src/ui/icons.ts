@@ -8,15 +8,15 @@ import type { Genome } from '@antigen/core';
 import { quantizeForVisual } from '@antigen/core';
 
 import type { Palette } from '../render/palette';
-import {
-  bodySpec,
-  flagellaPoints,
-  immuneCell,
-  microbeTexture,
-  microbeTones,
-  towerKind,
-} from '../render/preparat/bodies';
+import { bodySpec, flagellaPoints, microbeTexture, microbeTones } from '../render/preparat/bodies';
+import { ART_HALF, paintTowerRest, towerKindOf } from '../render/preparat/tower-art';
 import { cssColor } from './palette-css';
+
+/** Сторона значка башни, px поля: столько поля вокруг тела показывает значок. */
+const ICON_SPAN = 40;
+
+/** Поворот тела на значке: рабочая сторона вправо, у тучной — длинная ось вдоль строки. */
+const ICON_FACE = { macrophage: 0, neutrophil: 0, complement: 0, mast_cell: 0 } as const;
 
 /** Рисовальщики панели. */
 export interface PanelPainters {
@@ -55,15 +55,20 @@ export function panelPainters(pal: Palette, layers = true): PanelPainters | null
       const key = `${towerId}|${d}`;
       let src = icons.get(key);
       if (src === undefined) {
-        // Рисовальщик клетки ждёт тип башни без префикса пространства, как у поля (`world.ts`).
-        src = immuneCell(pal, towerKind(towerId), d).canvas;
+        // Тело башни в покое — тем же рисунком, что на поле (вид E с объёмом); рабочей стороной вправо.
+        const kind = towerKindOf(towerId);
+        src = kind === null ? document.createElement('canvas') : paintTowerRest(pal, kind, d, ICON_FACE[kind]).canvas;
         icons.set(key, src);
       }
       cv.width = Math.round(px * d);
       cv.height = Math.round(px * d);
       cv.style.width = `${px}px`;
       cv.style.height = `${px}px`;
-      cv.getContext('2d')?.drawImage(src, 0, 0, cv.width, cv.height);
+      // канва тела шире тела (место под тень и действие): значок берёт середину — тело того же размера,
+      // что у прежнего значка в 46 px поля
+      const crop = (ICON_SPAN / (2 * ART_HALF)) * src.width;
+      const off = (src.width - crop) / 2;
+      cv.getContext('2d')?.drawImage(src, off, off, crop, crop, 0, 0, cv.width, cv.height);
     },
     body(cv, g): void {
       const s = 2 * dpr();
