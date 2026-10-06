@@ -355,10 +355,20 @@ export function buildReport(
   return baseline === undefined ? report : { ...report, baseline };
 }
 
-/** Записать отчёт. Каталог создаётся сам: `reports/` в репозитории нет — его содержимое игнорируется. */
-export function writeReport(path: string, report: BenchReport): void {
+/**
+ * Записать отчёт. Каталог создаётся сам: `reports/` в репозитории нет — его содержимое игнорируется.
+ *
+ * Писатель один на все команды (`bench`, `bots`): второй экземпляр записи завёл бы второе правило,
+ * где лежат отчёты. Отступ — параметр: замер `bench` читают глазами, а выборка `bots` — это сотни
+ * забегов по 15 волн, и построчный JSON раздул бы её в разы без пользы для страницы, которая его читает.
+ *
+ * @param path куда писать
+ * @param report отчёт
+ * @param indent отступ JSON; 0 — одной строкой
+ */
+export function writeReport(path: string, report: unknown, indent = 2): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  writeFileSync(path, `${JSON.stringify(report, null, indent)}\n`, 'utf8');
 }
 
 /**

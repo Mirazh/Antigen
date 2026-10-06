@@ -46,22 +46,18 @@ import type {
   WaveSpec,
 } from '@antigen/core';
 import {
-  GENE_COUNT,
-  PROTO_TOWER_IDS,
-  biomassDiff,
-  budgetFromTuning,
-  composeWave,
+  battleSeed,
   emptyDiversity,
   emptyTelemetry,
-  evalSeeds,
-  generationLimits,
+  evalBudgetOf,
+  fallbackWaveSpec,
+  firstWaveSpec,
   genomeAt,
-  initialPopulation,
-  stream,
-  streamSeed,
+  runArsenal,
+  runBudget,
+  startPopulation,
   unpackFitness,
   waveIncomeParts,
-  wildTypeWave,
 } from '@antigen/core';
 
 import type { ShownCard } from '../render/creatures';
@@ -70,45 +66,9 @@ import type { CoreClients, CoreMode } from '../worker/fallback';
 
 import type { Store, UiState } from './store';
 
-/** Имя потока эволюции (§17.3): `rng.evo` = `hash(masterSeed, "evo", generation)`. */
-const EVO_STREAM = 'evo';
-
-/** Имя потока состава волны (§17.3): `rng.compose` = `hash(masterSeed, "compose", wave)`. */
-const COMPOSE_STREAM = 'compose';
-
-/** Имя потока симуляции (§17.3): `rng.sim` = `hash(masterSeed, "sim", wave, generation, j)`. */
-const SIM_STREAM = 'sim';
-
-/**
- * Индексы потока `rng.sim` БОЕВОЙ волны (§17.3): `generation = 0`, `j = 0`.
- *
- * Ноль здесь означает «не прогон оценки»: у оценки `generation` ≥ 1 и `j` = 0…3. Числа выписаны
- * именами, потому что перепутанные местами индексы дают другую волну при том же сиде — молча.
- */
-const BATTLE_GENERATION = 0;
-const BATTLE_RUN = 0;
-
-/**
- * Номер потока `rng.evo` СТАРТОВОЙ популяции — ноль (D218).
- *
- * Шаги поколения нумеруются с единицы, и взять для стартовой популяции `evo/1` значит прокрутить
- * одну последовательность дважды: числа, выбравшие мутирующие гены, повторно выберут стартовые
- * центроиды k-means++ шага 1. Индекс потока не совпадает с полем `generation` самой популяции,
- * равным единице, и это нарочно — индекс есть номер шага, ПОРОДИВШЕГО популяцию, а стартовую не
- * породил ни один.
- */
-const START_POPULATION_STREAM = 0;
-
-/**
- * Завершённых волн на момент рождения стартовой популяции — ноль (D202).
- *
- * До первой волны не завершена ни одна, и это не выбор, а определение: `generationLimits` читает
- * `ceiling(tuning, completedWave)` и `evalMaxCost(tuning, completedWave + 1)`. Сегодня обе половины
- * совпадают с теми, что дала бы единица (предел стоимости упирается в пол
- * `evolution.evalBudgetMin`, а потолок адаптации читает только `normalizeFull`), то есть выбор
- * ненаблюдаем до T-0.8.2 — тем важнее, чтобы он был выведен, а не угадан.
- */
-const NO_WAVE_COMPLETED = 0;
+// Имена и индексы потоков §17.3, стартовая популяция, первая волна, сиды оценки, арсенал и запасной
+// состав живут в ядре (`packages/core/src/run/inputs.ts`): ту же сборку зовёт раннер ботов дня 8, и
+// две копии разошлись бы молча.
 
 /**
  * Прототипное подмножество `RunState` (C2, §4.4).
@@ -438,12 +398,7 @@ class Run implements RunMachine {
     deps.clients.sim.init(deps.files, content.contentHash);
 
     const budget = this.budget();
-    const population = initialPopulation(
-      content,
-      budget,
-      generationLimits(content.tuning, NO_WAVE_COMPLETED, budget),
-      stream(masterSeed, EVO_STREAM, START_POPULATION_STREAM),
-    );
+    const population = startPopulation(content, budget, masterSeed);
     const firstWave = 1;
     this.current = {
       state: 'build',
@@ -457,12 +412,7 @@ class Run implements RunMachine {
       // (они рождаются шагом конвейера, который впервые отработает в отчёте первой волны).
       // `composeWave` для волны 1 делает ровно это, но требует оценку по всем слотам, которой у
       // ещё не оценённой популяции нет.
-      waveSpec: wildTypeWave(
-        content,
-        this.biome(),
-        biomassDiff(content.tuning, firstWave, difficulty),
-        stream(masterSeed, COMPOSE_STREAM, firstWave),
-      ),
+      waveSpec: firstWaveSpec(content, this.biome(), difficulty, masterSeed),
       population,
       fitnessValues: [],
       cards: [],
@@ -597,7 +547,7 @@ class Run implements RunMachine {
       deps.layout,
       this.current.waveSpec,
       // Сид боевой волны (§17.3): `generation = 0`, `j = 0` отличают её от прогонов оценки.
-      streamSeed(deps.masterSeed, SIM_STREAM, wave, BATTLE_GENERATION, BATTLE_RUN),
+      battleSeed(deps.masterSeed, wave),
       // Остаток переносится только при снятом флаге (D260): при поднятом волна берёт полное
       // `run.coreHp` сама, и лишний аргумент был бы вторым местом, знающим стартовое HP.
       deps.content.tuning.run.coreHpRestore ? undefined : this.current.coreHp,
@@ -647,46 +597,24 @@ class Run implements RunMachine {
   private fallbackWave(wave: number): WaveSpec {
     const { content, masterSeed, difficulty } = this.deps;
     const model = this.current;
-    if (model.fitnessValues.length !== model.population.size) {
-      // Первый отчёт забега: оценённого поколения ещё нет. Ветка достижима — и не дедлайном
-      // (поколение фазы 0 считается за 319 мс при дедлайне 5000 мс), а ОТКАЗОМ конвейера: `error`
-      // §17.7 объявлен триггером fallback и приходит, в частности, когда Worker не собрался или
-      // упал на первом же поколении (R14). Падать здесь нельзя: бросок из обработчика отклонения
-      // промиси оставил бы забег в `report` навсегда, то есть дал бы вылет вместо конечного
-      // состояния, которого требует D259.
-      //
-      // Состав берётся правилом волны 1 (§7.7): дикий тип не зависит от популяции вовсе, а
-      // сочинять оценку, которой не было, нельзя — `value` есть ключ отбора `composeWave`, и нули
-      // в нём означали бы тихую ложь об измерении (D208). Номер волны при этом настоящий:
-      // `wildTypeWave` ставит первый, потому что для неё он и писан.
-      return {
-        ...wildTypeWave(
-          content,
-          this.biome(),
-          // Полевая волна, а не группа оценки: бюджет с множителем сложности (D202).
-          biomassDiff(content.tuning, wave, this.deps.difficulty),
-          stream(masterSeed, COMPOSE_STREAM, wave),
-        ),
-        wave,
-        fallback: true,
-      };
-    }
-    const spec = composeWave(
+    // Первый отчёт забега: оценённого поколения ещё нет. Ветка достижима — и не дедлайном (поколение
+    // фазы 0 считается за доли секунды при дедлайне 5000 мс), а ОТКАЗОМ конвейера: `error` §17.7
+    // объявлен триггером fallback и приходит, в частности, когда Worker не собрался или упал на
+    // первом же поколении (R14). Падать здесь нельзя: бросок из обработчика отклонения промиси
+    // оставил бы забег в `report` навсегда, то есть дал бы вылет вместо конечного состояния (D259).
+    // Сочинять оценку, которой не было, тоже нельзя (D208): тогда — правило волны 1, дикий тип.
+    const evaluated = model.fitnessValues.length === model.population.size;
+    return fallbackWaveSpec(
       content,
-      model.population,
-      this.fitness(),
-      model.cards,
-      wave,
       this.biome(),
-      biomassDiff(content.tuning, wave, difficulty),
+      difficulty,
+      masterSeed,
+      wave,
+      model.population,
+      evaluated ? this.fitness() : null,
+      model.cards,
       this.budget(),
-      // Тот же поток, каким собрал бы эту волну конвейер (§17.3): потоки выводятся из сида и номера
-      // волны, а не хранятся, поэтому опоздавшее поколение ничего не сдвигает.
-      stream(masterSeed, COMPOSE_STREAM, wave),
     );
-    // `composeWave` ставит `fallback = false` (это его нормальный выход), а волна, собранная в обход
-    // конвейера, обязана быть помеченной: флаг едет в чекпоинт реплея (§17.6).
-    return { ...spec, fallback: true };
   }
 
   /** Вход конвейера поколения целиком (D264, §8.2): состояние забега уезжает копией. */
@@ -723,9 +651,8 @@ class Run implements RunMachine {
    * волны `w + 1` (D202): второй счёт той же формулы разошёлся бы с первым молча.
    */
   private evalBudget(completedWave: number, model: Readonly<RunModel>): EvalBudget {
-    const tuning = this.deps.content.tuning;
-    const seeds = evalSeeds(this.deps.masterSeed, completedWave + 1, model.generation, tuning.evolution.seedsPerGenome);
-    return { runs: model.population.size * seeds.length, seeds, only: 'all' };
+    const { content, masterSeed } = this.deps;
+    return evalBudgetOf(content.tuning, masterSeed, completedWave, model.generation, model.population.size);
   }
 
   /**
@@ -757,26 +684,12 @@ class Run implements RunMachine {
    * которой у игрока ещё нет, а не обещает то, чего в сборке не существует.
    */
   private arsenal(): Arsenal {
-    // Порядок — порядок `Layout.towers`, без повторов. Список читается только на принадлежность,
-    // но обязан быть определён, а не зависеть от обхода множества.
-    const placed: string[] = [];
-    for (const tower of this.deps.layout.towers) {
-      if (!placed.includes(tower.type)) placed.push(tower.type);
-    }
-    return { unlocked: PROTO_TOWER_IDS, placed };
+    return runArsenal(this.deps.layout);
   }
 
   /** Бюджет мутаций забега (§8.8): сложность передаётся явно (D213). */
   private budget(): MutationBudget {
-    const content = this.deps.content;
-    const biome = this.biome();
-    // Склейка «фаза контента + заперто биомом» принадлежит вызывающей стороне (§7.7): ядро второй
-    // копии флагов не держит.
-    const locked = new Uint8Array(GENE_COUNT);
-    for (let gene = 0; gene < GENE_COUNT; gene++) {
-      if (content.genes[gene].phase > 0 || biome.lockedGenes[gene] === 1) locked[gene] = 1;
-    }
-    return budgetFromTuning(content.tuning, this.deps.difficulty, locked);
+    return runBudget(this.deps.content, this.biome(), this.deps.difficulty);
   }
 
   /** Данные биома забега: `Layout` хранит только его id (§17.5). */

@@ -22,7 +22,16 @@ import { loadBiome } from '../src/content/biome';
 import type { ContentIndex, GeneJson, TowerJson, TuningJson } from '../src/content/index';
 import { loadContent } from '../src/content/index';
 import type { ClassParams, FlowField } from '../src/flowfield/flowfield';
-import { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from '../src/flowfield/flowfield';
+import {
+  INF,
+  buildBaseField,
+  buildDistBase,
+  buildFlowField,
+  costK,
+  expectedDamage,
+  passableFor,
+  routelessClass,
+} from '../src/flowfield/flowfield';
 import { IntMinHeap } from '../src/flowfield/heap';
 import { GENE, wildTypeGenome } from '../src/genome/genome';
 import { flowFieldClass } from '../src/genome/phenotype';
@@ -908,5 +917,44 @@ describe('D309 · строму проходит только класс с ге�
     const tagged = emptyField(grid.cells.length);
     buildFlowField(grid, ROUTED, tagged);
     expect(Array.from(tagged.dist)).not.toEqual(distBase);
+  });
+});
+
+/**
+ * D329 · базовое поле целиком: направления того же прохода Дейкстры, что строит `distBase`.
+ *
+ * По ним бот `dense` (T-0.8.5) идёт кратчайшим маршрутом от входа к ядру. Проверяется не форма, а
+ * свойство: каждый шаг цепочки снимает с расстояния ровно цену шага — прямого или диагонального, —
+ * то есть цепочка лежит на кратчайшем пути, а не просто спускается к ядру.
+ */
+describe('D329 · базовое поле с направлениями', () => {
+  const biome = loadBiome(bloodstreamJson);
+  const grid = makeGrid(biome);
+  /** Класс базового поля: без генов, строма открыта — проходимость `distBase` (D77, D309). */
+  const base = routelessClass(0);
+
+  it('расстояния — ровно distBase', () => {
+    expect(Array.from(buildBaseField(biome).dist)).toEqual(Array.from(buildDistBase(biome)));
+  });
+
+  it('цепочка направлений от каждого входа — кратчайший путь до ядра', () => {
+    const field = buildBaseField(biome);
+    for (const spawn of biome.spawns) {
+      let cell = spawn.y * biome.width + spawn.x;
+      let steps = 0;
+      while (field.dist[cell] > 0) {
+        const direction = field.dir[cell];
+        expect(direction).toBeGreaterThanOrEqual(0);
+        const next = neighbor(grid, cell, direction);
+        // Шаг из `next` в `cell` стоил цену входа в `cell`; диагональ — в 1448/1024 раза дороже (§5.3).
+        const price = costK(grid, cell, base);
+        const step = direction < 4 ? price : Math.trunc((price * 1448) / 1024);
+        expect(field.dist[cell] - field.dist[next]).toBe(step);
+        cell = next;
+        steps++;
+        expect(steps).toBeLessThan(grid.cells.length);
+      }
+      expect(field.dir[cell]).toBe(-1);
+    }
   });
 });
