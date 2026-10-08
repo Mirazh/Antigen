@@ -1,0 +1,36 @@
+[
+ {
+  "tag": "VALTN",
+  "masterSeed": "0x2f6b8d41",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 115,
+    "difficulty.pandemic.mutationAmplitudePermille": 185,
+    "difficulty.carrier.biomassMultPermille": 750
+   }
+  },
+  "mode": "neutral"
+ },
+ {
+  "tag": "VALBN",
+  "masterSeed": "0x2f6b8d41",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.carrier.mutationAmplitudePermille": 210,
+    "difficulty.outbreak.mutationAmplitudePermille": 220,
+    "difficulty.pandemic.mutationAmplitudePermille": 220
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  },
+  "mode": "neutral"
+ }
+]

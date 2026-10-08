@@ -1,0 +1,6 @@
+[
+ {"tag":"W2_wild_g2","masterSeed":"0x1b2c3d4e","runs":30,"waves":15,"mode":"wild"},
+ {"tag":"W4_wild_g4","masterSeed":"0x1b2c3d4e","runs":30,"waves":15,"mode":"wild","overlay":{"genes":{"gene:group_size.default":4}}},
+ {"tag":"W6_wild_g6","masterSeed":"0x1b2c3d4e","runs":30,"waves":15,"mode":"wild","overlay":{"genes":{"gene:group_size.default":6}}},
+ {"tag":"W8_wild_g8","masterSeed":"0x1b2c3d4e","runs":30,"waves":15,"mode":"wild","overlay":{"genes":{"gene:group_size.default":8}}}
+]
