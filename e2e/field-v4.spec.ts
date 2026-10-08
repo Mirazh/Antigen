@@ -227,7 +227,10 @@ test('тело качается и после поворота, а не толь
 
 test('без скачков на ×1: за кадр тело уходит от своего хода меньше чем на 0,8 px поля', async ({ page }) => {
   test.setTimeout(FIELD_TIMEOUT_MS);
-  await startWave(page);
+  // Без башен: проверка про гладкость рисунка, а не про бой, и ей нужны тела, дошедшие до излома пути
+  // (~340 тиков от входа). С двумя башнями и темпом выпуска D332 (группы идут через 100 тиков, а не через
+  // 30) их выбивало раньше излома, и `bends` был нулевым: условие проверки зависело от баланса боя.
+  await startWave(page, '', 1, false);
   const jump = await page.evaluate(async (dt) => {
     const ui = (globalThis as HookGlobal).__antigen?.ui;
     if (ui === undefined) return { worst: Infinity, pairs: 0, bends: 0, leads: 0 };
