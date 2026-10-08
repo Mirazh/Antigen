@@ -60,15 +60,23 @@ import { emptyTelemetry } from '../src/sim/telemetry';
 import { testBiome, testContent, testLayout } from './fixtures/wave';
 
 const content: ContentIndex = testContent;
-/** Амплитуда мутаций «Вспышки» в промилле (§24.3, D213) — третий вход ограничений по D223. */
-const OUTBREAK_AMPLITUDE = 250;
+/**
+ * Амплитуда мутаций в тестах оператора и нормализатора, промилле, — третий вход ограничений по D223.
+ *
+ * Задана числом, а не читается из `tuning.json`: ожидания этого файла выписаны вручную под
+ * `cap = trunc(250 × range / 1000)` (`+105`, `+210`, `+350`, `1375`, эталон стартовой популяции), и
+ * проверяют они правило оператора, а не строку C9. Пересчёт строк (D334, калибровка T-0.8.7) не
+ * должен их двигать. До D334 число совпадало с амплитудой `outbreak`; чтение строк из ручек держит
+ * отдельный тест «бюджет мутаций читается только из ветки difficulty».
+ */
+const OPERATOR_AMPLITUDE = 250;
 
 /**
  * Ограничения, которые заведомо не мешают: потолок адаптации на максимуме §8.18 (6.0) и предел
  * стоимости выше любого генома фазы 0. Нужны там, где тест изолирует одно правило: с настоящими
  * ограничениями волны 1 «сумму стойкостей» первым же поправило бы правило 7.
  */
-const LOOSE: GenomeLimits = { ceilingPermille: 6000, maxCost: 1000, amplitudePermille: OUTBREAK_AMPLITUDE };
+const LOOSE: GenomeLimits = { ceilingPermille: 6000, maxCost: 1000, amplitudePermille: OPERATOR_AMPLITUDE };
 
 /**
  * Предел стоимости по правилу 7 на минимальном бюджете оценки: `floor(B_eval / 2)` при
@@ -81,7 +89,7 @@ const MIN_EVAL_MAX_COST = Math.trunc(content.tuning.evolution.evalBudgetMin / 2)
 const WAVE1: GenomeLimits = {
   ceilingPermille: ceiling(content.tuning, 0),
   maxCost: MIN_EVAL_MAX_COST,
-  amplitudePermille: OUTBREAK_AMPLITUDE,
+  amplitudePermille: OPERATOR_AMPLITUDE,
 };
 
 /** Геном с заданными значениями поверх дикого типа — вход обоих видов нормализации. */
@@ -220,7 +228,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // Расстановка разводит два ранга: `speed` +0.1 — дельта 100, вклад 2 биомассы; `armor_shell`
     // +10 — дельта 10, вклад 6. Оба усугубляют одно нарушение правила 7, и отбор D203 их не
     // различает.
-    const COST_17: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OUTBREAK_AMPLITUDE };
+    const COST_17: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OPERATOR_AMPLITUDE };
     const { pop, child, mutated } = mutation(wildTypeGenome(content), [
       [GENE.speed, 100],
       [GENE.armor_shell, 10],
@@ -271,7 +279,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     const NO_COST_LIMIT: GenomeLimits = {
       ceilingPermille: ceiling(content.tuning, 0),
       maxCost: 1000,
-      amplitudePermille: OUTBREAK_AMPLITUDE,
+      amplitudePermille: OPERATOR_AMPLITUDE,
     };
     const { pop, child, mutated } = mutation(wildTypeGenome(content), [
       [GENE.speed, 1000],
@@ -302,7 +310,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // держит, потому что дикий тип не отклоняется ни по одному гену, и усечённый набор ведёт себя
     // на нём точно так же. Потолок 0 ‰ делает нарушением ЛЮБОЕ отклонение, поэтому каждый ген
     // обязан вернуться к умолчанию поодиночке: выпадет один индекс — покраснеет его итерация.
-    const ZERO_CEILING: GenomeLimits = { ceilingPermille: 0, maxCost: 1000, amplitudePermille: OUTBREAK_AMPLITUDE };
+    const ZERO_CEILING: GenomeLimits = { ceilingPermille: 0, maxCost: 1000, amplitudePermille: OPERATOR_AMPLITUDE };
     const wild = wildTypeGenome(content);
     for (let i = 0; i < GENE_COUNT; i++) {
       const gene = content.genes[i];
@@ -334,7 +342,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // вхолостую. Это и есть класс, на котором два прочтения расходятся: родитель выше порога, но не
     // выше потолка шага, а мутация роняет ген в полосу `(0, порог)`.
     const parent = genomeWith([[GENE.choke_pause, 400]]);
-    expect(Math.trunc((OUTBREAK_AMPLITUDE * content.GENE_RANGE[GENE.choke_pause]) / 1000)).toBe(750);
+    expect(Math.trunc((OPERATOR_AMPLITUDE * content.GENE_RANGE[GENE.choke_pause]) / 1000)).toBe(750);
     const down = mutation(parent, [[GENE.choke_pause, -150]]);
     normalizeMutation(content, down.pop, 1, 0, down.mutated, WAVE1);
     expect(down.child[GENE.choke_pause]).toBe(0);
@@ -380,7 +388,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     const tight: GenomeLimits = {
       ceilingPermille: 90,
       maxCost: MIN_EVAL_MAX_COST,
-      amplitudePermille: OUTBREAK_AMPLITUDE,
+      amplitudePermille: OPERATOR_AMPLITUDE,
     };
     const imported = genomeWith([[GENE.choke_pause, 2000]]);
     normalizeFull(content, imported, tight);
@@ -417,7 +425,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     normalizeMutation(linearContent, pop, 1, 0, mutated, {
       ceilingPermille: 6000,
       maxCost: 12,
-      amplitudePermille: OUTBREAK_AMPLITUDE,
+      amplitudePermille: OPERATOR_AMPLITUDE,
     });
     expect(child[GENE.choke_pause]).toBe(0);
     expect(creatureCost(linearContent, child)).toBe(10);
@@ -477,7 +485,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     const costOnly: GenomeLimits = {
       ceilingPermille: LOOSE.ceilingPermille,
       maxCost: MIN_EVAL_MAX_COST,
-      amplitudePermille: OUTBREAK_AMPLITUDE,
+      amplitudePermille: OPERATOR_AMPLITUDE,
     };
     normalizeMutation(content, many.pop, 1, 0, many.mutated, costOnly);
     expect(many.child[GENE.resist_enzymatic]).toBe(0);
@@ -570,7 +578,7 @@ describe('T-0.3.2 · нормализация генома', () => {
     // Эталон 99 закрепляет и сам шаг спуска: прежнее деление пополам давало 700 → 350 → 175 → 87 и
     // недобирало дюжину — тоже допустимо, но урезало мутацию сильнее необходимого. Двоичный поиск
     // находит границу ступеньки точно.
-    const limits: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OUTBREAK_AMPLITUDE };
+    const limits: GenomeLimits = { ceilingPermille: 6000, maxCost: 17, amplitudePermille: OPERATOR_AMPLITUDE };
     const genomes = new Int32Array(2 * GENE_COUNT);
     const parent = wildTypeGenome(steppedContent);
     genomes.set(parent, 0);
@@ -745,7 +753,7 @@ describe('T-0.3.2 · нормализация генома', () => {
  * отдельный метод потока, и подмена одного другим сдвинула бы поток так же.
  *
  * Эталоны выписаны числами по документам: диапазоны 1400 / 3500 / 800 / 7 / 1500 (C5 через
- * `genes.json`), амплитуда `outbreak` 250 ‰ и бюджет 2 гена (§24.3, D213), границы изменчивости
+ * `genes.json`), амплитуда `OPERATOR_AMPLITUDE` 250 ‰ и бюджет 2 гена (`outbreak`, §24.3, D213), границы изменчивости
  * 0.5–2.0 (§8.8).
  *
  * Третий тест — золотой вектор стартовой популяции. Сравнение двух прогонов одного кода ловит
@@ -780,15 +788,29 @@ function prototypeLockedGenes(): Uint8Array {
 /** Незамороженные гены прототипа — восемь индексов 0–7; длина нужна тесту розыгрышей. */
 const UNLOCKED_COUNT = 8;
 
+/**
+ * Амплитуда «Пандемии» для теста округления целочисленной дельты, промилле: при ней `cap`
+ * `group_size` (диапазон 7) равен 2 — ровно там трактовки «округление» и «усечение» расходятся. Это
+ * строка C9 после D334; до неё было 350 ‰, `cap` тот же.
+ */
+const ROUNDING_AMPLITUDE = 300;
+
 /** Сид потока `rng.evo` в тестах карточки; поколение стартовой популяции — первое (§8.4, §8.6). */
 const EVO_SEED = 20260910;
 
 /** Номер потока `rng.evo` стартовой популяции (D218): шаги поколения нумеруются с единицы. */
 const SEED_GENERATION = 0;
 
-/** Бюджет мутаций прототипа: `outbreak` (D213) плюс замороженные гены фаз 1–2. */
+/**
+ * Бюджет мутаций прототипа для тестов оператора: число генов и ниш — `outbreak` из ручек (D213),
+ * замороженные гены фаз 1–2, а амплитуда — `OPERATOR_AMPLITUDE`, а не строка C9: ожидания тестов
+ * выписаны под неё.
+ */
 function protoBudget(): MutationBudget {
-  return budgetFromTuning(content.tuning, 'outbreak', prototypeLockedGenes());
+  return {
+    ...budgetFromTuning(content.tuning, 'outbreak', prototypeLockedGenes()),
+    amplitudePermille: OPERATOR_AMPLITUDE,
+  };
 }
 
 /** Запись одного обращения к потоку: имя метода, аргумент и выданное значение. */
@@ -1230,12 +1252,15 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
   });
 
   it('целочисленный ген округляется, и ровная половина идёт к +∞ (D81)', () => {
-    // На «Вспышке» округление ненаблюдаемо: у `group_size` `cap = trunc(250 × 7 / 1000) = 1`, и
+    // На «Вспышке» округление ненаблюдаемо: у `group_size` `cap = trunc(280 × 7 / 1000) = 1`, и
     // правило «минимум ±1» съедает разницу между усечением и округлением. На «Пандемии»
-    // `cap = trunc(350 × 7 / 1000) = 2`, и трактовки расходятся — это единственная ветка, где
-    // выбор виден. Родитель взят с `group_size = 4`, чтобы шаг вниз не упирался в границу гена (1).
-    const pandemic = budgetFromTuning(content.tuning, 'pandemic', prototypeLockedGenes());
-    expect(pandemic.amplitudePermille).toBe(350);
+    // `cap = trunc(300 × 7 / 1000) = 2` (до D334 было 350 ‰ — тот же `cap`), и трактовки
+    // расходятся — это единственная ветка, где выбор виден. Бюджет задан явно, а не читается из
+    // строки C9: калибровка строки (T-0.8.7) не должна убирать ветку из-под теста, а предпосылка
+    // `cap = 2` проверена ниже. Родитель взят с `group_size = 4`, чтобы шаг вниз не упирался в
+    // границу гена (1).
+    const pandemic: MutationBudget = { ...protoBudget(), genes: 3, amplitudePermille: ROUNDING_AMPLITUDE };
+    expect(Math.trunc((pandemic.amplitudePermille * content.GENE_RANGE[GENE.group_size]) / 1000)).toBe(2);
     const parent = genomeWith([[GENE.group_size, 4]]);
 
     // Розыгрыш `+800`: `milli = trunc(800 × 2 × 1000 / 1000) = 1600`, округление даёт `+2`
@@ -1398,13 +1423,14 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
 
   it('бюджет мутаций читается только из ветки difficulty', () => {
     const locked = prototypeLockedGenes();
-    // 1 / 15% / 3 ниши на «Носителе», 2 / 25% / 4 на «Вспышке», 3 / 35% / 5 на «Пандемии» (§8.8, D201).
+    // 1 / 28.5% / 3 ниши на «Носителе», 2 / 28% / 4 на «Вспышке», 3 / 30% / 5 на «Пандемии» (§8.8,
+    // D201); амплитуды — стартовые строки D334 (были 150 / 250 / 350 ‰).
     const carrier = budgetFromTuning(content.tuning, 'carrier', locked);
-    expect([carrier.genes, carrier.amplitudePermille, carrier.nicheCount]).toEqual([1, 150, 3]);
+    expect([carrier.genes, carrier.amplitudePermille, carrier.nicheCount]).toEqual([1, 285, 3]);
     const outbreak = budgetFromTuning(content.tuning, 'outbreak', locked);
-    expect([outbreak.genes, outbreak.amplitudePermille, outbreak.nicheCount]).toEqual([2, 250, 4]);
+    expect([outbreak.genes, outbreak.amplitudePermille, outbreak.nicheCount]).toEqual([2, 280, 4]);
     const pandemic = budgetFromTuning(content.tuning, 'pandemic', locked);
-    expect([pandemic.genes, pandemic.amplitudePermille, pandemic.nicheCount]).toEqual([3, 350, 5]);
+    expect([pandemic.genes, pandemic.amplitudePermille, pandemic.nicheCount]).toEqual([3, 300, 5]);
 
     // Замороженные гены передаются насквозь тем же массивом: второй копии флагов в ядре нет.
     expect(outbreak.lockedGenes).toBe(locked);

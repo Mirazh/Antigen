@@ -697,7 +697,8 @@ describe('ветка tuning целиком', () => {
     expect(tuning.evolution.ceilingA).toBe(1000);
     expect(tuning.evolution.ceilingB).toBe(150);
     expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
-    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    // D332: потолок межгруппового интервала — 100 (был 30); `min` и `total` прежние.
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 100, total: 600 });
     // D201: пороги ступеней деградации — отдельный ключ, а не бюджет среза главного потока.
     expect(tuning.evolution.degradeMs).toEqual({ full: 2500, half: 3000, lambda: 4000 });
     expect(tuning.worker.stepBudgetMs).toBe(4);
@@ -707,7 +708,8 @@ describe('ветка tuning целиком', () => {
     // D213: профиль фазы 0 читается из `difficulty.outbreak` действующими именами ключей.
     expect(tuning.difficulty.outbreak.niches).toBe(4);
     expect(tuning.difficulty.outbreak.mutationGenes).toBe(2);
-    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(250);
+    // D334: стартовые строки C9 пересчитаны (было 250).
+    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(280);
     expect(tuning.difficulty.outbreak.biomassMultPermille).toBe(1000);
     // D201: множитель очков — объект по сложностям, а не скаляр.
     expect(tuning.run.scoreMultPermille.outbreak).toBe(1000);

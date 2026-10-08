@@ -756,7 +756,7 @@ describe('tuning.json', () => {
     expect(tuning.evolution.evalBudgetMin).toBeGreaterThan(0); // минимум бюджета оценки, D30
     expect(tuning.evolution.kmeansIterations).toBeGreaterThan(0); // итераций k-means, §8.9
     expect(tuning.evolution.ceilingMaxPermille).toBeGreaterThan(0); // максимум потолка адаптации, §8.15
-    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 30), §8.11
+    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 100), §8.11, D332
     expect(tuning.evolution.spawnInterval.max).toBeGreaterThanOrEqual(tuning.evolution.spawnInterval.min);
     expect(tuning.evolution.spawnInterval.total).toBeGreaterThan(0);
     for (const id of Object.keys(tuning.fitnessWeights.lifetimeNormTicks).sort()) {
@@ -766,12 +766,12 @@ describe('tuning.json', () => {
 
   it('несёт числа §8.18, которых схема §24.3 не знала (дефект Y04)', () => {
     // Штрафы «застрял» и «выжившие на потолке» (3000 / 3000), итерации k-means (8), интервал
-    // спавна (10 / 30 / 600 тиков) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
+    // спавна (10 / 100 / 600 тиков, D332) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
     // день 3 писал бы литералы в ядре против §18.5.
     expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
     expect(tuning.fitnessWeights.capPenalty).toBe(3000);
     expect(tuning.evolution.kmeansIterations).toBe(8);
-    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 100, total: 600 });
     expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
     // D201: множитель очков — объект по сложностям (§12.5), а не скаляр.
     expect(tuning.run.scoreMultPermille).toEqual({ carrier: 800, outbreak: 1000, pandemic: 1300 });
@@ -823,7 +823,8 @@ describe('tuning.json', () => {
       // §11.4 D11: `B(w) = 100 + 25w + 2w²`; `B_eff = 1.5·B(w)` на босс-волнах 5/10/15/20.
       biomass: { b0: 100, a: 25, b: 2, bossMultPermille: 1500, bossWaves: [5, 10, 15, 20] },
       // §8.18 целиком: мю/лямбда 16/48, популяция 64, сиды 4, пороги и гистерезисы §8.10 (D18),
-      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201).
+      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201), потолок
+      // межгруппового интервала 100 (D332).
       evolution: {
         population: 64,
         mu: 16,
@@ -837,7 +838,7 @@ describe('tuning.json', () => {
         ceilingB: 150,
         ceilingMaxPermille: 6000,
         kmeansIterations: 8,
-        spawnInterval: { min: 10, max: 30, total: 600 },
+        spawnInterval: { min: 10, max: 100, total: 600 },
         nicheShares: { 3: [45, 33, 22], 4: [40, 25, 20, 15], 5: [35, 25, 18, 12, 10] },
         phenoEntropyThreshold: 1500,
         degenerateArmGen: 6,
@@ -846,26 +847,27 @@ describe('tuning.json', () => {
         immigrants: 4,
         evalBudgetMin: 60,
       },
-      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213).
+      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213). Амплитуды 285 / 280 / 300 и
+      // множитель `pandemic` 1100 — стартовые строки D334 (были 150 / 250 / 350 и 1200).
       difficulty: {
         carrier: {
           biomassMultPermille: 850,
           mutationGenes: 1,
-          mutationAmplitudePermille: 150,
+          mutationAmplitudePermille: 285,
           niches: 3,
           leakTargetPermille: 100,
         },
         outbreak: {
           biomassMultPermille: 1000,
           mutationGenes: 2,
-          mutationAmplitudePermille: 250,
+          mutationAmplitudePermille: 280,
           niches: 4,
           leakTargetPermille: 250,
         },
         pandemic: {
-          biomassMultPermille: 1200,
+          biomassMultPermille: 1100,
           mutationGenes: 3,
-          mutationAmplitudePermille: 350,
+          mutationAmplitudePermille: 300,
           niches: 5,
           leakTargetPermille: 450,
         },
