@@ -307,7 +307,8 @@ export { packFitness, packTelemetry, unpackFitness, unpackTelemetry } from './wo
 // flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
 // полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит
 // вместе с зонами после раннего доступа (D24). `buildBaseField` — то же базовое поле с направлениями:
-// по ним бот `dense` идёт кратчайшим маршрутом D329, не заводя своей копии цен клеток.
+// по ним бот `dense` шёл кратчайшим маршрутом D329, не заводя своей копии цен клеток; с D333 бот ходит
+// путями дикого типа (`flowFieldClass` + `buildFlowField`), а поле остаётся примитивом ядра.
 export type { ClassParams, FlowField } from './flowfield/flowfield';
 export {
   INF,

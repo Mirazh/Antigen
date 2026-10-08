@@ -158,15 +158,23 @@ describe('T-0.8.4 · headless-раннер забега', () => {
   });
 
   it(
-    'бот видит копию расстановки и карты ближайшей волны',
+    'бот видит копию расстановки, карты ближайшей волны и итог прошлой волны',
     () => {
-      const seen: { towers: number; cards: number; lastWave: number | null }[] = [];
+      const seen: {
+        towers: number;
+        cards: number;
+        lastWave: number | null;
+        lastResult: string | null;
+        eventWords: number;
+      }[] = [];
       const vandal: Builder = {
         build(ctx) {
           seen.push({
             towers: ctx.layout.towers.length,
             cards: ctx.cards.length,
             lastWave: ctx.lastWave?.wave ?? null,
+            lastResult: ctx.lastResult?.hash ?? null,
+            eventWords: ctx.lastResult?.events.length ?? 0,
           });
           const actions = cheapest.build(ctx);
           // Правка копии ничего не строит: строит только раннер.
@@ -180,6 +188,12 @@ describe('T-0.8.4 · headless-раннер забега', () => {
       expect(seen[0].cards).toBe(0);
       expect(seen[1].cards).toBe(3);
       expect(seen.map((s) => s.lastWave)).toEqual([null, 1, 2]);
+      // D333: итог прошлой волны — тот самый, что дал хэш её конца; до первой волны его нет.
+      expect(seen.map((s) => s.lastResult)).toEqual([null, run.waves[0].hashWaveEnd, run.waves[1].hashWaveEnd]);
+      // И журнал событий в нём настоящий: по нему бот видит, где ходили существа.
+      expect(seen[0].eventWords).toBe(0);
+      expect(seen[1].eventWords).toBeGreaterThan(0);
+      expect(seen[2].eventWords).toBeGreaterThan(0);
       expect(run.layout.towers).toHaveLength(3);
     },
     HEAVY_MS,

@@ -44,6 +44,7 @@ import type {
   MutationCard,
   Population,
   WaveIncomeParts,
+  WaveResult,
   WaveSpec,
 } from '@antigen/core';
 import {
@@ -70,7 +71,7 @@ import { anomalies, leakPermille, ttkTicks } from '../metrics/metrics';
 
 /**
  * Что бот знает в фазе строительства — ровно то, что видит игрок (§18.1, P-C): поле, свой АТФ, карты
- * ближайшей волны и состав прошлой. Геномов популяции здесь нет и быть не должно.
+ * ближайшей волны, состав прошлой и её ход. Геномов популяции здесь нет и быть не должно.
  *
  * Состояния забега бот не держит: один экземпляр обслуживает все забеги `runBots`, поэтому всё, что
  * ему нужно знать о забеге, приходит сюда. Боту, которому понадобится память (например, продажа
@@ -94,6 +95,11 @@ export interface BuildContext {
   readonly cards: readonly MutationCard[];
   /** Состав прошлой волны — то, что игрок видел на поле фенотипами (P-B); `null` до первой волны. */
   readonly lastWave: WaveSpec | null;
+  /**
+   * Итог прошлой волны: журнал событий, по которому видно, где ходили существа, — то, что игрок видел
+   * на экране (P-B, D333); `null` до первой волны.
+   */
+  readonly lastResult: WaveResult | null;
 }
 
 /**
@@ -275,6 +281,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
   let diversity: DiversityState = emptyDiversity();
   let spec: WaveSpec = firstWaveSpec(content, biome, difficulty, seed);
   let lastWave: WaveSpec | null = null;
+  let lastResult: WaveResult | null = null;
 
   // Забег начинается с пустого поля и стартового капитала (§11.1): расставляет бот.
   const layout: Layout = { biome: biome.id, towers: [], barriers: [], zones: [] };
@@ -295,6 +302,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       wave,
       cards: shown,
       lastWave,
+      lastResult,
     });
     const phase = applyActions(content, layout, actions, atp);
     atp -= phase.spent;
@@ -352,6 +360,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
     };
     rows.push(row);
     lastWave = spec;
+    lastResult = result;
 
     // После последней волны поколения нет: у автомата это `victory`.
     if (wave === waves) break;

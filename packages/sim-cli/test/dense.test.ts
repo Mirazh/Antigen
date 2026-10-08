@@ -1,10 +1,12 @@
 /**
- * Бот-строитель `dense` (T-0.8.5; D120, уточнено D329).
+ * Бот-строитель `dense` (T-0.8.5; D120, уточнено D329 и D333).
  *
  * Критерий карточки — два теста: «Тот же сид → та же расстановка» и «бот не ставит башню,
  * перекрывающую путь» (отказ `applyBuildAction`, бот берёт следующую клетку). Остальные держат шаги
- * D120 и оба места, которые закрыл D329: геном, против которого считается `dpsEffective`, и
- * покрытие маршрута по `distBase`.
+ * D120, оба места, которые закрыл D329 (геном для `dpsEffective`), и редакцию D333: бот покупает, пока
+ * хватает АТФ, контрмера из карты приоритетнее и при нехватке АТФ ничего другого не покупается,
+ * клетка выбирается по покрытию маршрута врага, а маршрут — это клетки, где существа прошлой волны
+ * провели не менее трёх «существо-тиков», и пути дикого типа по сосудам до первой волны.
  *
  * Перекрытие пути на `bloodstream` не воспроизводится вовсе: строма там нигде не единственная
  * дорога — ядро связано со входами сосудами. Поэтому кейс идёт на своей карте, где вход выходит в
@@ -17,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 
 import type {
   BiomeJson,
+  BuildAction,
   ContentIndex,
   Genome,
   Layout,
@@ -24,22 +27,28 @@ import type {
   RawContentFiles,
   TowerInstance,
   TuningJson,
+  WaveResult,
   WaveSpec,
 } from '@antigen/core';
 import {
   CellType,
+  EVENT_STRIDE,
+  EventType,
   GENE,
   GENE_COUNT,
   applyBuildAction,
+  applyLayout,
   dpsEffective,
+  emptyTelemetry,
+  loadContent,
   makeGrid,
+  towerRadiusUnits,
   walkable,
   wildTypeGenome,
-  loadContent,
 } from '@antigen/core';
 
 import type { DenseDecision } from '../src/bots/dense';
-import { denseBot, routeCells } from '../src/bots/dense';
+import { MIN_ROUTE_CREATURE_TICKS, denseBot, observedRouteCells, wildRouteCells } from '../src/bots/dense';
 import type { BuildContext } from '../src/bots/index';
 import { meanWaveGenome, runBotRun } from '../src/bots/index';
 import { contentPath, loadContentFromDisk } from '../src/content';
@@ -48,11 +57,14 @@ const content = loadContentFromDisk();
 const BIOME = 'biome:bloodstream';
 const SEED = 0x3a7f19c2;
 
+/** Клетка в мировых единицах (§17.2): позиции в журнале волны лежат в них. */
+const CELL_UNITS = 1024;
+
 function emptyLayout(biome: string): Layout {
   return { biome, towers: [], barriers: [], zones: [] };
 }
 
-/** Контекст фазы строительства на пустом поле. */
+/** Контекст фазы строительства на пустом поле до первой волны. */
 function context(c: ContentIndex, biome: string, overrides: Partial<BuildContext> = {}): BuildContext {
   return {
     content: c,
@@ -62,19 +74,26 @@ function context(c: ContentIndex, biome: string, overrides: Partial<BuildContext
     wave: 1,
     cards: [],
     lastWave: null,
+    lastResult: null,
     ...overrides,
   };
 }
 
-/** Решение бота на одной фазе. */
-function decide(ctx: BuildContext): {
-  decision: DenseDecision;
-  actions: ReturnType<ReturnType<typeof denseBot>['build']>;
-} {
-  let decision: DenseDecision | undefined;
-  const actions = denseBot({ onDecision: (d) => (decision = d) }).build(ctx);
-  if (decision === undefined) throw new Error('бот не сообщил решения');
-  return { decision, actions };
+/** План бота на одной фазе: все его решения по порядку и итоговые действия. */
+function plan(ctx: BuildContext): { decisions: DenseDecision[]; actions: BuildAction[] } {
+  const decisions: DenseDecision[] = [];
+  const actions = denseBot({ onDecision: (d) => decisions.push(d) }).build(ctx);
+  return { decisions, actions };
+}
+
+/** Башни из действий `build`, по порядку. */
+function towersOf(actions: readonly BuildAction[]): string[] {
+  return actions.map((a) => (a.type === 'build' ? a.tower : a.type));
+}
+
+/** Клетки из действий `build`, по порядку. */
+function cellsOf(actions: readonly BuildAction[]): number[] {
+  return actions.map((a) => (a.type === 'build' ? a.cell : -1));
 }
 
 /** Карта с подсказками-башнями — остальные поля не читает ни бот, ни раннер. */
@@ -133,6 +152,71 @@ function waveOf(genome: Genome, count: number): WaveSpec {
     groups: [{ genome, count, spawnIndex: 0 } as WaveSpec['groups'][number]],
     fallback: false,
   };
+}
+
+/**
+ * Итог волны с заданным журналом событий: остальные поля нейтральны — бот читает только `events`.
+ * Журнал собирается тестом по §17.5, а не прогоном: так порог «не менее трёх существо-тиков» виден
+ * до единицы, а не угадывается по тому, как долго существо идёт через клетку.
+ */
+function resultWith(c: ContentIndex, biome: string, events: readonly number[]): WaveResult {
+  return {
+    hash: '0000000000000000',
+    ticks: 0,
+    leakedBiomass: 0,
+    killedBiomass: 0,
+    spawnedBiomass: 0,
+    coreDamage: 0,
+    killed: 0,
+    leaked: 0,
+    survived: 0,
+    deathHeat: new Int32Array(0),
+    leakHeat: new Int32Array(0),
+    telemetry: [],
+    total: emptyTelemetry(emptyLayout(biome), c.biomes[biome]),
+    events: Int32Array.from(events),
+  };
+}
+
+/** Записи `MOVE` существа в клетке: `[tick, type, id, 0, x, y]`, позиция — середина клетки (D117). */
+function moves(width: number, cell: number, creatureTicks: number): number[] {
+  const x = (cell % width) * CELL_UNITS + CELL_UNITS / 2;
+  const y = Math.trunc(cell / width) * CELL_UNITS + CELL_UNITS / 2;
+  const out: number[] = [];
+  for (let tick = 0; tick < creatureTicks; tick++) out.push(tick, EventType.MOVE, tick, 0, x, y);
+  expect(out.length).toBe(creatureTicks * EVENT_STRIDE);
+  return out;
+}
+
+/**
+ * Эталон выбора клетки (D120, D333): среди клеток, на которых постройка допустима, — наибольшее
+ * число клеток маршрута в радиусе башни по центрам клеток (D106: включительно), при равенстве —
+ * меньший индекс. Считается вещественной геометрией в клетках, а не целыми мировыми единицами бота.
+ */
+function expectedCell(
+  c: ContentIndex,
+  layout: Layout,
+  tower: string,
+  route: readonly number[],
+): { cell: number; coverage: number } {
+  const biome = c.biomes[layout.biome];
+  const grid = makeGrid(biome);
+  applyLayout(grid, layout);
+  const radius = towerRadiusUnits(c.towers[tower]) / CELL_UNITS;
+  let best = { cell: -1, coverage: -1 };
+  for (let cell = 0; cell < grid.cells.length; cell++) {
+    if (grid.cells[cell] !== CellType.buildable) continue;
+    const trial: Layout = { ...layout, towers: [...layout.towers] };
+    if (!applyBuildAction(c, trial, { type: 'build', tower, cell }).ok) continue;
+    let coverage = 0;
+    for (const r of route) {
+      const dx = (r % biome.width) - (cell % biome.width);
+      const dy = Math.trunc(r / biome.width) - Math.trunc(cell / biome.width);
+      if (dx * dx + dy * dy <= radius * radius) coverage++;
+    }
+    if (coverage > best.coverage) best = { cell, coverage };
+  }
+  return best;
 }
 
 /**
@@ -196,9 +280,9 @@ describe('T-0.8.5 · бот-строитель dense', () => {
       expect(first.layout.towers.map((t) => [t.type, t.x, t.y])).toEqual(
         second.layout.towers.map((t) => [t.type, t.x, t.y]),
       );
-      // Не пусто: одна покупка за фазу, пока хватает АТФ (D120).
+      // Не пусто и не по одной башне: на стартовые 300 АТФ первая фаза покупает несколько (D333).
       expect(first.layout.towers.length).toBeGreaterThan(0);
-      for (const wave of first.waves) expect(wave.built.length).toBeLessThanOrEqual(1);
+      expect(first.waves[0].built.length).toBeGreaterThan(1);
     },
     HEAVY_MS,
   );
@@ -216,28 +300,92 @@ describe('T-0.8.5 · бот-строитель dense', () => {
     ).toBe(false);
 
     // Карта называет макрофаг — бот берёт его, радиус известен: 2.5 клетки.
-    const { decision, actions } = decide(context(choke, CHOKE.id, { cards: [card(['tower:macrophage'])] }));
-    expect(decision.reason).toBe('counter');
-    expect(decision.refusedCells).toBe(1);
-    expect(actions).toEqual([{ type: 'build', tower: 'tower:macrophage', cell: next }]);
+    const { decisions, actions } = plan(context(choke, CHOKE.id, { cards: [card(['tower:macrophage'])], atp: 1000 }));
+    expect(decisions[0].reason).toBe('counter');
+    expect(decisions[0].refusedCells).toBe(1);
+    expect(actions[0]).toEqual({ type: 'build', tower: 'tower:macrophage', cell: next });
     // Покрытие (2, 2) по центрам клеток и включительно (D106): ряд маршрута на dy = 1, |dx| ≤ 2 —
     // клетки (0..4, 1), пять штук.
-    expect(decision.coverage).toBe(5);
+    expect(decisions[0].coverage).toBe(5);
+
+    // Подходящих клеток больше нет — единственная оставшаяся рвёт путь: цикл покупок кончается, а не
+    // зацикливается и не ставит башню туда, где её не принял бы `applyBuildAction`.
+    expect(actions).toHaveLength(1);
+    const last = decisions[decisions.length - 1];
+    expect(last.affordable).toBe(true);
+    expect(last.cell).toBe(-1);
+    expect(last.refusedCells).toBe(1);
+    expect(cellsOf(actions)).not.toContain(blocking);
   });
 
-  it('контрмера-башня из карты, которой нет на поле, покупается; не хватает АТФ — бот копит (D120)', () => {
+  it('на стартовый капитал бот покупает несколько башен и не тратит больше, чем есть (D333)', () => {
+    const ctx = context(content, BIOME);
+    const { decisions, actions } = plan(ctx);
+
+    expect(ctx.atp).toBe(content.tuning.economy.startAtp);
+    expect(actions.length).toBeGreaterThan(1);
+    const spent = towersOf(actions).reduce((sum, tower) => sum + content.towers[tower].cost, 0);
+    expect(spent).toBeLessThanOrEqual(ctx.atp);
+
+    // Покупки идут, пока хватает АТФ: последнее решение — «не хватает», а остаток меньше цены башни,
+    // которую бот купил бы следующей.
+    const last = decisions[decisions.length - 1];
+    expect(last.affordable).toBe(false);
+    expect(last.cell).toBe(-1);
+    expect(ctx.atp - spent).toBeLessThan(content.towers[last.tower].cost);
+
+    // План исполним с нуля: каждое действие принимает `applyBuildAction`, клетки не повторяются.
+    const layout = emptyLayout(BIOME);
+    for (const action of actions) expect(applyBuildAction(content, layout, action).ok).toBe(true);
+    expect(new Set(cellsOf(actions)).size).toBe(actions.length);
+  });
+
+  it('контрмера из карты покупается первой и один раз, дальше бот продолжает покупки (D333)', () => {
+    const counter = 'tower:complement';
+    const { decisions, actions } = plan(context(content, BIOME, { cards: [card([counter])], atp: 1000 }));
+
+    expect(decisions[0].reason).toBe('counter');
+    expect(towersOf(actions)[0]).toBe(counter);
+    // Башни, купленной в этой же фазе, «на поле» ещё нет, но бот её учитывает: второй раз контрмера не
+    // покупается, и дальше выбор идёт по урону за цену.
+    expect(towersOf(actions).filter((tower) => tower === counter)).toHaveLength(1);
+    expect(actions.length).toBeGreaterThan(1);
+    expect(decisions[1].reason).toBe('dps');
+  });
+
+  it('не хватает АТФ на контрмеру — бот копит и не покупает ничего другого (D120, D333)', () => {
     const counter = 'tower:complement';
     const cost = content.towers[counter].cost;
-    const bought = decide(context(content, BIOME, { cards: [card([counter])], atp: cost }));
-    expect(bought.decision.reason).toBe('counter');
-    expect(bought.actions).toEqual([{ type: 'build', tower: counter, cell: bought.decision.cell }]);
-
-    // АТФ меньше цены контрмеры, хотя на другую башню его хватило бы: бот не покупает ничего.
     const cheapest = Math.min(...Object.values(content.towers).map((t) => t.cost));
     expect(cheapest).toBeLessThan(cost);
-    const saved = decide(context(content, BIOME, { cards: [card([counter])], atp: cost - 1 }));
-    expect(saved.decision.affordable).toBe(false);
+
+    // АТФ меньше цены контрмеры, хотя на более дешёвую башню его хватило бы: бот не покупает ничего.
+    const saved = plan(context(content, BIOME, { cards: [card([counter])], atp: cost - 1 }));
+    expect(saved.decisions).toHaveLength(1);
+    expect(saved.decisions[0].affordable).toBe(false);
     expect(saved.actions).toEqual([]);
+
+    // Хватает ровно на контрмеру: покупка есть, остаток нулевой.
+    const exact = plan(context(content, BIOME, { cards: [card([counter])], atp: cost }));
+    expect(towersOf(exact.actions)).toEqual([counter]);
+  });
+
+  it('копит и в середине фазы: вторая контрмера не по карману — дешёвые башни не покупаются (D333)', () => {
+    const first = 'tower:complement';
+    const second = 'tower:neutrophil';
+    const firstCost = content.towers[first].cost;
+    const secondCost = content.towers[second].cost;
+    const cheapest = Math.min(...Object.values(content.towers).map((t) => t.cost));
+    // После первой контрмеры остаток на одну монету меньше второй, но больше самой дешёвой башни.
+    const atp = firstCost + secondCost - 1;
+    expect(atp - firstCost).toBeGreaterThanOrEqual(cheapest);
+
+    const { decisions, actions } = plan(context(content, BIOME, { cards: [card([first, second])], atp }));
+    expect(towersOf(actions)).toEqual([first]);
+    const last = decisions[decisions.length - 1];
+    expect(last.reason).toBe('counter');
+    expect(last.tower).toBe(second);
+    expect(last.affordable).toBe(false);
   });
 
   it('контрмера, которая уже стоит на поле, не считается: выбор идёт по урону за цену', () => {
@@ -245,22 +393,24 @@ describe('T-0.8.5 · бот-строитель dense', () => {
     const layout = emptyLayout(BIOME);
     const cell = routeNeighbour(content, layout);
     expect(applyBuildAction(content, layout, { type: 'build', tower: counter, cell }).ok).toBe(true);
-    const { decision } = decide(context(content, BIOME, { cards: [card([counter])], layout, atp: 1000 }));
-    expect(decision.reason).toBe('dps');
+    const { decisions } = plan(context(content, BIOME, { cards: [card([counter])], layout, atp: 1000 }));
+    expect(decisions[0].reason).toBe('dps');
   });
 
   it('dpsEffective считается против среднего генома прошлой волны, до первой волны — против дикого типа (D329)', () => {
     const wild = wildTypeGenome(content);
-    const first = decide(context(content, BIOME, { atp: 1000 }));
-    expect(first.decision.tower).toBe(expectedTower(content, wild));
+    const first = plan(context(content, BIOME, { atp: 1000 }));
+    expect(first.decisions[0].tower).toBe(expectedTower(content, wild));
 
     // Прошлая волна — сплошь стойкие к кинетике: башня кинетического урона теряет свою долю.
     const resistant = Int32Array.from(wild);
     resistant[GENE.resist_kinetic] = content.genes[GENE.resist_kinetic].max * content.genes[GENE.resist_kinetic].scale;
     const lastWave = waveOf(resistant, 10);
-    const later = decide(context(content, BIOME, { atp: 1000, wave: 2, lastWave }));
-    expect(later.decision.tower).toBe(expectedTower(content, meanWaveGenome(lastWave)));
-    expect(later.decision.tower).not.toBe(first.decision.tower);
+    const later = plan(
+      context(content, BIOME, { atp: 1000, wave: 2, lastWave, lastResult: resultWith(content, BIOME, []) }),
+    );
+    expect(later.decisions[0].tower).toBe(expectedTower(content, meanWaveGenome(lastWave)));
+    expect(later.decisions[0].tower).not.toBe(first.decisions[0].tower);
   });
 
   it('средний геном волны — вес по числу существ, усечение к целому (D329)', () => {
@@ -284,16 +434,125 @@ describe('T-0.8.5 · бот-строитель dense', () => {
     expect(mean[GENE.path_preference]).toBe(0); // −1 / 4 → к нулю, а не вниз
   });
 
-  it('маршрут D329 — клетки от каждого входа до ядра, общие клетки один раз', () => {
-    const biome = content.biomes[BIOME];
-    const route = Array.from(routeCells(biome));
-    const grid = makeGrid(biome);
+  it('бот без памяти: тот же контекст дважды даёт тот же план', () => {
+    const bot = denseBot();
+    const ctx = context(content, BIOME, { atp: 700, cards: [card(['tower:neutrophil'])] });
+    expect(bot.build(ctx)).toEqual(bot.build(ctx));
+    expect(denseBot().build(ctx)).toEqual(bot.build(ctx));
+  });
+});
 
+describe('D333 · маршрут врага: пути дикого типа до первой волны, дальше — где ходили существа', () => {
+  it('путь первой фазы — сосуды: 54 клетки, ни одной стромы на bloodstream', () => {
+    const biome = content.biomes[BIOME];
+    const grid = makeGrid(biome);
+    const route = Array.from(wildRouteCells(content, biome));
+
+    expect(route).toHaveLength(54);
     expect(new Set(route).size).toBe(route.length);
     expect([...route].sort((x, y) => x - y)).toEqual(route);
+    // Строма (`buildable`) — единственная клетка, где игрок ставит башни; дикий тип по ней не ходит
+    // (D309), и в маршрут она не входит.
+    for (const cell of route) {
+      expect(grid.cells[cell], `клетка ${cell}`).not.toBe(CellType.buildable);
+      expect(walkable(grid, cell)).toBe(true);
+    }
     for (const spawn of biome.spawns) expect(route).toContain(spawn.y * biome.width + spawn.x);
     expect(route.some((cell) => grid.cells[cell] === CellType.core_organ)).toBe(true);
-    for (const cell of route) expect(walkable(grid, cell)).toBe(true);
+  });
+
+  it('до первой волны покрытие клетки считается по путям дикого типа, а клетка — первая из лучших (D333)', () => {
+    const biome = content.biomes[BIOME];
+    const route = Array.from(wildRouteCells(content, biome));
+    const layout = emptyLayout(BIOME);
+    const { decisions, actions } = plan(context(content, BIOME, { atp: 1000 }));
+
+    // Каждая покупка фазы — лучшая по покрытию клетка из допустимых на расстановке, куда прошлые
+    // покупки этой же фазы уже поставлены; при равенстве — меньший индекс (то есть `(y, x)`).
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (action.type !== 'build') throw new Error('ожидалась постройка');
+      const expected = expectedCell(content, layout, action.tower, route);
+      expect({ cell: action.cell, coverage: decisions[i].coverage }, `покупка ${i}`).toEqual(expected);
+      expect(applyBuildAction(content, layout, action).ok).toBe(true);
+    }
+    expect(actions.length).toBeGreaterThan(1);
+  });
+
+  it('существо-тики считаются по записям MOVE, порог — три: ровно на пороге клетка входит, ниже — нет', () => {
+    const biome = content.biomes[BIOME];
+    const width = biome.width;
+    const at = (x: number, y: number): number => y * width + x;
+    expect(MIN_ROUTE_CREATURE_TICKS).toBe(3);
+
+    // Клетки одного ряда: ровно порог, на единицу ниже порога, заметно выше.
+    const events = [
+      ...moves(width, at(5, 2), MIN_ROUTE_CREATURE_TICKS),
+      ...moves(width, at(6, 2), MIN_ROUTE_CREATURE_TICKS - 1),
+      ...moves(width, at(7, 2), MIN_ROUTE_CREATURE_TICKS + 4),
+    ];
+    // Записи не движения на клетки не работают, даже когда их слова `a` и `b` выглядят позицией:
+    // три `HIT` с «координатами» клетки (8, 2) прошли бы порог, если бы декодер не смотрел на тип.
+    for (let k = 0; k < MIN_ROUTE_CREATURE_TICKS; k++) {
+      events.push(k, EventType.HIT, 99, 0, 8 * CELL_UNITS + CELL_UNITS / 2, 2 * CELL_UNITS + CELL_UNITS / 2);
+    }
+    const route = Array.from(observedRouteCells(biome, resultWith(content, BIOME, events)));
+
+    expect(route).toEqual([at(5, 2), at(7, 2)]);
+  });
+
+  it('счёт идёт по существо-тикам, а не по существам: одно существо, три тика в клетке — клетка входит', () => {
+    const biome = content.biomes[BIOME];
+    const cell = 3 * biome.width + 9;
+    // Три записи одного и того же существа (id 7) подряд в одной клетке.
+    const x = (cell % biome.width) * CELL_UNITS + 100;
+    const y = Math.trunc(cell / biome.width) * CELL_UNITS + 900;
+    const events = [
+      0,
+      EventType.MOVE,
+      7,
+      0,
+      x,
+      y,
+      1,
+      EventType.MOVE,
+      7,
+      0,
+      x + 5,
+      y,
+      2,
+      EventType.MOVE,
+      7,
+      0,
+      x + 10,
+      y,
+    ];
+    expect(Array.from(observedRouteCells(biome, resultWith(content, BIOME, events)))).toEqual([cell]);
+  });
+
+  it('после первой волны бот считает покрытие по наблюдаемому маршруту, а не по путям дикого типа', () => {
+    const biome = content.biomes[BIOME];
+    const width = biome.width;
+    const visited = 2 * width + 5; // клетка сосуда, на которой существа провели три тика
+    const lastResult = resultWith(content, BIOME, moves(width, visited, MIN_ROUTE_CREATURE_TICKS));
+    const route = Array.from(observedRouteCells(biome, lastResult));
+    expect(route).toEqual([visited]);
+
+    // АТФ ровно на одну покупку лучшей башни (до первой волны — против дикого типа, D329).
+    const tower = expectedTower(content, wildTypeGenome(content));
+    const atp = content.towers[tower].cost;
+    const observed = plan(context(content, BIOME, { atp, wave: 2, lastResult }));
+    const wild = plan(context(content, BIOME, { atp, wave: 1 }));
+
+    // Маршрут из одной клетки: покрытие любой клетки — ноль или единица, и бот берёт лучшую по тому
+    // же правилу, что и на путях дикого типа.
+    expect(observed.decisions[0].tower).toBe(tower);
+    const expected = expectedCell(content, emptyLayout(BIOME), tower, route);
+    expect(expected.coverage).toBe(1);
+    expect(observed.decisions[0].coverage).toBe(1);
+    expect(cellsOf(observed.actions)).toEqual([expected.cell]);
+    // Пути дикого типа покрывают больше: решение действительно зависит от источника маршрута.
+    expect(wild.decisions[0].coverage).toBeGreaterThan(observed.decisions[0].coverage);
   });
 });
 

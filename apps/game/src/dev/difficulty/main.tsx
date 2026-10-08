@@ -461,7 +461,7 @@ function App(): ReactElement {
             <label>
               Бот
               <select value="dense" disabled>
-                <option value="dense">dense (D120, D329)</option>
+                <option value="dense">dense (D120, D329, D333)</option>
               </select>
             </label>
           </div>
@@ -552,7 +552,7 @@ function App(): ReactElement {
             </section>
             <section className="panel">
               <h3>АТФ на начало фазы строительства</h3>
-              <p className="muted">Медиана. Бот покупает одну башню за фазу (D120) — остаток копится.</p>
+              <p className="muted">Медиана. Бот покупает, пока хватает АТФ (D333), — остаток копится.</p>
               <CurveChart
                 waves={maxWaves}
                 max={Math.max(
