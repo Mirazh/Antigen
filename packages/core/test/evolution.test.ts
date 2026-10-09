@@ -2464,9 +2464,9 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       amplitudePermille: testBudget().amplitudePermille,
     });
 
-    // ⚠ Потолок адаптации на пути мутации сегодня мёртв: правило 8 стоит в порядке ПОЛНОЙ
-    // нормализации, а в `normalizeMutation` его подключает T-0.8.2 (день 8). Поэтому `ceilingPermille`
-    // держится этой проверкой, а не поведением `evolve`: поведением его станет видно только на дне 8.
+    // Потолок адаптации виден и поведением `evolve` (T-0.8.2 подключил правило 8 к `normalizeMutation`):
+    // линия из 1 000 поколений на потолке следующей волны вышла бы за потолок завершённой —
+    // `ceiling.test.ts`. Здесь он держится по имени, рядом с пределом стоимости.
     expect(generationLimits(tuning, COSTLY_WAVE, testBudget()).ceilingPermille).not.toBe(ceiling(tuning, target));
   });
 

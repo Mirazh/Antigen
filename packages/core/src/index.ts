@@ -121,9 +121,9 @@ export {
 export { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual, visualKey } from './genome/quantize';
 // genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
 // `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
-// вернулся шаг починки D131; правило 8 при этом действует только в `normalizeFull` (так его
-// называет D203), а его подключение в `normalizeMutation` и тест на 1 000 поколений остаются за
-// T-0.8.2. `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
+// вернулся шаг починки D131; правило 8 день 3 подключил только к `normalizeFull` (так его называет
+// D203), а в `normalizeMutation` его подключил T-0.8.2 вместе с тестом на 1 000 поколений
+// (`ceiling.test.ts`). `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
 export type { GenomeLimits } from './genome/normalize';
 export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from './genome/normalize';
 

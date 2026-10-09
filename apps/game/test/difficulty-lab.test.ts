@@ -59,7 +59,8 @@ describe('Лаборатория сложности · рычаги и проф�
       'evolution.mu',
       'evolution.lambda',
       'evolution.runsPerGeneration',
-      'evolution.ceilingB',
+      'evolution.ceilingA',
+      'evolution.ceilingMaxPermille',
       'evolution.immigrants',
       'biomass.bossMultPermille',
       'economy.sellRefundPermille',
@@ -92,6 +93,18 @@ describe('Лаборатория сложности · рычаги и проф�
 
     const experiment = validateProfile(profile({ 'economy.killDivisor': 6 }), BASE);
     expect(experiment.map((i) => i.level)).toEqual(['experiment']);
+  });
+
+  it('ceilingB — рычаг с пределом §8.18 с T-0.8.2: потолок адаптации действует на мутации', () => {
+    // До T-0.8.2 правило 8 не действовало на мутацию, и правка не сдвинула бы волны — ключ был закрыт.
+    // Теперь он рычаг в пределах 100…200 ‰; ceilingA и ceilingMaxPermille остаются закрытыми: диапазона
+    // канона у них нет.
+    expect(LEVERS.map((l) => l.path)).toContain('evolution.ceilingB');
+    expect(validateProfile(profile({ 'evolution.ceilingB': 120 }), BASE)).toEqual([]);
+    const over = validateProfile(profile({ 'evolution.ceilingB': 250 }), BASE);
+    expect(over.map((i) => [i.key, i.level])).toEqual([['evolution.ceilingB', 'error']]);
+    const locked = validateProfile(profile({ 'evolution.ceilingA': 1200 }), BASE);
+    expect(locked.map((i) => i.level)).toEqual(['error']);
   });
 
   it('сумма четырёх весов приспособленности обязана остаться 10000 (§8.18)', () => {

@@ -13,14 +13,13 @@
  * **Порядок операций фиксирован** (D203): 1, затем 9, затем 2, 3, 7, 8. Ограничения
  * перепроверяются после КАЖДОГО исправления; произвольного предела в три прохода нет.
  *
- * **Правило 8 в этом порядке принадлежит ПОЛНОЙ нормализации.** Так его называет сам D203
- * («порядок операций полной нормализации»), и на нём же стоит `GenomeLimits.ceilingPermille` из
- * D202. В `normalizeMutation` день 3 потолок адаптации НЕ подключает: и поле «Не входит» карточки
- * T-0.3.2, и объём T-0.8.2 отдают «подключение правила 8 в `normalizeMutation`» дню 8 — вместе с
- * тестом на 1 000 поколений. Из дня 8 в день 3 решением D203 вернулся только шаг починки D131, и
- * он здесь есть. Инлайн-комментарий §8.17 («потолок 1.0 + 0.15·w» в строке вызова
- * `normalizeMutation`) описывает конечное состояние дня 8, а не объём дня 3; расхождение названо в
- * отчёте задачи.
+ * **Правило 8 действует в обеих формах** (T-0.8.2). День 3 подключил его только к ПОЛНОЙ
+ * нормализации — так D203 называл «порядок операций полной нормализации», а подключение в
+ * `normalizeMutation` карточка T-0.3.2 отдавала дню 8 вместе с тестом на 1 000 поколений
+ * (`ceiling.test.ts`). Шаг починки D131 вернулся в день 3 решением D203 и работает у обеих форм
+ * одинаково, поэтому подключение свелось к одной записи в порядке правил: `ceilingPermille` из
+ * `GenomeLimits` (D202) читают обе формы. Инлайн-комментарий §8.17 («потолок 1.0 + 0.15·w» в строке
+ * вызова `normalizeMutation`) описывает именно это состояние.
  *
  * **Почему цикл конечен.** Сертификат завершения — сумма модулей дельт по правимым генам
  * (`deltaSum`). Она целая, снизу ограничена нулём, каждое исправление её строго уменьшает, а
@@ -74,7 +73,7 @@ export interface GenomeLimits {
    *
    * Поле стоит в структуре с дня 3, потому что структуру задаёт D202 («в нормализатор передаются
    * уже вычисленные ограничения — потолок адаптации и максимальная стоимость»), а не карточка дня.
-   * Читает его пока только `normalizeFull`: подключение правила 8 в `normalizeMutation` — T-0.8.2.
+   * Читают его обе формы: `normalizeFull` — с дня 3, `normalizeMutation` — с T-0.8.2.
    */
   readonly ceilingPermille: number;
   /** Предел стоимости существа — `floor(B_eval / 2)` (правило 7); считает `evaluate` (§8.6). */
@@ -94,12 +93,10 @@ export interface GenomeLimits {
 type ConstraintRule = 2 | 3 | 7 | 8;
 
 /**
- * Тот же порядок списком — обход детерминирован (§17.2). Списков два, и различаются они ровно
- * правилом 8: D203 ставит его в порядок ПОЛНОЙ нормализации, а подключение в `normalizeMutation`
- * — объём T-0.8.2. Порядок первых трёх правил у обеих форм общий.
+ * Тот же порядок списком — обход детерминирован (§17.2). Список один на обе формы: до T-0.8.2 их
+ * было два, и различались они ровно правилом 8, которого не было у нормализации мутации.
  */
-const RULE_ORDER_FULL: readonly ConstraintRule[] = [2, 3, 7, 8];
-const RULE_ORDER_MUTATION: readonly ConstraintRule[] = [2, 3, 7];
+const RULE_ORDER: readonly ConstraintRule[] = [2, 3, 7, 8];
 
 /**
  * Три стойкости группы `resist` (правило 2). Перечислены поимённо, а не собраны обходом
@@ -229,7 +226,7 @@ function normalize(
   // Правила 2, 3, 7, 8 — по одному исправлению за проход, с полной перепроверкой после каждого.
   let certificate = deltaSum(g, baseline, adjustable);
   while (certificate > 0) {
-    const rule = firstViolated(content, g, limits, full);
+    const rule = firstViolated(content, g, limits);
     if (rule === 0) return;
     const fixed = fixViolation(content, g, baseline, adjustable, rule, limits, full);
     const next = deltaSum(g, baseline, adjustable);
@@ -350,11 +347,10 @@ function resistLimit(content: ContentIndex): number {
   return toStorage(constraint.max, gene.scale);
 }
 
-/** Первое нарушенное ограничение в порядке D203, либо 0. Правило 8 — только у полной формы. */
-function firstViolated(content: ContentIndex, g: Genome, limits: GenomeLimits, full: boolean): ConstraintRule | 0 {
-  const order = full ? RULE_ORDER_FULL : RULE_ORDER_MUTATION;
-  for (let k = 0; k < order.length; k++) {
-    const rule = order[k];
+/** Первое нарушенное ограничение в порядке D203, либо 0. */
+function firstViolated(content: ContentIndex, g: Genome, limits: GenomeLimits): ConstraintRule | 0 {
+  for (let k = 0; k < RULE_ORDER.length; k++) {
+    const rule = RULE_ORDER[k];
     if (measure(content, g, rule) > limitOf(content, rule, limits)) return rule;
   }
   return 0;

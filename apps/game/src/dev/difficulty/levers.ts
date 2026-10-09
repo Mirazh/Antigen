@@ -216,6 +216,16 @@ export const LEVERS: readonly Lever[] = [
     note: 'Устойчивость разбиения на ниши',
   },
   {
+    path: 'evolution.ceilingB',
+    label: 'Потолок адаптации: прирост за волну',
+    group: 'Эволюция',
+    kind: 'int',
+    status: 'canon',
+    range: { min: 100, max: 200, source: '§8.18 ⚠' },
+    unit: '‰',
+    note: 'Сколько нормированных отклонений от дикого типа штамм вправе набрать за волну (правило 8, D17); действует с T-0.8.2',
+  },
+  {
     path: 'evolution.evalBudgetMin',
     label: 'Бюджет оценки: минимум',
     group: 'Эволюция',
@@ -314,8 +324,8 @@ export const LOCKED_KEYS: readonly LockedKey[] = [
   },
   { path: 'evolution.runsPerGeneration', reason: 'мёртвый дубль: прогонов = популяция × сиды (D208)' },
   {
-    path: 'evolution.ceilingA, ceilingB, ceilingMaxPermille',
-    reason: 'на мутации не действуют до T-0.8.2 (Р2): правка не сдвинула бы волны',
+    path: 'evolution.ceilingA, ceilingMaxPermille',
+    reason: 'действуют с T-0.8.2, но диапазона канона у них нет: §8.18 даёт его только ручке ceilingB (она рычаг)',
   },
   {
     path: 'evolution.entropy*, degenerate*, phenoEntropyThreshold, immigrants',
