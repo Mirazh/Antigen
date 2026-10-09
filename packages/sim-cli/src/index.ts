@@ -271,19 +271,24 @@ function renderBots(report: RunsReport): string[] {
   const { conditions: c, summary: s } = report;
   const sign = s.deltaPermille > 0 ? '+' : '';
   // Волны гибели — гистограммой «волна ×число»: у сотни забегов список подряд не читается.
-  const byWave = new Map<number, number>();
-  for (const wave of s.defeatWaves) byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
-  const defeats =
-    byWave.size === 0
+  const histogram = (waves: readonly number[]): string => {
+    const byWave = new Map<number, number>();
+    for (const wave of waves) byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
+    return byWave.size === 0
       ? 'нет'
       : [...byWave.entries()]
           .sort((a, b) => a[0] - b[0])
           .map(([wave, count]) => `${wave} ×${count}`)
           .join(', ');
+  };
+  const defeats = histogram(s.defeatWaves);
+  // Отчёт, загруженный из файла до T-0.8.1, сводки ступени не несёт.
+  const steps = histogram(s.stepDownWaves ?? []);
   return [
     `bots ${c.bot} · ${c.difficulty} · забегов: ${c.runs}, волн: ${c.waves} · сид ${c.masterSeed} · контент ${report.contentHash}`,
     `  leak_permille[${s.leakWave}]  медиана ${s.medianLeakPermille} ‰, цель ${c.leakTargetPermille} ‰, разница ${sign}${s.deltaPermille} ‰`,
     `  defeated_runs      ${s.defeatedRuns} из ${c.runs}; волны гибели: ${defeats}`,
+    `  step_down_runs     ${s.stepDownRuns ?? 0} из ${c.runs}; ступень D132 после волн: ${steps}`,
     `  fallback_rate      ${s.fallbackRatePermille} ‰; аномалий ${s.anomalies}; отказов конвейера ${s.pipelineErrors}`,
     `  время              ${(report.timing.msTotal / 1000).toFixed(1)} с, ${report.timing.msPerRun} мс на забег`,
   ];

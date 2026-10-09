@@ -127,6 +127,8 @@ function runModel(patch: Partial<RunModel> = {}): RunModel {
     coreHp: content.tuning.run.coreHp,
     evolving: false,
     masterSeed: SAMPLE_SEED,
+    difficulty: 'outbreak',
+    stepDown: { badWaves: 0, steppedAfterWave: 0 },
     mode: 'fallback',
     waveSpec: waveSpec(wave),
     population: emptyPopulation(SAMPLE_GENERATION),

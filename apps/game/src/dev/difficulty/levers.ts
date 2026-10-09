@@ -328,6 +328,10 @@ export const LOCKED_KEYS: readonly LockedKey[] = [
   { path: 'biomass.bossMultPermille, bossWaves', reason: 'мёртвые до T-1.4 (D149)' },
   { path: 'economy.sellRefundPermille, relocateFeePermille', reason: 'мёртвые до T-1.14' },
   { path: 'run.scoreMultPermille', reason: 'мёртвый: очки забега фазы 0 не считаются' },
+  {
+    path: 'run.stepDownLeakPermille, stepDownWaves',
+    reason: 'определение правила D132 (D335), а не рычаг: меняется решением D; ступень видна в колонке «Ступень D132»',
+  },
   { path: 'run.waves', reason: 'длина забега: цель C9 стоит на 15-й волне' },
   { path: 'timers.*', reason: 'мёртвые до T-1.3; давят только на людей, бот их не видит' },
   { path: 'worker.*, evolution.degradeMs', reason: 'инструмент, а не сложность' },

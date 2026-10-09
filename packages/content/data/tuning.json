@@ -76,6 +76,8 @@
     "coreHp": 667,
     "coreHpRestore": true,
     "leakDamageDivisor": 1,
+    "stepDownLeakPermille": 600,
+    "stepDownWaves": 2,
     "scoreMultPermille": { "carrier": 800, "outbreak": 1000, "pandemic": 1300 }
   },
   "timers": {

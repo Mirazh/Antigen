@@ -52,7 +52,7 @@ import {
 } from './profiles';
 import { LabPool } from './pool';
 import type { RunRecord, RunsReport } from './runner';
-import { RUNS_SCHEMA, RUNS_SCHEMA_VERSION, runRecord, runSeeds, seedHex, summarize } from './runner';
+import { RUNS_SCHEMA, RUNS_SCHEMA_VERSION, median, runRecord, runSeeds, seedHex, summarize } from './runner';
 import { waveConditions, waveStats } from './stats';
 import type { WaveStats } from './stats';
 import './difficulty.css';
@@ -825,6 +825,9 @@ function DatasetList(props: { datasets: Dataset[]; onChange: (d: Dataset[]) => v
           <th>Забегов</th>
           <th>Медиана последней волны</th>
           <th>Погибло</th>
+          <th title="Правило D132 (D335): забегов, где бюджет мутаций понижен на ступень, и медиана волны, после которой это случилось">
+            Ступень D132
+          </th>
           <th />
         </tr>
       </thead>
@@ -851,6 +854,13 @@ function DatasetList(props: { datasets: Dataset[]; onChange: (d: Dataset[]) => v
                   : `${fmt(summary.medianLeakPermille, 1)} ‰ (цель ${d.leakTargetPermille}, ${summary.deltaPermille > 0 ? '+' : ''}${fmt(summary.deltaPermille, 1)})`}
               </td>
               <td>{summary === null ? '—' : `${summary.defeatedRuns}`}</td>
+              <td>
+                {summary === null
+                  ? '—'
+                  : summary.stepDownRuns === 0
+                    ? '0'
+                    : `${summary.stepDownRuns} (после волны ${fmt(median(summary.stepDownWaves), 1)})`}
+              </td>
               <td>
                 <button
                   type="button"
@@ -1237,7 +1247,7 @@ function DraftD(props: { datasets: Dataset[]; profiles: Profile[] }): ReactEleme
     for (const d of props.datasets.filter((x) => x.difficulty === profile.base)) {
       const s = summarize(d.runs, d.leakTargetPermille);
       lines.push(
-        `- ${d.label}: ${fmt(s.medianLeakPermille, 1)} ‰ при цели ${d.leakTargetPermille} ‰; погибло ${s.defeatedRuns} из ${d.runs.length}; contentHash ${d.contentHash}`,
+        `- ${d.label}: ${fmt(s.medianLeakPermille, 1)} ‰ при цели ${d.leakTargetPermille} ‰; погибло ${s.defeatedRuns} из ${d.runs.length}; ступень D132 в ${s.stepDownRuns} забегах; contentHash ${d.contentHash}`,
       );
     }
     lines.push('');

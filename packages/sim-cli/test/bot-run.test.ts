@@ -16,8 +16,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import type { BuildAction, ContentIndex, Layout, RawContentFiles, TuningJson } from '@antigen/core';
-import { CellType, applyLayout, loadContent, makeGrid } from '@antigen/core';
+import type {
+  BuildAction,
+  ContentIndex,
+  Layout,
+  MutationBudget,
+  Population,
+  RawContentFiles,
+  TuningJson,
+} from '@antigen/core';
+import { CellType, applyLayout, loadContent, makeGrid, runBudget } from '@antigen/core';
 
 import type { BuildContext, Builder } from '../src/bots/index';
 import { runBotRun, runBots, runSeeds } from '../src/bots/index';
@@ -237,4 +245,136 @@ describe('T-0.8.4 · headless-раннер забега', () => {
       expect(readFileSync(join(src, file), 'utf8')).not.toMatch(/from\s+'node:/);
     }
   });
+});
+
+/** Поколение, которое раннер получил от конвейера: бюджет, которым оно построено, и сама популяция. */
+interface SeenGeneration {
+  wave: number;
+  budget: MutationBudget;
+  population: Population;
+}
+
+/** Мутировавших генов у самого «плодовитого» потомка (слоты 16–63; `−1` — пустое место, §8.3). */
+function mostMutatedGenes(population: Population): number {
+  const stride = population.mutatedGenes.length / population.size;
+  let most = 0;
+  for (let slot = population.eliteCount; slot < population.size; slot++) {
+    let count = 0;
+    for (let k = 0; k < stride; k++) if (population.mutatedGenes[slot * stride + k] >= 0) count++;
+    most = Math.max(most, count);
+  }
+  return most;
+}
+
+/**
+ * T-0.8.1 · правило D132 в раннере ботов (D335).
+ *
+ * Раннер и автомат забега зовут ОДНУ функцию ядра, и здесь проверяется проводка раннера: серия
+ * плохих волн считается по утечке, которую раннер записал в строку волны, ступень наступает после
+ * 3-й волны, а поколения после неё строятся бюджетом нижней сложности. На пустом поле утечка
+ * каждой волны близка к полной, поэтому бот-оснастка `idle` даёт предсказуемую серию плохих волн.
+ */
+describe('T-0.8.1 · правило D132 в раннере (D335)', () => {
+  const tuning = content.tuning;
+
+  function observe(difficulty: 'carrier' | 'outbreak' | 'pandemic', waves: number) {
+    const seen: SeenGeneration[] = [];
+    const run = runBotRun(content, {
+      seed: SEED,
+      difficulty,
+      biome: BIOME,
+      waves,
+      builder: idle,
+      onGeneration: (generation) => seen.push(generation),
+    });
+    // Предпосылка тестов: на пустом поле волны со 2-й плохие. Если баланс это изменит, падать должна
+    // предпосылка, а не правило.
+    for (const wave of run.waves.slice(1)) {
+      expect(wave.leakPermille, `волна ${wave.wave} на пустом поле`).toBeGreaterThan(tuning.run.stepDownLeakPermille);
+    }
+    return { run, seen };
+  }
+
+  it(
+    '«Пандемия» на пустом поле: ступень после 3-й волны, поколения после неё — бюджет «Вспышки»',
+    () => {
+      const { run, seen } = observe('pandemic', 6);
+      const own = runBudget(content, content.biomes[BIOME], 'pandemic');
+      const row = tuning.difficulty.outbreak;
+
+      expect(run.stepDownWave).toBe(3);
+      expect(run.waves.map((w) => w.stepDown)).toEqual([
+        { badWaves: 0, steppedAfterWave: 0 },
+        { badWaves: 1, steppedAfterWave: 0 },
+        { badWaves: 2, steppedAfterWave: 3 },
+        { badWaves: 2, steppedAfterWave: 3 },
+        { badWaves: 2, steppedAfterWave: 3 },
+        { badWaves: 2, steppedAfterWave: 3 },
+      ]);
+
+      // Поколения заказаны после волн 1–5 (после последней его нет).
+      expect(seen.map((g) => g.wave)).toEqual([1, 2, 3, 4, 5]);
+      for (const g of seen.slice(0, 2)) expect(g.budget, `после волны ${g.wave}`).toEqual(own);
+      for (const g of seen.slice(2)) {
+        expect(g.budget, `после волны ${g.wave}`).toEqual({
+          ...own,
+          genes: row.mutationGenes,
+          amplitudePermille: row.mutationAmplitudePermille,
+        });
+        expect(g.budget.nicheCount, 'ниши остаются «Пандемии» (D335)').toBe(tuning.difficulty.pandemic.niches);
+      }
+
+      // Бюджет не только записан, но и применён: потомки до ступени мутируют тремя генами, после — двумя.
+      expect(mostMutatedGenes(seen[1].population), 'до ступени').toBe(tuning.difficulty.pandemic.mutationGenes);
+      expect(mostMutatedGenes(seen[2].population), 'после ступени').toBe(row.mutationGenes);
+      expect(mostMutatedGenes(seen[4].population), 'ступень однократна: не «Носитель»').toBe(row.mutationGenes);
+    },
+    HEAVY_MS,
+  );
+
+  it(
+    'волна 1 не считается: две плохие волны, из которых первая — первая, ступени не дают',
+    () => {
+      const { run, seen } = observe('pandemic', 2);
+
+      expect(run.waves[0].leakPermille, 'открытие забега на пустом поле').toBeGreaterThan(
+        tuning.run.stepDownLeakPermille,
+      );
+      expect(run.waves.map((w) => w.stepDown)).toEqual([
+        { badWaves: 0, steppedAfterWave: 0 },
+        { badWaves: 1, steppedAfterWave: 0 },
+      ]);
+      expect(run.stepDownWave).toBe(0);
+      expect(seen[0].budget).toEqual(runBudget(content, content.biomes[BIOME], 'pandemic'));
+    },
+    HEAVY_MS,
+  );
+
+  it(
+    '«Носитель»: ступени нет, серия считается, бюджет поколений свой (D330)',
+    () => {
+      const { run, seen } = observe('carrier', 5);
+      const own = runBudget(content, content.biomes[BIOME], 'carrier');
+
+      expect(run.stepDownWave).toBe(0);
+      expect(run.waves.map((w) => w.stepDown.badWaves)).toEqual([0, 1, 2, 3, 4]);
+      for (const g of seen) expect(g.budget).toEqual(own);
+    },
+    HEAVY_MS,
+  );
+
+  it(
+    '«Вспышка» понижается до гена и амплитуды «Носителя», ниши остаются своими',
+    () => {
+      const { run, seen } = observe('outbreak', 4);
+      const row = tuning.difficulty.carrier;
+
+      expect(run.stepDownWave).toBe(3);
+      expect(seen[2].budget.genes).toBe(row.mutationGenes);
+      expect(seen[2].budget.amplitudePermille).toBe(row.mutationAmplitudePermille);
+      expect(seen[2].budget.nicheCount).toBe(tuning.difficulty.outbreak.niches);
+      expect(seen[1].budget.genes, 'до ступени').toBe(tuning.difficulty.outbreak.mutationGenes);
+    },
+    HEAVY_MS,
+  );
 });

@@ -64,6 +64,8 @@ describe('Лаборатория сложности · рычаги и проф�
       'biomass.bossMultPermille',
       'economy.sellRefundPermille',
       'run.scoreMultPermille',
+      'run.stepDownLeakPermille',
+      'run.stepDownWaves',
       'timers.buildTicks',
       'difficulty.{d}.leakTargetPermille',
     ]) {

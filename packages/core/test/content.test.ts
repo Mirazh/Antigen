@@ -723,6 +723,9 @@ describe('ветка tuning целиком', () => {
     // D309: строму проходит класс с |path_preference| ≥ 0,5 — порог в промилле живёт в контенте, а
     // не литералом в `passableFor` (§18.5).
     expect(tuning.movement.stromaPathPreferencePermille).toBe(500);
+    // D132 в редакции D335: порог плохой волны и длина серии живут в ручках, а не литералами ядра.
+    expect(tuning.run.stepDownLeakPermille).toBe(600);
+    expect(tuning.run.stepDownWaves).toBe(2);
   });
 
   it('держит порог стромы в границах 0…1000 ‰ (D309)', () => {
@@ -748,6 +751,39 @@ describe('ветка tuning целиком', () => {
       const edge = cloneTuning();
       edge.movement.stromaPathPreferencePermille = value;
       expect(loadContent({ ...baseFiles, tuning: edge }).tuning.movement.stromaPathPreferencePermille).toBe(value);
+    }
+  });
+
+  it('держит порог правила D132 в границах 0…1000 ‰ и серию не короче одной волны (D335)', () => {
+    // Порог — доля утечки волны, промилле: отрицательный сделал бы плохой каждую волну, больше
+    // 1000 ‰ — ни одну; серия в ноль волн — ступень без единой плохой волны. Границы порога
+    // включительны. Схема держит те же границы, но `apps/game` грузит контент без `ajv`.
+    const threshold = 'run.stepDownLeakPermille';
+    for (const value of [-1, 1001]) {
+      const broken = cloneTuning();
+      broken.run.stepDownLeakPermille = value;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), String(value)).toThrow(
+        new Error(`content: ${threshold} в tuning.json должен быть 0…1000 ‰, а равен ${value}`),
+      );
+    }
+    const fraction = cloneTuning();
+    fraction.run.stepDownLeakPermille = 600.5;
+    expect(() => loadContent({ ...baseFiles, tuning: fraction })).toThrow(
+      new Error(`content: ${threshold} в tuning.json — не целое: 600.5`),
+    );
+    for (const value of [0, 1000]) {
+      const edge = cloneTuning();
+      edge.run.stepDownLeakPermille = value;
+      expect(loadContent({ ...baseFiles, tuning: edge }).tuning.run.stepDownLeakPermille).toBe(value);
+    }
+
+    const waves = 'run.stepDownWaves';
+    for (const value of [0, -1]) {
+      const broken = cloneTuning();
+      broken.run.stepDownWaves = value;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), String(value)).toThrow(
+        new Error(`content: ${waves} в tuning.json должен быть ≥ 1, а равен ${value}`),
+      );
     }
   });
 
@@ -811,6 +847,8 @@ describe('ветка tuning целиком', () => {
     // Порог стромы (D309) загрузчик держит в 0…1000 ‰, и число из девятой тысячи он законно
     // отвергнет. Ему достаётся своё различимое значение в границах — ниже всех прочих.
     distinct.movement.stromaPathPreferencePermille = 999;
+    // Порог правила D132 (D335) — тоже доля 0…1000 ‰, и ему достаётся своё различимое значение.
+    distinct.run.stepDownLeakPermille = 998;
 
     // Свойство копии, ради которого она и делается: одинаковых чисел в ней не осталось. Без этой
     // сверки сломанный обход дал бы зелёную проверку, ничего не проверяющую.
@@ -1132,6 +1170,8 @@ describe('ветка tuning целиком', () => {
     'run.scoreMultPermille.carrier',
     'run.scoreMultPermille.outbreak',
     'run.scoreMultPermille.pandemic',
+    // Длина серии правила D132 (D335): ноль волн — ступень без единой плохой волны.
+    'run.stepDownWaves',
     'run.waves',
     // Длительность фазы строительства (D23) и бюджеты Worker (C2, §8.12) — тики и миллисекунды.
     'timers.buildBossTicks',
@@ -1194,6 +1234,9 @@ describe('ветка tuning целиком', () => {
     // Порог стромы (D309): ноль — строма открыта каждому классу, законная настройка; границу
     // 0…1000 ‰ держит своя проверка загрузчика, и её отказ звучит иначе, чем «≥ 1».
     'movement.stromaPathPreferencePermille',
+    // Порог плохой волны правила D132 (D335): ноль — плохая любая утечка, законная настройка; границу
+    // 0…1000 ‰ держит своя проверка загрузчика, и её отказ звучит иначе, чем «≥ 1».
+    'run.stepDownLeakPermille',
     // Версия файла ручек: её сверяет ключ кэша (§17.11), а не арифметика ядра.
     'version',
   ];

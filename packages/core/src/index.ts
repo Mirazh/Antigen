@@ -194,6 +194,11 @@ export {
   startPopulation,
 } from './run/inputs';
 
+// Правило D132 в редакции D335 — одна функция на троих: автомат забега, раннер ботов и (с дня 10)
+// проверка реплея. Ступень в файл реплея не пишется, а выводится из утечек проверенных волн.
+export type { StepDownState } from './run/step-down';
+export { initialStepDown, lowerDifficulty, runBudgetAt, stepDownAfterWave, stepDownBudget } from './run/step-down';
+
 // explain — T-0.4.4, последний шаг дня 4. Наружу уходят два имени: сама функция и `Arsenal`, без
 // которого её не вызвать (D114). Третье имя контракта карточки — `MutationCard` — стоит в бочке с
 // дня 2 (T-0.2.3 объявила его рядом с `WaveSpec`, блок `sim` ниже) и здесь не повторяется.
@@ -271,7 +276,7 @@ export { DeathCause, stepWave, waveOver } from './sim/step';
 // `finishWave` дописала T-0.5.5 (D251): конец волны — хэш, запись `WAVE_END` и сборка
 // `WaveResult` — пишется одним слоем, и зовут его оба пути, раннер и лок-степ представления.
 export type { WaveResult } from './sim/simulate';
-export { finishWave, simulateWave } from './sim/simulate';
+export { finishWave, leakPermille, simulateWave } from './sim/simulate';
 export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают

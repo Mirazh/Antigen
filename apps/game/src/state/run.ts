@@ -41,6 +41,7 @@ import type {
   MutationCard,
   Population,
   RawContentFiles,
+  StepDownState,
   Tuning,
   WaveResult,
   WaveSpec,
@@ -53,9 +54,13 @@ import {
   fallbackWaveSpec,
   firstWaveSpec,
   genomeAt,
+  initialStepDown,
+  leakPermille,
   runArsenal,
   runBudget,
+  runBudgetAt,
   startPopulation,
+  stepDownAfterWave,
   unpackFitness,
   waveIncomeParts,
 } from '@antigen/core';
@@ -100,6 +105,17 @@ export interface RunModel {
   evolving: boolean;
   /** Сид забега (§17.3, §12.6): из него выводятся все потоки. */
   masterSeed: number;
+  /**
+   * Сложность запуска (D213). Переходу она нужна, чтобы правило D132 знало, есть ли у неё нижняя
+   * строка таблицы §12.3: у `carrier` ступени нет (D330).
+   */
+  difficulty: DifficultyId;
+  /**
+   * Состояние правила D132 «помощь отчаявшимся» (D335): серия плохих волн и волна, после которой
+   * бюджет мутаций понижен на ступень. Часть состояния забега (прецедент D126): ступень в файл
+   * реплея не пишется, а выводится из утечек проверенных волн той же функцией ядра.
+   */
+  stepDown: StepDownState;
   /** Чем считается ядро в этом запуске (T-0.6.3): выбор сделан `createCoreClients`, не забегом. */
   mode: CoreMode;
   /** Состав ближайшей волны (§17.5). */
@@ -148,7 +164,8 @@ export interface RunModel {
  */
 export type RunEvent =
   | { type: 'ready'; arsenal: Arsenal }
-  | { type: 'waveEnded'; coreDamage: number }
+  /** `leakPermille` — утечка завершённой волны, промилле (§12.5): по ней таблица считает правило D132. */
+  | { type: 'waveEnded'; coreDamage: number; leakPermille: number }
   | { type: 'coreDown'; coreDamage: number }
   | {
       type: 'evolved';
@@ -183,8 +200,16 @@ export function transition(model: Readonly<RunModel>, event: RunEvent, tuning: T
 
     case 'waveEnded':
       if (model.state !== 'wave') return model;
-      // Эволюция стартует при входе в `report` (§4.2), поэтому флаг поднимается здесь же.
-      return { ...model, state: 'report', coreHp: hpLeft(model, event.coreDamage), evolving: true };
+      // Эволюция стартует при входе в `report` (§4.2), поэтому флаг поднимается здесь же. Правило
+      // D132 тоже решается здесь, ДО заказа поколения: ступень, поставленная этой волной, обязана
+      // попасть в бюджет именно того поколения, которое отчёт заказывает сразу после (D335).
+      return {
+        ...model,
+        state: 'report',
+        coreHp: hpLeft(model, event.coreDamage),
+        evolving: true,
+        stepDown: stepDownAfterWave(tuning, model.difficulty, model.wave, event.leakPermille, model.stepDown),
+      };
 
     case 'coreDown': {
       if (model.state !== 'wave') return model;
@@ -397,8 +422,8 @@ class Run implements RunMachine {
     deps.clients.evo.init(deps.files, content.contentHash);
     deps.clients.sim.init(deps.files, content.contentHash);
 
-    const budget = this.budget();
-    const population = startPopulation(content, budget, masterSeed);
+    // Бюджет сложности запуска: ступени D132 у забега, которому не сыграна ни одна волна, нет.
+    const population = startPopulation(content, runBudget(content, this.biome(), difficulty), masterSeed);
     const firstWave = 1;
     this.current = {
       state: 'build',
@@ -407,6 +432,8 @@ class Run implements RunMachine {
       coreHp: content.tuning.run.coreHp,
       evolving: false,
       masterSeed,
+      difficulty,
+      stepDown: initialStepDown(),
       mode: deps.clients.mode,
       // §7.7: состав волны 1 — дикий тип, он не зависит от популяции вовсе, и карт на ней не бывает
       // (они рождаются шагом конвейера, который впервые отработает в отчёте первой волны).
@@ -472,8 +499,17 @@ class Run implements RunMachine {
     // D97: волна доигрывается до конца, и только теперь решается, поражение это или отчёт. Своей
     // арифметики у развилки нет — остаток считает `transition`, здесь только знак.
     const lethal = this.current.coreHp - result.coreDamage <= 0;
-    const type = lethal ? 'coreDown' : 'waveEnded';
-    this.apply({ type, coreDamage: result.coreDamage });
+    this.apply(
+      lethal
+        ? { type: 'coreDown', coreDamage: result.coreDamage }
+        : {
+            type: 'waveEnded',
+            coreDamage: result.coreDamage,
+            // Утечку считает ядро той же функцией, что пишет её в `WAVE_END` (§12.5): правило D132
+            // сравнивает с порогом именно её, а не свой пересчёт.
+            leakPermille: leakPermille(result.leakedBiomass, result.spawnedBiomass),
+          },
+    );
 
     // Поражение отчёта не открывает: у проигранного забега следующего поколения не бывает.
     const reached: RunState = this.current.state;
@@ -687,9 +723,13 @@ class Run implements RunMachine {
     return runArsenal(this.deps.layout);
   }
 
-  /** Бюджет мутаций забега (§8.8): сложность передаётся явно (D213). */
+  /**
+   * Бюджет мутаций забега В ДАННЫЙ МОМЕНТ (§8.8, D213): сложность запуска, а после ступени правила
+   * D132 — бюджет нижней сложности по генам и амплитуде (D335). Им живут и поколение, которое
+   * заказывает отчёт, и запасной состав: оба строятся после завершённой волны.
+   */
   private budget(): MutationBudget {
-    return runBudget(this.deps.content, this.biome(), this.deps.difficulty);
+    return runBudgetAt(this.deps.content, this.biome(), this.deps.difficulty, this.current.stepDown);
   }
 
   /** Данные биома забега: `Layout` хранит только его id (§17.5). */

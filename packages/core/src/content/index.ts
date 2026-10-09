@@ -570,6 +570,16 @@ export interface TuningRun {
   coreHpRestore: boolean;
   /** Делитель урона ядру при утечке; урон = `trunc(biomassCost / divisor)` (D22, D199). */
   leakDamageDivisor: number;
+  /**
+   * Порог «плохой» волны правила D132, промилле: плохая — утечка СТРОГО выше порога («выше 60 %»,
+   * D132, D197, D335). Правило определено в каноне, но число лежит здесь, а не в ядре (§18.5).
+   */
+  stepDownLeakPermille: number;
+  /**
+   * Сколько плохих волн подряд, считая со 2-й, понижают бюджет мутаций на одну ступень до конца
+   * забега (D132, D335). Волна 1 в счёте не участвует — это определение правила, а не ручка.
+   */
+  stepDownWaves: number;
   /** Множитель очков по сложностям, промилле (§12.5, D121, D201). */
   scoreMultPermille: Record<DifficultyId, number>;
 }
@@ -692,6 +702,8 @@ export interface TuningJson {
     coreHp: number;
     coreHpRestore: boolean;
     leakDamageDivisor: number;
+    stepDownLeakPermille: number;
+    stepDownWaves: number;
     scoreMultPermille: Record<string, number>;
   };
   timers: TuningTimers;
@@ -971,6 +983,10 @@ export function loadTuning(json: TuningJson): Tuning {
     // Делитель — знаменатель урона ядру (D199): ноль дал бы деление на ноль посреди волны, а
     // отрицательный — лечение ядра утечкой. Схема держит ту же границу (`minimum: 1`).
     leakDamageDivisor: tuningPositive(runJson.leakDamageDivisor, 'run.leakDamageDivisor'),
+    // Правило D132 (D335): порог — доля, число волн — счётчик серии. Ноль волн означал бы ступень
+    // без единой плохой волны, то есть бюджет, понижённый с первого отчёта.
+    stepDownLeakPermille: tuningPermille(runJson.stepDownLeakPermille, 'run.stepDownLeakPermille'),
+    stepDownWaves: tuningPositive(runJson.stepDownWaves, 'run.stepDownWaves'),
     scoreMultPermille,
   };
 

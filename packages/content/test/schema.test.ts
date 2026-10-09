@@ -109,7 +109,14 @@ const tuning = tuningJson as unknown as {
     degenerateHysteresisPermille: number;
   };
   difficulty: Record<string, { niches: number }>;
-  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number; scoreMultPermille: Record<string, number> };
+  run: {
+    coreHp: number;
+    coreHpRestore: boolean;
+    leakDamageDivisor: number;
+    stepDownLeakPermille: number;
+    stepDownWaves: number;
+    scoreMultPermille: Record<string, number>;
+  };
   timers: Record<string, unknown>;
   fitnessWeights: {
     coreDamage: number;
@@ -515,6 +522,8 @@ describe('tuning.json', () => {
       'difficulty.pandemic.leakTargetPermille',
       // Порог стромы 0 ‰ — строма открыта каждому классу, как до D309: порог, а не знаменатель.
       'movement.stromaPathPreferencePermille',
+      // Порог плохой волны D132 0 ‰ — плохой считается любая утечка: порог, а не знаменатель (D335).
+      'run.stepDownLeakPermille',
     ].includes(key);
   }
 
@@ -683,6 +692,26 @@ describe('tuning.json', () => {
     expect(validate(withValue(path, 1001)), 'больше 1000 ‰').toBe(false);
     expect(validate(withValue(path, 0)), 'ровно ноль').toBe(true);
     expect(validate(withValue(path, 1000)), 'ровно 1000 ‰').toBe(true);
+  });
+
+  it('схема держит порог правила D132 в границах 0…1000 ‰ и серию не короче одной волны (D335)', () => {
+    // Порог — доля утечки волны, промилле: отрицательный сделал бы плохой каждую волну, больше
+    // 1000 ‰ — ни одну, и ни то ни другое не читается как настройка. Серия в ноль волн означала
+    // бы ступень без единой плохой волны, то есть бюджет, понижённый с первого отчёта.
+    const validate = makeAjv().compile(tuningSchema);
+    const threshold = ['run', 'stepDownLeakPermille'];
+    expect(tuning.run.stepDownLeakPermille).toBe(600);
+    expect(validate(withValue(threshold, -1)), 'порог меньше нуля').toBe(false);
+    expect(validate(withValue(threshold, 1001)), 'порог больше 1000 ‰').toBe(false);
+    expect(validate(withValue(threshold, 0)), 'порог ровно ноль').toBe(true);
+    expect(validate(withValue(threshold, 1000)), 'порог ровно 1000 ‰').toBe(true);
+    expect(validate(withValue(threshold, 600.5)), 'дробный порог').toBe(false);
+
+    const waves = ['run', 'stepDownWaves'];
+    expect(tuning.run.stepDownWaves).toBe(2);
+    expect(validate(withValue(waves, 0)), 'серия в ноль волн').toBe(false);
+    expect(validate(withValue(waves, 1)), 'серия в одну волну').toBe(true);
+    expect(validate(withValue(waves, 2.5)), 'дробная серия').toBe(false);
   });
 
   it('схема держит диапазон числа ниш 3–5', () => {
@@ -879,6 +908,9 @@ describe('tuning.json', () => {
         coreHp: 667,
         coreHpRestore: true,
         leakDamageDivisor: 1,
+        // D132 в редакции D335: плохая волна — утечка выше 60 %, ступень после двух подряд.
+        stepDownLeakPermille: 600,
+        stepDownWaves: 2,
         scoreMultPermille: { carrier: 800, outbreak: 1000, pandemic: 1300 },
       },
       // D23: 60 с и 75 с перед боссом, 20 тиков в секунду (§17.2).

@@ -252,6 +252,8 @@ describe('sim-cli bots', () => {
     expect(stdout).toContain('leak_permille[2]');
     expect(stdout).toContain('defeated_runs');
     expect(stdout).toContain('волны гибели');
+    // Правило D132 (D335): рядом с долей погибших — доля забегов со ступенью; у «Носителя» её нет.
+    expect(stdout).toContain('step_down_runs     0 из 1; ступень D132 после волн: нет');
     expect(stdout).toContain(out);
 
     const report = JSON.parse(readFileSync(out, 'utf8')) as RunsReport;
@@ -268,6 +270,10 @@ describe('sim-cli bots', () => {
     expect(report.runs).toHaveLength(1);
     const [run] = report.runs;
     expect(typeof run.defeat_wave).toBe('number');
+    expect(run.step_down_wave, 'на «Носителе» ступени нет (D330)').toBe(0);
+    expect(report.summary.stepDownRuns).toBe(0);
+    expect(report.summary.stepDownWaves).toEqual([]);
+    expect(run.waves.map((w) => w.stepDown)).toHaveLength(2);
     expect(run.leakPerWave).toHaveLength(2);
     expect(run.H_perWave).toHaveLength(2);
     expect(run.waves.map((w) => w.wave)).toEqual([1, 2]);
