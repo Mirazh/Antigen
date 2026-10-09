@@ -213,6 +213,12 @@ export interface BotWave {
   atp: number;
   /** `H[w]`: энтропия ниш поколения после волны; `null` — поколения не было (последняя волна, отказ). */
   entropyPermille: number | null;
+  /**
+   * Мягкие меры разнообразия §8.10 в поколении, заказанном после этой волны (D336): `true` — потомки
+   * малой ниши получили лишний ген и последние места элиты заняли иммигранты. `null` — поколения не
+   * было, как у `entropyPermille`.
+   */
+  softPressure: boolean | null;
   /** Текст отказа конвейера после волны или `null`. */
   pipelineError: string | null;
 }
@@ -395,6 +401,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       income,
       atp,
       entropyPermille: null,
+      softPressure: null,
       pipelineError: null,
     };
     rows.push(row);
@@ -431,6 +438,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       cards = step.cards;
       centroids = step.centroids;
       diversity = step.diversity;
+      row.softPressure = diversity.softPressure;
       spec = step.waveSpec;
       opts.onGeneration?.({ wave, budget, population });
     } catch (failure) {

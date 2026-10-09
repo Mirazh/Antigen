@@ -226,6 +226,36 @@ export const LEVERS: readonly Lever[] = [
     note: 'Сколько нормированных отклонений от дикого типа штамм вправе набрать за волну (правило 8, D17); действует с T-0.8.2',
   },
   {
+    path: 'evolution.entropyThresholdRel',
+    label: 'Порог энтропии: доля от log₂ k',
+    group: 'Эволюция',
+    kind: 'int',
+    status: 'canon',
+    range: { min: 400, max: 800, source: '§8.18 ⚠' },
+    unit: '‰',
+    note: 'Ниже какой доли максимальной энтропии ниш включаются мягкие меры (§8.10, D18); 600 ‰ — 951 / 1200 / 1393 при трёх, четырёх и пяти нишах; действует с T-0.8.3',
+  },
+  {
+    path: 'evolution.entropyHysteresisPermille',
+    label: 'Гистерезис мягких мер',
+    group: 'Эволюция',
+    kind: 'int',
+    status: 'canon',
+    range: { min: 1050, max: 1300, source: '§8.18 ⚠' },
+    unit: '‰',
+    note: 'Во сколько раз выше порога должна подняться энтропия, чтобы меры выключились: 1150 ‰ — это ×1,15 (§8.10)',
+  },
+  {
+    path: 'evolution.immigrants',
+    label: 'Иммигрантов за поколение',
+    group: 'Эволюция',
+    kind: 'int',
+    status: 'canon',
+    range: { min: 2, max: 8, source: '§8.18 ⚠' },
+    unit: 'шт',
+    note: 'Сколько последних мест списка элиты занимают иммигранты, пока мягкие меры включены (§8.10, D27, D336)',
+  },
+  {
     path: 'evolution.evalBudgetMin',
     label: 'Бюджет оценки: минимум',
     group: 'Эволюция',
@@ -328,8 +358,13 @@ export const LOCKED_KEYS: readonly LockedKey[] = [
     reason: 'действуют с T-0.8.2, но диапазона канона у них нет: §8.18 даёт его только ручке ceilingB (она рычаг)',
   },
   {
-    path: 'evolution.entropy*, degenerate*, phenoEntropyThreshold, immigrants',
-    reason: 'мёртвые до T-0.8.3 и T-0.9.4',
+    path: 'evolution.entropyGenerations',
+    reason: 'длина серии мягких мер (D18) — определение меры, а не рычаг: меняется решением D',
+  },
+  {
+    path: 'evolution.degenerate*, phenoEntropyThreshold',
+    reason:
+      'детектор вырождения: в ядре только чистые функции (вооружение, энтропия фенотипов), проводки и триггера нет — мёртвые до E1.10',
   },
   {
     path: 'evolution.nicheShares, spawnInterval',

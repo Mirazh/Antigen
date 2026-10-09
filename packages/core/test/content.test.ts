@@ -849,6 +849,9 @@ describe('ветка tuning целиком', () => {
     distinct.movement.stromaPathPreferencePermille = 999;
     // Порог правила D132 (D335) — тоже доля 0…1000 ‰, и ему достаётся своё различимое значение.
     distinct.run.stepDownLeakPermille = 998;
+    // Иммигрантов не больше μ (D336): загрузчик отвергает число из девятой тысячи при μ чуть меньше него.
+    // Ему тоже достаётся своё различимое значение, ниже всех прочих.
+    distinct.evolution.immigrants = 997;
 
     // Свойство копии, ради которого она и делается: одинаковых чисел в ней не осталось. Без этой
     // сверки сломанный обход дал бы зелёную проверку, ничего не проверяющую.
@@ -1414,6 +1417,20 @@ describe('ветка tuning целиком', () => {
       new Error('content: evolution.entropyGenerations в tuning.json должен быть ≥ 1, а равен 0'),
     );
     expect(loadContent(baseFiles).tuning.evolution.entropyGenerations).toBe(2);
+  });
+
+  it('роняет число иммигрантов больше числа мест элиты: заменить больше, чем есть мест, нельзя (D27, D336)', () => {
+    const broken = cloneTuning();
+    broken.evolution.immigrants = broken.evolution.mu + 1;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(
+      new Error(
+        `content: evolution.immigrants в tuning.json: ${broken.evolution.mu + 1} больше evolution.mu ${broken.evolution.mu}`,
+      ),
+    );
+    // Граница включена: все места элиты можно отдать иммигрантам (лаборатория ограничивает 2…8 отдельно).
+    const edge = cloneTuning();
+    edge.evolution.immigrants = edge.evolution.mu;
+    expect(() => loadContent({ ...baseFiles, tuning: edge })).not.toThrow();
   });
 
   it('роняет неположительный гистерезис', () => {

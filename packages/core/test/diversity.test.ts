@@ -23,16 +23,19 @@ import {
   entropyPermille,
   entropyThreshold,
   entropyThresholdOf,
+  immigrantSlots,
   phenoEntropyPermille,
   smallestNiche,
   softPressureActive,
 } from '../src/evolve/diversity';
 import { evolve } from '../src/evolve/evolve';
 import type { Fitness } from '../src/evolve/fitness';
+import { UNEVALUATED } from '../src/evolve/fitness';
 import { generationLimits } from '../src/evolve/generation';
 import type { MutationBudget, Population } from '../src/evolve/population';
 import { budgetFromTuning, initialPopulation } from '../src/evolve/population';
-import { GENE, wildTypeGenome } from '../src/genome/genome';
+import { GENE, genomeAt, wildTypeGenome } from '../src/genome/genome';
+import { creatureCost } from '../src/genome/phenotype';
 import { stream } from '../src/rng/sfc32';
 import { emptyTelemetry } from '../src/sim/telemetry';
 
@@ -90,6 +93,11 @@ describe('§8.10 · кластерная энтропия', () => {
 /** Ручка с правкой: индекс пересобирается из тех же файлов, что и стартовые ручки (`testContent`). */
 function tunedEvolution(patch: Partial<typeof tuning.evolution>): typeof tuning {
   return { ...tuning, evolution: { ...tuning.evolution, ...patch } };
+}
+
+/** Контент с правкой числа иммигрантов: ручки подменяются, остальное то же. Ноль — меры (б) и (в) разделены. */
+function withImmigrants(count: number): typeof testContent {
+  return { ...testContent, tuning: tunedEvolution({ immigrants: count }) };
 }
 
 /** Прогнать последовательность H через `advanceDiversity` и вернуть флаг мягких мер после каждого поколения. */
@@ -291,6 +299,8 @@ function mutatedCount(pop: Population, slot: number): number {
 }
 
 describe('T-0.8.3 · мера (б): потомки самой малой ниши мутируют min(3, genes + 1) генами', () => {
+  // Мера (в) выключена нулём иммигрантов: она переписывает потомков хвоста элиты, а здесь проверяется только (б).
+  const content = withImmigrants(0);
   // Бюджет в один ген: обычный потомок мутирует ровно одним, потомок малой ниши — одним или двумя.
   const oneGene: MutationBudget = { ...budgetFromTuning(tuning, 'outbreak', new Uint8Array(GENE_COUNT)), genes: 1 };
   const limits = generationLimits(tuning, 3, oneGene);
@@ -314,8 +324,7 @@ describe('T-0.8.3 · мера (б): потомки самой малой ниш�
     const pop = labelled();
     const values = Array.from({ length: pop.size }, (_, slot) => 10_000 - slot);
     const state: DiversityState = { ...emptyDiversity(), softPressure };
-    return evolve(testContent, pop, fitnessOf(values), elite, oneGene, limits, stream(seed, 'evo', 1), state)
-      .population;
+    return evolve(content, pop, fitnessOf(values), elite, oneGene, limits, stream(seed, 'evo', 1), state).population;
   }
 
   it('при выключенных мерах все потомки мутируют ровно одним геном', () => {
@@ -363,7 +372,7 @@ describe('T-0.8.3 · мера (б): потомки самой малой ниш�
     const state: DiversityState = { ...emptyDiversity(), softPressure: true };
     for (const seed of [1, 2, 3]) {
       const next = evolve(
-        testContent,
+        content,
         pop,
         fitnessOf(values),
         noSmall,
@@ -376,5 +385,175 @@ describe('T-0.8.3 · мера (б): потомки самой малой ниш�
         expect(mutatedCount(next, slot), `сид ${seed}, слот ${slot}`).toBe(1);
       }
     }
+  });
+});
+
+describe('T-0.8.3 · план замещения иммигрантами (D27, D336)', () => {
+  it('мягкие меры выключены — замещать нечего; включены — последние места списка элиты', () => {
+    const off = emptyDiversity();
+    const on: DiversityState = { ...emptyDiversity(), softPressure: true };
+    expect(immigrantSlots(tuning, off, 16)).toEqual([]);
+    expect(immigrantSlots(tuning, on, 16)).toEqual([12, 13, 14, 15]);
+  });
+
+  it('число иммигрантов — ручка evolution.immigrants, а не литерал 4', () => {
+    const on: DiversityState = { ...emptyDiversity(), softPressure: true };
+    expect(immigrantSlots(tunedEvolution({ immigrants: 2 }), on, 16)).toEqual([14, 15]);
+    expect(immigrantSlots(tunedEvolution({ immigrants: 0 }), on, 16)).toEqual([]);
+    expect(immigrantSlots(tunedEvolution({ immigrants: 16 }), on, 16)).toHaveLength(16);
+  });
+
+  it('иммигрантов больше, чем мест элиты, — отказ, а не молчаливое урезание, и при выключенных мерах тоже', () => {
+    const on: DiversityState = { ...emptyDiversity(), softPressure: true };
+    expect(() => immigrantSlots(tunedEvolution({ immigrants: 17 }), on, 16)).toThrow(RangeError);
+    // Ошибка контента не зависит от состояния мер: иначе она всплыла бы только на первом включении.
+    expect(() => immigrantSlots(tunedEvolution({ immigrants: 17 }), emptyDiversity(), 16)).toThrow(RangeError);
+  });
+});
+
+describe('T-0.8.3 · мера (в): иммигранты вместо последних мест элиты (D27, D336)', () => {
+  const outbreak = budgetFromTuning(tuning, 'outbreak', new Uint8Array(GENE_COUNT));
+  const limits = generationLimits(tuning, 3, outbreak);
+  const on: DiversityState = { ...emptyDiversity(), softPressure: true };
+  const wild = wildTypeGenome(testContent);
+  const eliteSlots = Int16Array.from({ length: 16 }, (_, i) => i);
+
+  /** Вход: слот `s` несёт скорость 810 + 3·s — ни один геном входа не равен дикому типу (скорость 1000). */
+  function input(): Population {
+    const pop = populationOf([genome()]);
+    for (let slot = 0; slot < pop.size; slot++) pop.genomes[slot * GENE_COUNT + GENE.speed] = 810 + 3 * slot;
+    const sizes = [24, 20, 16, 4];
+    let from = 0;
+    sizes.forEach((size, niche) => {
+      pop.niches.fill(niche, from, from + size);
+      from += size;
+    });
+    return pop;
+  }
+
+  function run(content: typeof testContent, state: DiversityState, seed: number, lim = limits) {
+    const pop = input();
+    const values = Array.from({ length: pop.size }, (_, slot) => 10_000 - slot);
+    const fitness = fitnessOf(values);
+    const result = evolve(content, pop, fitness, eliteSlots, outbreak, lim, stream(seed, 'evo', 1), state);
+    return { pop, result };
+  }
+
+  it('четыре последних места заняты иммигрантами: дикий тип плюс штатная мутация, parentIndex −1, value −1', () => {
+    const { pop, result } = run(testContent, on, 1);
+    const next = result.population;
+    for (let slot = 12; slot < 16; slot++) {
+      expect(next.parentIndex[slot], `слот ${slot}`).toBe(-1);
+      expect(result.fitness[slot].value, `слот ${slot}`).toBe(UNEVALUATED);
+      // Геном — дикий тип с мутацией не более чем `budget.genes` генов, и каждый изменённый ген назван в журнале.
+      const g = genomeAt(next, slot);
+      const changed: number[] = [];
+      for (let gene = 0; gene < GENE_COUNT; gene++) if (g[gene] !== wild[gene]) changed.push(gene);
+      expect(changed.length, `слот ${slot}: ген-изменений`).toBeLessThanOrEqual(outbreak.genes);
+      const journal = Array.from(next.mutatedGenes.subarray(slot * 3, slot * 3 + 3)).filter((gene) => gene >= 0);
+      for (const gene of changed) expect(journal, `слот ${slot}: ген ${gene} назван в журнале`).toContain(gene);
+      // Не прежняя элита: у каждого слота входа своя скорость, а у иммигранта она дикая или мутировавшая от дикой.
+      for (let from = 0; from < 16; from++) {
+        expect(Array.from(g), `слот ${slot} — не копия элиты ${from}`).not.toEqual(Array.from(genomeAt(pop, from)));
+      }
+    }
+    // Запись «не оценён» — своя на каждый слот и размерена как у соседей (D208): общий экземпляр был бы
+    // разделяемым изменяемым состоянием, а массивы не той длины ломали бы кодек популяции.
+    const sample = result.fitness[0].telemetry;
+    expect(result.fitness[12].telemetry).not.toBe(result.fitness[13].telemetry);
+    for (let slot = 12; slot < 16; slot++) {
+      const mine = result.fitness[slot].telemetry;
+      expect(mine.deathsByTower.length, `слот ${slot}`).toBe(sample.deathsByTower.length);
+      expect(mine.chokeWaitTicksByLandmark.length, `слот ${slot}`).toBe(sample.chokeWaitTicksByLandmark.length);
+    }
+  });
+
+  it('иммигрант мутирует не более чем budget.genes генами: бюджет поколения, а не «+1» малой ниши', () => {
+    let widest = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const { result } = run(testContent, on, seed);
+      for (let slot = 12; slot < 16; slot++) {
+        const g = genomeAt(result.population, slot);
+        let changed = 0;
+        for (let gene = 0; gene < GENE_COUNT; gene++) if (g[gene] !== wild[gene]) changed++;
+        widest = Math.max(widest, changed);
+        expect(changed, `сид ${seed}, слот ${slot}`).toBeLessThanOrEqual(outbreak.genes);
+      }
+    }
+    // Не вакуум: бюджет в самом деле расходуется до конца.
+    expect(widest).toBe(outbreak.genes);
+  });
+
+  it('слоты 0…11 — прежняя элита с её оценкой; замещение идёт ПОСЛЕ потомков', () => {
+    const withMeasure = run(testContent, on, 1);
+    const withoutImmigrants = run(withImmigrants(0), on, 1);
+    const a = withMeasure.result;
+    const b = withoutImmigrants.result;
+    for (let slot = 0; slot < 12; slot++) {
+      expect(genomeAt(a.population, slot)).toEqual(genomeAt(withMeasure.pop, slot));
+      expect(a.fitness[slot].value).toBe(10_000 - slot);
+    }
+    // Потомки рождены до иммигрантов: геномы слотов 16…63 те же, что при нуле иммигрантов.
+    for (let slot = 16; slot < 64; slot++) {
+      expect(Array.from(genomeAt(a.population, slot)), `слот ${slot}`).toEqual(
+        Array.from(genomeAt(b.population, slot)),
+      );
+    }
+    // А без иммигрантов места 12…15 остались элитой.
+    for (let slot = 12; slot < 16; slot++) expect(b.fitness[slot].value).toBe(10_000 - slot);
+  });
+
+  it('потомки заменённой элиты получают parentIndex −1 и пустой журнал; потомки уцелевших — прежние', () => {
+    const { result } = run(testContent, on, 1);
+    const next = result.population;
+    for (let slot = 16; slot < 64; slot++) {
+      const parent = Math.trunc((slot - 16) / 3);
+      const journal = Array.from(next.mutatedGenes.subarray(slot * 3, slot * 3 + 3));
+      if (parent >= 12) {
+        expect(next.parentIndex[slot], `слот ${slot}`).toBe(-1);
+        expect(journal, `слот ${slot}`).toEqual([-1, -1, -1]);
+      } else {
+        expect(next.parentIndex[slot], `слот ${slot}`).toBe(parent);
+        expect(
+          journal.some((gene) => gene >= 0),
+          `слот ${slot}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('иммигрант проходит нормализацию мутации: при пределе стоимости дикого типа ни один его не превышает', () => {
+    // Иммигрант строится от слота с диким типом, отличного от целевого. Построй его мутацией «слот в слот»
+    // — база и потомок одна память, сертификат нормализации нулевой, и пределы не проверяются: на
+    // `maxCost` дикого типа это давало бы превышение у каждого четвёртого иммигранта.
+    const tight = { ...limits, maxCost: creatureCost(testContent, wild) };
+    for (let seed = 1; seed <= 20; seed++) {
+      const { result } = run(testContent, on, seed, tight);
+      for (let slot = 12; slot < 16; slot++) {
+        expect(
+          creatureCost(testContent, genomeAt(result.population, slot)),
+          `сид ${seed}, слот ${slot}`,
+        ).toBeLessThanOrEqual(tight.maxCost);
+      }
+    }
+  });
+
+  it('число иммигрантов — ручка: два заменяют слоты 14 и 15, ноль не заменяет никого', () => {
+    const two = run(withImmigrants(2), on, 1).result;
+    expect([12, 13, 14, 15].map((slot) => two.fitness[slot].value)).toEqual([
+      10_000 - 12,
+      10_000 - 13,
+      UNEVALUATED,
+      UNEVALUATED,
+    ]);
+    const none = run(withImmigrants(0), on, 1).result;
+    expect(none.fitness.every((f, slot) => slot >= 16 || f.value >= 0)).toBe(true);
+  });
+
+  it('при выключенных мерах замещения нет: все потомки хранят своего родителя', () => {
+    const { result } = run(testContent, emptyDiversity(), 1);
+    for (let slot = 0; slot < 16; slot++) expect(result.fitness[slot].value).toBe(10_000 - slot);
+    for (let slot = 16; slot < 64; slot++)
+      expect(result.population.parentIndex[slot]).toBe(Math.trunc((slot - 16) / 3));
   });
 });

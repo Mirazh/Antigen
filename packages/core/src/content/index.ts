@@ -961,6 +961,13 @@ export function loadTuning(json: TuningJson): Tuning {
     kmeansIterations: tuningPositive(evolutionJson.kmeansIterations, 'evolution.kmeansIterations'),
     spawnInterval,
   };
+  // Иммигрантами заменяются последние места списка элиты (мера (в) §8.10, D27, D336): мест не больше μ.
+  // Отказ на загрузке, а не на первом включении мер, которое может случиться на 2-й волне забега.
+  if (evolution.immigrants > evolution.mu) {
+    throw new Error(
+      `content: evolution.immigrants в tuning.json: ${evolution.immigrants} больше evolution.mu ${evolution.mu}`,
+    );
+  }
 
   const difficultyJson = tuningBranch(json.difficulty, 'difficulty');
   const difficulty = {} as Record<DifficultyId, TuningDifficulty>;

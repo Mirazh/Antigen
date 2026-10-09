@@ -4055,6 +4055,65 @@ describe('T-0.8.3 · шаг поколения несёт память мягк�
     const { result } = step(testContent, emptyDiversity());
     expect(result.diversity.softPressure).toBe(false);
   });
+
+  /** Контент, в котором меры включаются на первом же поколении: порог 1000 ‰ от log2 k и серия в одно поколение. */
+  function eager(): ContentIndex {
+    return contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 1000;
+      t.evolution.entropyGenerations = 1;
+    });
+  }
+
+  const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  it('карты строятся только для пережившей замещение части элиты: иммигрант на месте карты был бы чужим геномом (D210, D336)', () => {
+    const immigrants = testContent.tuning.evolution.immigrants;
+    const survivors = testPopulation().eliteCount - immigrants;
+    let plainReachesTail = 0;
+    for (const seed of SEEDS) {
+      // Без мер карты свободно берут любое место элиты, в том числе хвостовое, — это и есть опасность.
+      const plain = step(testContent, emptyDiversity(), seed).result;
+      if (plain.cards.some((card) => card.eliteIndex >= survivors)) plainReachesTail++;
+
+      const { result } = step(eager(), emptyDiversity(), seed);
+      expect(result.diversity.softPressure, `сид ${seed}: меры включены шагом`).toBe(true);
+      expect(result.cards, `сид ${seed}`).toHaveLength(3);
+      for (const card of result.cards) {
+        expect(card.eliteIndex, `сид ${seed}, карта ${card.id}`).toBeLessThan(survivors);
+        // Слот карты оценён: в нём сидит переживший, а не иммигрант с оценкой «не оценён».
+        expect(result.fitness[card.eliteIndex].value, `сид ${seed}, карта ${card.id}`).toBeGreaterThanOrEqual(0);
+      }
+    }
+    // Не вакуум: на этих сидах без мер хвостовые места элиты в картах бывают.
+    expect(plainReachesTail).toBeGreaterThan(0);
+  });
+
+  it('результат шага по-прежнему несёт полную элиту, а слоты пережившей части — её геномы по порядку', () => {
+    const immigrants = testContent.tuning.evolution.immigrants;
+    for (const seed of SEEDS.slice(0, 4)) {
+      const { pop, result } = step(eager(), emptyDiversity(), seed);
+      expect(result.elite, `сид ${seed}`).toHaveLength(pop.eliteCount);
+      const survivors = pop.eliteCount - immigrants;
+      for (let rank = 0; rank < survivors; rank++) {
+        expect(Array.from(genomeAt(result.population, rank)), `сид ${seed}, ранг ${rank}`).toEqual(
+          Array.from(genomeAt(pop, result.elite[rank])),
+        );
+      }
+      for (let rank = survivors; rank < pop.eliteCount; rank++) {
+        expect(result.fitness[rank].value, `сид ${seed}, слот ${rank}`).toBe(UNEVALUATED);
+        expect(result.population.parentIndex[rank], `сид ${seed}, слот ${rank}`).toBe(-1);
+      }
+    }
+  });
+
+  it('при выключенных мерах карты вольны брать любые места элиты, и замещения нет', () => {
+    for (const seed of SEEDS) {
+      const { pop, result } = step(testContent, emptyDiversity(), seed);
+      for (let rank = 0; rank < pop.eliteCount; rank++) {
+        expect(result.fitness[rank].value, `сид ${seed}, слот ${rank}`).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
 });
 
 describe('T-0.3.9 · оснастка свойства эволюции', () => {

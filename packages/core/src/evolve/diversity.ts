@@ -5,9 +5,10 @@
  * Файл заведён днём 3 ради одного: обе функции отбора получают `diversity` ПОСЛЕДНИМ параметром, и
  * день 8 наполняет меры телами, не трогая ни одной сигнатуры. Наполнение — T-0.8.3: порог и
  * гистерезис мягкого давления (`entropyThreshold`, `softPressureActive`, `advanceDiversity`), самая
- * малая ниша (`smallestNiche`), фенотипическая энтропия детектора вырождения (`phenoEntropyPermille`)
- * и его вооружение (`degenerateArmed`). Триггеры fallback и проводка детектора — E1.10 (T-0.9.4
- * берёт один триггер, `anomaly`).
+ * малая ниша для меры (б) (`smallestNiche`), места иммигрантов меры (в) (`immigrantSlots`, D336),
+ * фенотипическая энтропия детектора вырождения (`phenoEntropyPermille`) и его вооружение
+ * (`degenerateArmed`). Мера (а), «жёсткие квоты», в фазу 0 не входит (D336). Триггеры fallback и
+ * проводка детектора — E1.10 (T-0.9.4 берёт один триггер, `anomaly`).
  *
  * `entropyPermille` пришла раньше своей карточки, с раннером ботов T-0.8.4, потому что кривая `H[w]`
  * нужна отчёту прогона (§18.2) раньше, чем мягкие меры.
@@ -230,6 +231,35 @@ export function smallestNiche(niches: Uint8Array, k: number): number {
     throw new RangeError(`smallestNiche: ${n - counted} из ${n} геномов вне ниш 0…${k - 1} (§8.9)`);
   }
   return best;
+}
+
+/**
+ * Места элиты, которые займут иммигранты, — мера (в) §8.10 (D27, D336).
+ *
+ * Пока мягкие меры включены, `evolution.immigrants` иммигрантов заменяют столько же ПОСЛЕДНИХ мест
+ * списка элиты: слоты `μ − immigrants … μ − 1` новой популяции, то есть 12–15 при штатных ручках.
+ * Список упорядочен по убыванию оценки, при равных — по возрастанию слота (D31, D89), поэтому
+ * «последние» — это худшие, а порядок замещения при равных оценках тот же, что у остальной элиты.
+ *
+ * Единственный источник плана: по нему `evolve` кладёт иммигрантов, и по нему же конвейер решает,
+ * для какой части элиты строить карты (D210) — до шага объяснения, пока `evolve` ещё не вызван.
+ * Число иммигрантов, большее числа мест элиты, — ошибка контента при любом состоянии мер: заменить
+ * больше, чем есть мест, нельзя, а молчаливое урезание дало бы другую популяцию без единого отказа.
+ *
+ * @param tuning ручки (`evolution.immigrants`)
+ * @param st память мягкого давления ЭТОГО поколения (результат `advanceDiversity`)
+ * @param eliteCount μ — число мест элиты
+ * @returns слоты по возрастанию; пусто, пока меры выключены или иммигрантов ноль
+ */
+export function immigrantSlots(tuning: Tuning, st: DiversityState, eliteCount: number): number[] {
+  const count = tuning.evolution.immigrants;
+  if (count > eliteCount) {
+    throw new RangeError(`immigrantSlots: иммигрантов ${count} при ${eliteCount} местах элиты (D27, D336)`);
+  }
+  const slots: number[] = [];
+  if (!st.softPressure) return slots;
+  for (let slot = eliteCount - count; slot < eliteCount; slot++) slots.push(slot);
+  return slots;
 }
 
 /**

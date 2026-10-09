@@ -46,7 +46,7 @@ import type { Arsenal } from '../explain/attribution';
 import { explain } from '../explain/explain';
 
 import type { DiversityState } from './diversity';
-import { advanceDiversity, entropyPermille } from './diversity';
+import { advanceDiversity, entropyPermille, immigrantSlots } from './diversity';
 import type { EvalBudget } from './evaluate';
 import { evalMaxCost, evalSeeds, evaluateIter } from './evaluate';
 import { evolve } from './evolve';
@@ -138,7 +138,8 @@ export interface GenerationProgress {
  * T-0.4.4) отдаёт три карты, и их обещания уходят в состав волны шестым шагом (§8.11 шаг 1, D26,
  * D200). Порядок при этом не выбирается: план замещения иммигрантами вычисляется ДО объяснения
  * (D210), а объяснение — до `evolve`, потому что замещение переписывает до четырёх слотов 0–15
- * (D27) и карта, хранящая `eliteIndex`, иначе указывала бы на слот, где уже сидит иммигрант.
+ * (D27, D336) и карта, хранящая `eliteIndex`, иначе указывала бы на слот, где уже сидит иммигрант:
+ * объясняется только пережившая замещение часть элиты, а план даёт `immigrantSlots`.
  *
  * **Потоки ГСЧ.** `rng` — это `rng.evo` поколения, `stream(masterSeed, 'evo', pop.generation)`; им
  * идут шаги 2 и 5. Поток `rng.compose` = `stream(masterSeed, 'compose', wave + 1)` создаёт шаг 6 —
@@ -213,20 +214,24 @@ export function* stepGenerationIter(
     content.tuning,
   );
 
-  // (3) Отбор μ+λ по квотам ниш (§8.7). `diversity` сюда не идёт: C6, §8.17 и контракт T-0.8.3
-  // объявляют `select` без него — разбор в шапке `select`.
+  // (3) Отбор μ+λ по квотам ниш (§8.7). `diversity` сюда не идёт: мера (а) §8.10 в фазу 0 не входит
+  // (D336), а C6 и §8.17 объявляют `select` без него — разбор в шапке `select`.
   const elite = select(pop, fitness, pop.niches, budget);
 
-  // (3а) План замещения иммигрантами — ДО шага объяснения (D210): карты формируются только для тех
-  // элит, которые переживут замещение. В фазе дня 3 мягкое давление выключено и план пуст (T-0.8.3),
-  // но место у него здесь, иначе день 8 пришёл бы к перестановке шагов конвейера.
+  // (3а) План замещения иммигрантами — ДО шага объяснения (D210, D336): мера (в) заменяет последние
+  // места списка элиты, а карта хранит `eliteIndex` — место в этом списке, по которому `composeWave` без
+  // поиска берёт геном (D26). Карта хвостового места указала бы на слот, где уже сидит иммигрант, то
+  // есть обещала бы группу чужого генома. Поэтому объясняется только пережившая замещение часть.
+  // `elite` в результате остаётся полным: замещает слоты `evolve`, а не отбор.
+  const replaced = immigrantSlots(content.tuning, advanced, pop.eliteCount);
+  const survivors = elite.subarray(0, elite.length - replaced.length);
 
   // (4) Объяснение: три карты мутаций из телеметрии ОЦЕНЁННОЙ популяции (§8.14, D114, D227).
   // Волна, которую получает `explain`, — целевая `w + 1`: из неё собран `MutationCard.id` (D228),
   // и она же уходит в `composeWave` шестым шагом, где обещание каждой карты становится группой
   // (§8.11 шаг 1, D26). Вызов стоит до `evolve` намеренно — карта объясняет ту популяцию, которую
   // оценили, а `evolve` переписывает и слоты, и разметку ниш.
-  const cards = explain(pop, fitness, elite, content, layout, arsenal, targetWave);
+  const cards = explain(pop, fitness, survivors, content, layout, arsenal, targetWave);
 
   // (5) Новое поколение. Ограничения нормализации считаются ЗДЕСЬ и готовыми числами (D202).
   const evolved = evolve(

@@ -282,13 +282,15 @@ function renderBots(report: RunsReport): string[] {
           .join(', ');
   };
   const defeats = histogram(s.defeatWaves);
-  // Отчёт, загруженный из файла до T-0.8.1, сводки ступени не несёт.
+  // Отчёт, загруженный из файла до T-0.8.1 или T-0.8.3, сводки ступени и мер не несёт.
   const steps = histogram(s.stepDownWaves ?? []);
+  const soft = histogram(s.softPressureWaves ?? []);
   return [
     `bots ${c.bot} · ${c.difficulty} · забегов: ${c.runs}, волн: ${c.waves} · сид ${c.masterSeed} · контент ${report.contentHash}`,
     `  leak_permille[${s.leakWave}]  медиана ${s.medianLeakPermille} ‰, цель ${c.leakTargetPermille} ‰, разница ${sign}${s.deltaPermille} ‰`,
     `  defeated_runs      ${s.defeatedRuns} из ${c.runs}; волны гибели: ${defeats}`,
     `  step_down_runs     ${s.stepDownRuns ?? 0} из ${c.runs}; ступень D132 после волн: ${steps}`,
+    `  soft_pressure_runs ${s.softPressureRuns ?? 0} из ${c.runs}; мягкие меры включились после волн: ${soft}`,
     `  fallback_rate      ${s.fallbackRatePermille} ‰; аномалий ${s.anomalies}; отказов конвейера ${s.pipelineErrors}`,
     `  время              ${(report.timing.msTotal / 1000).toFixed(1)} с, ${report.timing.msPerRun} мс на забег`,
   ];
