@@ -37,6 +37,7 @@ import type { GroupTelemetry } from '../sim/telemetry';
 import { emptyTelemetryLike } from '../sim/telemetry';
 
 import type { DiversityState } from './diversity';
+import { smallestNiche } from './diversity';
 import type { Fitness } from './fitness';
 import { UNEVALUATED } from './fitness';
 import type { MutationBudget, Population } from './population';
@@ -75,7 +76,6 @@ export function evolve(
   rng: Rng,
   diversity: DiversityState,
 ): { population: Population; fitness: Fitness[] } {
-  // `diversity` телом не читается: мягкие меры §8.10 — T-0.8.3 (разбор — в шапке функции).
   const size = population.size;
   const mu = population.eliteCount;
   const lambda = size - mu;
@@ -114,9 +114,12 @@ export function evolve(
     reordered[i] = fitness[from];
   }
 
-  // Мягкие меры §8.10 (T-0.8.3) врезаются здесь: `softPressureActive(diversity)` и `smallestNiche`
-  // по распределению ВСЕЙ оценённой популяции до отбора (D209), а бюджет генов малой ниши становится
-  // `min(3, budget.genes + 1)`. На дне 3 состояние пустое, и бюджет у всех потомков один.
+  // Мера (б) §8.10: пока мягкие меры включены (`diversity.softPressure` — его решает шаг поколения по
+  // H этой популяции, T-0.8.3), потомки самой малой ниши мутируют по `min(3, budget.genes + 1)` генам.
+  // Малая ниша считается по распределению ВСЕЙ оценённой популяции ДО отбора, то есть по `population.niches`
+  // входа, а не по нишам элиты нового поколения (D209). Выключены меры — бюджет у всех один.
+  const soft = diversity.softPressure;
+  const small = soft ? smallestNiche(population.niches, budget.nicheCount) : -1;
   const perParent = Math.trunc(lambda / mu);
 
   // 2. Каждый родитель → `λ/μ` потомков, слоты 16–63. Обход по возрастанию слота (§17.2): порядок
@@ -124,7 +127,8 @@ export function evolve(
   for (let parent = 0; parent < mu; parent++) {
     for (let child = 0; child < perParent; child++) {
       const slot = mu + parent * perParent + child;
-      const mutated = mutateInto(content, next, slot, parent, budget.genes, budget, limits, rng);
+      const genes = soft && next.niches[parent] === small ? Math.min(stride, budget.genes + 1) : budget.genes;
+      const mutated = mutateInto(content, next, slot, parent, genes, budget, limits, rng);
       next.parentIndex[slot] = parent;
       next.mutatedGenes.set(mutated, slot * stride);
       // `next.niches[slot]` НЕ присваивается: §8.17 ставит `niches` только элите, и разметку слотов

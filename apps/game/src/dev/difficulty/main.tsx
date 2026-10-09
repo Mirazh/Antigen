@@ -25,7 +25,7 @@ import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import type { BiomeJson, ContentIndex, DifficultyId, GeneJson, TowerJson, TuningJson } from '@antigen/core';
-import { LOG2_PERMILLE, loadContent, roundHalfUp } from '@antigen/core';
+import { entropyThresholdOf, loadContent } from '@antigen/core';
 import type { ChangeEvent, ReactElement } from 'react';
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import type { Root } from 'react-dom/client';
@@ -119,11 +119,6 @@ function download(name: string, text: string): void {
   a.download = name;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-/** Порог кластерной энтропии C6: `round(600 · log2 k)` ‰ при `entropyThresholdRel = 600`. */
-function entropyThreshold(rel: number, niches: number): number {
-  return roundHalfUp(rel * LOG2_PERMILLE[niches - 1]);
 }
 
 /** Отчёт выборки в схеме `antigen.runs` v1 — та же форма, что пишет `sim-cli bots`. */
@@ -1003,7 +998,7 @@ function Checks(props: { datasets: Dataset[]; statsById: Map<string, WaveStats[]
             const hit = final && Math.abs(last.leak.p50 - d.leakTargetPermille) <= CORRIDOR_HALF_WIDTH;
             const anchor = s[WAVE12_ANCHOR.wave - 1];
             const anchorMax = WAVE12_ANCHOR.max[d.difficulty];
-            const threshold = entropyThreshold(d.entropyThresholdRel, d.niches);
+            const threshold = entropyThresholdOf(d.entropyThresholdRel, d.niches);
             const lowWaves = s
               .filter((w) => w.hMedian !== null)
               .filter(

@@ -550,8 +550,11 @@ describe('T-0.6.3 · Fallback без Worker: срезы по 4 мс', () => {
     const result = await second;
 
     // Ответ принадлежит ВТОРОМУ заказу, и узнаётся он по тому, чего у первого не было: память
-    // забега пришла с ним и обязана вернуться ею же (D264). У первого заказа она пустая.
-    expect(result.diversity).toEqual(carried);
+    // забега пришла с ним и вернулась продвинутой шагом (T-0.8.3, D264). У первого заказа она пустая.
+    // Поля детектора вырождения шаг не трогает — по ним заказ и узнаётся, эхо флага мер для этого
+    // не годится: мягкое давление шаг решает заново по H этой популяции.
+    expect(result.diversity.degenerateGenerations).toBe(carried.degenerateGenerations);
+    expect(result.diversity.armedFromGeneration).toBe(carried.armedFromGeneration);
   });
 
   it('Срез наполняется работой на весь бюджет, а не одним прогоном', async () => {

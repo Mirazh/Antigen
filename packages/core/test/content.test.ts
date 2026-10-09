@@ -1148,6 +1148,7 @@ describe('ветка tuning целиком', () => {
     'evolution.degradeMs.full',
     'evolution.degradeMs.half',
     'evolution.degradeMs.lambda',
+    'evolution.entropyGenerations',
     'evolution.entropyHysteresisPermille',
     'evolution.evalBudgetMin',
     'evolution.kmeansIterations',
@@ -1404,6 +1405,15 @@ describe('ветка tuning целиком', () => {
     const broken = cloneTuning();
     broken.evolution.spawnInterval = { min: 30, max: 10, total: 600 };
     expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/spawnInterval/);
+  });
+
+  it('роняет серию мягкого давления в ноль поколений: меры без единого поколения давления (D18)', () => {
+    const broken = cloneTuning();
+    broken.evolution.entropyGenerations = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(
+      new Error('content: evolution.entropyGenerations в tuning.json должен быть ≥ 1, а равен 0'),
+    );
+    expect(loadContent(baseFiles).tuning.evolution.entropyGenerations).toBe(2);
   });
 
   it('роняет неположительный гистерезис', () => {

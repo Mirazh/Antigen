@@ -196,6 +196,7 @@
         "evalBudgetMin",
         "entropyThresholdRel",
         "entropyHysteresisPermille",
+        "entropyGenerations",
         "phenoEntropyThreshold",
         "degenerateK",
         "degenerateArmGen",
@@ -275,6 +276,11 @@
           "type": "integer",
           "minimum": 1000,
           "description": "гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10, D18). Меньше 1000 ‰ означало бы снятие давления ниже порога его включения"
+        },
+        "entropyGenerations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "поколений ПОДРЯД с кластерной энтропией ниже порога до включения мягких мер (§8.10: «два поколения подряд», D18). Ноль означал бы мягкие меры без единого поколения давления"
         },
         "degenerateK": {
           "type": "integer",

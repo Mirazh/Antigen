@@ -55,7 +55,8 @@ import type { ContentIndex, DifficultyId, Tuning } from '../src/content/index';
 import { DIFFICULTY_IDS } from '../src/content/index';
 import { biomass, biomassDiff } from '../src/compose/biomass';
 import { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from '../src/compose/compose';
-import { emptyDiversity } from '../src/evolve/diversity';
+import type { DiversityState } from '../src/evolve/diversity';
+import { advanceDiversity, emptyDiversity, entropyPermille, smallestNiche } from '../src/evolve/diversity';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import {
   evalBiomass,
@@ -3969,6 +3970,93 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
  * одна волна дикого типа на эталонной расстановке, чтобы сверить единицу утечки с той, которую
  * ядро пишет в журнал событий.
  */
+describe('T-0.8.3 · шаг поколения несёт память мягкого давления (§8.10)', () => {
+  /** Поколение целиком на настоящем конвейере; `pop.niches` размечает сам шаг, на месте. */
+  function step(content: ContentIndex, diversity: DiversityState, evoSeed: number = MASTER_SEED) {
+    const pop = testPopulation();
+    const result = stepGeneration(
+      content,
+      testLayout(),
+      testArsenal(),
+      pop,
+      null,
+      COMPLETED_WAVE,
+      testBudget(),
+      'outbreak',
+      testEvalBudget(pop, 1, TARGET_WAVE),
+      stream(evoSeed, 'evo', GENERATION),
+      MASTER_SEED,
+      GENERATION,
+      diversity,
+    );
+    return { pop, result };
+  }
+
+  /** Сколько генов мутировало у потомка слота (журнал §8.3). */
+  function mutatedCount(pop: Population, slot: number): number {
+    const stride = pop.mutatedGenes.length / pop.size;
+    let count = 0;
+    for (let k = 0; k < stride; k++) if (pop.mutatedGenes[slot * stride + k] >= 0) count++;
+    return count;
+  }
+
+  it('память продвигается по H ниш ЭТОЙ популяции и уезжает в результат новым объектом', () => {
+    const before: DiversityState = { ...emptyDiversity(), belowThresholdGenerations: 1 };
+    const { pop, result } = step(testContent, before);
+    const k = testBudget().nicheCount;
+    // Ниши размечены шагом на месте, поэтому H считается по ним же — тем, что видит раннер ботов.
+    const h = entropyPermille(pop.niches, k);
+    expect(result.diversity).toEqual(advanceDiversity(before, h, k, testContent.tuning));
+    expect(result.diversity).not.toBe(before);
+    expect(before.belowThresholdGenerations, 'аргумент не правится на месте').toBe(1);
+
+    // Порог в 200 ‰ популяция заведомо перешагивает: счёт обязан оборваться, а меры — остаться выключенными.
+    // Без этого случая шаг, считающий H по пустой разметке (нулевая энтропия — всегда «ниже порога»),
+    // совпал бы с настоящим там, где настоящая H тоже низка.
+    const calm = contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 100;
+    });
+    const calmed = step(calm, before);
+    expect(calmed.result.diversity.belowThresholdGenerations).toBe(0);
+    expect(calmed.result.diversity.softPressure).toBe(false);
+  });
+
+  it('включённые шагом меры доходят до evolve того же поколения: потомки малой ниши получают лишний ген', () => {
+    // Порог 1000 ‰ от log2 k и серия в одно поколение включают меры на ПЕРВОМ же поколении при любой
+    // неидеальной разметке ниш, поэтому на входе их ещё нет, а в `evolve` они обязаны прийти из шага.
+    const eager = contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 1000;
+      t.evolution.entropyGenerations = 1;
+    });
+    const k = testBudget().nicheCount;
+    const genes = testBudget().genes;
+    let extra = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { pop, result } = step(eager, emptyDiversity(), seed);
+      expect(result.diversity.softPressure, `сид ${seed}: меры включены шагом`).toBe(true);
+      const small = smallestNiche(pop.niches, k);
+      for (let slot = 16; slot < 64; slot++) {
+        const parent = result.population.parentIndex[slot];
+        const inSmall = pop.niches[result.elite[parent]] === small;
+        const count = mutatedCount(result.population, slot);
+        if (inSmall) {
+          expect(count).toBeLessThanOrEqual(genes + 1);
+          if (count === genes + 1) extra++;
+        } else {
+          expect(count, `сид ${seed}, слот ${slot}: родитель вне малой ниши`).toBeLessThanOrEqual(genes);
+        }
+      }
+    }
+    // Без мер больше `genes` генов не мутирует никто: если лишний ген встретился, его принёс шаг.
+    expect(extra).toBeGreaterThan(0);
+  });
+
+  it('при ручках по умолчанию первое поколение мер не включает: серия в два поколения', () => {
+    const { result } = step(testContent, emptyDiversity());
+    expect(result.diversity.softPressure).toBe(false);
+  });
+});
+
 describe('T-0.3.9 · оснастка свойства эволюции', () => {
   it('T-0.3.9 · утечка линии измеряется в промилле §18.2 — той же величиной, что ядро пишет в WAVE_END', () => {
     // Волна с НЕНУЛЕВОЙ утечкой обязательна: при нулевой утечке любой делитель даёт ноль, и

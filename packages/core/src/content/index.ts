@@ -500,6 +500,11 @@ export interface TuningEvolution {
   entropyThresholdRel: number;
   /** Гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10). */
   entropyHysteresisPermille: number;
+  /**
+   * Поколений **подряд** с кластерной энтропией ниже порога до включения мягких мер (§8.10, D18:
+   * «два поколения подряд»). Число правила, а не константа ядра: рядом с `degenerateK` — той же природы.
+   */
+  entropyGenerations: number;
   /** Порог энтропии распределения по квантованным фенотипам, промилле бит; максимум 6000 (§8.10). */
   phenoEntropyThreshold: number;
   /**
@@ -685,6 +690,7 @@ export interface TuningJson {
     evalBudgetMin: number;
     entropyThresholdRel: number;
     entropyHysteresisPermille: number;
+    entropyGenerations: number;
     phenoEntropyThreshold: number;
     degenerateK: number;
     degenerateArmGen: number;
@@ -935,6 +941,8 @@ export function loadTuning(json: TuningJson): Tuning {
       evolutionJson.entropyHysteresisPermille,
       'evolution.entropyHysteresisPermille',
     ),
+    // Ноль поколений означал бы мягкие меры без единого поколения давления: включены с самого начала.
+    entropyGenerations: tuningPositive(evolutionJson.entropyGenerations, 'evolution.entropyGenerations'),
     phenoEntropyThreshold: tuningInt(evolutionJson.phenoEntropyThreshold, 'evolution.phenoEntropyThreshold'),
     degenerateK: tuningPositive(evolutionJson.degenerateK, 'evolution.degenerateK'),
     degenerateArmGen: tuningPositive(evolutionJson.degenerateArmGen, 'evolution.degenerateArmGen'),

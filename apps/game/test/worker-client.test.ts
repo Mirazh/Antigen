@@ -262,8 +262,8 @@ function testPopulation(seed: number = SEED): Population {
  *
  * Пустым его не берёт ни один тест этого файла, и это не вкус: `emptyDiversity()` — ровно то, что
  * фабрикует сторона, ПОТЕРЯВШАЯ состояние, и на пустом входе «вернул пришедшее» неотличимо от
- * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; мера здесь
- * не считается вовсе — тела мягкого давления пишет T-0.8.3.
+ * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; шаг
+ * поколения продвигает два из них (T-0.8.3), а поля детектора вырождения не трогает вовсе.
  */
 function carriedDiversity(): DiversityState {
   return { belowThresholdGenerations: 2, softPressure: true, degenerateGenerations: 1, armedFromGeneration: 6 };
@@ -798,11 +798,15 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(Array.from(result.telemetry)).toEqual(
       Array.from(packTelemetry(direct.fitness.map((fitness) => fitness.telemetry))),
     );
-    // Память забега о разнообразии вернулась (D264) — ровно та, что уехала, а не свежая пустая:
-    // `postMessage` унёс её копией, и день 8 (T-0.8.3) потеряет мягкое давление, не получив ни
-    // одного сообщения. Вход разведён с пустым нарочно, иначе проверять было бы нечего.
+    // Память забега о разнообразии вернулась (D264) — продвинутая шагом поколения (T-0.8.3), а не
+    // свежая пустая и не эхо входа: `postMessage` унёс её копией, и мягкое давление потерялось бы без
+    // единого сообщения. Эталон — результат прямого вызова ядра на том же входе. Вход разведён с
+    // пустым нарочно: поля детектора вырождения шаг не трогает, и по ним видно, что пришло именно то
+    // состояние, которое уехало.
     expect(carriedDiversity(), 'фикстура обязана отличаться от пустого состояния').not.toEqual(emptyDiversity());
-    expect(result.diversity).toEqual(carriedDiversity());
+    expect(result.diversity).toEqual(direct.diversity);
+    expect(result.diversity.degenerateGenerations).toBe(carriedDiversity().degenerateGenerations);
+    expect(result.diversity.armedFromGeneration).toBe(carriedDiversity().armedFromGeneration);
     // Ход оценки пришёл ровно по строке §17.7: каждые 16 прогонов ступени и ни разу чаще. Уступок у
     // блокирующего цикла нет вовсе, и отчёт «с места уступки» дал бы здесь пустой список — то самое
     // молчание, которого протокол не знает.

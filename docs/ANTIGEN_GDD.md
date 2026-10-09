@@ -1391,6 +1391,7 @@ export function explain(population, fitness, elite, content, layout, arsenal, wa
 | `nicheShares[4]` | 40 / 25 / 20 / 15 % | Σ = 100 | косвенно, через k |
 | `entropyThresholdRel` | 0.6 (→ 951 / 1200 / 1393 ‰) | 0.4–0.8 ⚠ | нет |
 | `entropyHysteresis` | 1.15 | 1.05–1.30 ⚠ | нет |
+| `entropyGenerations` | 2 поколения подряд (D18, T-0.8.3) | — | нет |
 | `phenoEntropyThreshold` | 1500 ‰ | 1000–2500 ‰ ⚠ | нет |
 | слияние центроидов | 150 ‰ | 100–250 ‰ ⚠ | нет |
 | `degenerateK` / `degenerateArmGen` | 4 / 6 поколений | 3–6 / 4–8 ⚠ | нет |
@@ -2871,7 +2872,7 @@ pnpm sim-cli report reports/2026-09-05.json --targets content/data/tuning.json
 | `economy` | `startAtp, baseA, baseB, killDivisor (= 8 × difficultyMult), killRounding: "trunc_sum", perfectA, perfectB, sellRefund, relocateFee` | резерв, отвеченные карты |
 | `run` | `coreHp: 1000, coreHpRestore: true, waves, leakDamageDivisor (= 1), stepDownLeakPermille (= 600), stepDownWaves (= 2), scoreMultPermille{carrier: 800, outbreak: 1000, pandemic: 1300}` | порог поражения, очки (§12.5), правило «помощи отчаявшимся» (D132, D335) |
 | `movement` | `stromaPathPreferencePermille: 500` | кто проходит строму: \|`path_preference`\| не меньше порога (D309) |
-| `evolution` | `mu, lambda, seeds, budget{}, nicheShares{3,4,5} (проценты), entropyThresholdRel, entropyHysteresis, phenoEntropyThreshold, degenerateHysteresis, degenerateArmGen, degenerateK, ceilingA, ceilingB, immigrants, evalBudgetMin, spawnInterval{min,max,total}, degradeMs{full,half,lambda}` | скорость адаптации, `H`, fallback |
+| `evolution` | `mu, lambda, seeds, budget{}, nicheShares{3,4,5} (проценты), entropyThresholdRel, entropyHysteresis, entropyGenerations, phenoEntropyThreshold, degenerateHysteresis, degenerateArmGen, degenerateK, ceilingA, ceilingB, immigrants, evalBudgetMin, spawnInterval{min,max,total}, degradeMs{full,half,lambda}` | скорость адаптации, `H`, fallback |
 | `fitnessWeights` | `core, progress, lifetime, absorbed, stuckPenalty, capPenalty, lifetimeNormTicks{biome}` | что считается «пробитием» |
 | `genes[i]` | `min, max, default, cost: {k, pow, offset, flat, onlyAbove}, requiresAny[], phase` | `cost = flat·[v ≥ onlyAbove] + k·(v − offset)^pow`; частота генов |
 | `towers[id]` | `radius, dps, hitTicks, cost, upgrades` | время до убийства |
@@ -4068,6 +4069,7 @@ flowchart LR
         "spawnInterval",
         "entropyThresholdRel",
         "entropyHysteresisPermille",
+        "entropyGenerations",
         "degenerateK",
         "ceilingA",
         "ceilingB"
@@ -4133,6 +4135,10 @@ flowchart LR
         },
         "entropyHysteresisPermille": {
           "type": "integer"
+        },
+        "entropyGenerations": {
+          "type": "integer",
+          "minimum": 1
         },
         "degenerateK": {
           "type": "integer"
@@ -4360,6 +4366,7 @@ flowchart LR
     "seedsPerGenome": 4,
     "entropyThresholdRel": 600,
     "entropyHysteresisPermille": 1150,
+    "entropyGenerations": 2,
     "degenerateK": 4,
     "ceilingA": 1000,
     "ceilingB": 150,

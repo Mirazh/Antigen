@@ -154,7 +154,17 @@ export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneou
 // сигнатур не трогает. `evolve` получает `content` и `GenomeLimits` вместо номера волны (D202) —
 // разбор при самой функции. `generationLimits` — вся арифметика волны D202 одним именем.
 export type { DiversityState } from './evolve/diversity';
-export { emptyDiversity, entropyPermille } from './evolve/diversity';
+export {
+  advanceDiversity,
+  degenerateArmed,
+  emptyDiversity,
+  entropyPermille,
+  entropyThreshold,
+  entropyThresholdOf,
+  phenoEntropyPermille,
+  smallestNiche,
+  softPressureActive,
+} from './evolve/diversity';
 export { select } from './evolve/select';
 export { evolve } from './evolve/evolve';
 // `stepGenerationIter` и его пара «сделано / всего» — T-0.6.3 (D265): генераторная форма нужна

@@ -104,6 +104,7 @@ const tuning = tuningJson as unknown as {
     ceilingMaxPermille: number;
     spawnInterval: { min: number; max: number; total: number };
     phenoEntropyThreshold: number;
+    entropyGenerations: number;
     degenerateK: number;
     degenerateArmGen: number;
     degenerateHysteresisPermille: number;
@@ -714,6 +715,15 @@ describe('tuning.json', () => {
     expect(validate(withValue(waves, 2.5)), 'дробная серия').toBe(false);
   });
 
+  it('схема держит серию мягкого давления не короче одного поколения (D18)', () => {
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['evolution', 'entropyGenerations'];
+    expect(tuning.evolution.entropyGenerations).toBe(2);
+    expect(validate(withValue(path, 0)), 'ноль поколений').toBe(false);
+    expect(validate(withValue(path, 1)), 'одно поколение').toBe(true);
+    expect(validate(withValue(path, 1.5)), 'дробное число поколений').toBe(false);
+  });
+
   it('схема держит диапазон числа ниш 3–5', () => {
     // §8.18: `nicheCount` 4, диапазон 3–5. Ниш вне диапазона — набор долей, которого в файле нет
     // (проверку связи с ним держат загрузчик ядра и проверка ниже), и k-means на двух кластерах.
@@ -862,6 +872,8 @@ describe('tuning.json', () => {
         seedsPerGenome: 4,
         entropyThresholdRel: 600,
         entropyHysteresisPermille: 1150,
+        // §8.10, D18: мягкие меры включаются при H ниже порога два поколения подряд.
+        entropyGenerations: 2,
         degenerateK: 4,
         ceilingA: 1000,
         ceilingB: 150,

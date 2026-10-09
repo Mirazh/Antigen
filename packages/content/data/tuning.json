@@ -30,6 +30,7 @@
     "seedsPerGenome": 4,
     "entropyThresholdRel": 600,
     "entropyHysteresisPermille": 1150,
+    "entropyGenerations": 2,
     "degenerateK": 4,
     "ceilingA": 1000,
     "ceilingB": 150,
