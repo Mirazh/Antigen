@@ -888,8 +888,8 @@ describe('tuning.json', () => {
         immigrants: 4,
         evalBudgetMin: 60,
       },
-      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213). Амплитуды 285 / 280 / 300 и
-      // множитель `pandemic` 1100 — стартовые строки D334 (были 150 / 250 / 350 и 1200).
+      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213). Амплитуды 285 / 420 / 500 (D337;
+      // по D334 были 285 / 280 / 300) и множитель `pandemic` 1100 — стартовые строки D334 (были 150 / 250 / 350 и 1200).
       difficulty: {
         carrier: {
           biomassMultPermille: 850,
@@ -901,14 +901,14 @@ describe('tuning.json', () => {
         outbreak: {
           biomassMultPermille: 1000,
           mutationGenes: 2,
-          mutationAmplitudePermille: 280,
+          mutationAmplitudePermille: 420,
           niches: 4,
           leakTargetPermille: 250,
         },
         pandemic: {
           biomassMultPermille: 1100,
           mutationGenes: 3,
-          mutationAmplitudePermille: 300,
+          mutationAmplitudePermille: 500,
           niches: 5,
           leakTargetPermille: 450,
         },

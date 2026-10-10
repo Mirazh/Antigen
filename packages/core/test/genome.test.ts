@@ -1429,14 +1429,14 @@ describe('T-0.3.3 · популяция и оператор мутации', () 
 
   it('бюджет мутаций читается только из ветки difficulty', () => {
     const locked = prototypeLockedGenes();
-    // 1 / 28.5% / 3 ниши на «Носителе», 2 / 28% / 4 на «Вспышке», 3 / 30% / 5 на «Пандемии» (§8.8,
-    // D201); амплитуды — стартовые строки D334 (были 150 / 250 / 350 ‰).
+    // 1 / 28.5% / 3 ниши на «Носителе», 2 / 42% / 4 на «Вспышке», 3 / 50% / 5 на «Пандемии» (§8.8,
+    // D201); амплитуды — лесенка D337 (по D334 были 285 / 280 / 300 ‰, до него 150 / 250 / 350 ‰).
     const carrier = budgetFromTuning(content.tuning, 'carrier', locked);
     expect([carrier.genes, carrier.amplitudePermille, carrier.nicheCount]).toEqual([1, 285, 3]);
     const outbreak = budgetFromTuning(content.tuning, 'outbreak', locked);
-    expect([outbreak.genes, outbreak.amplitudePermille, outbreak.nicheCount]).toEqual([2, 280, 4]);
+    expect([outbreak.genes, outbreak.amplitudePermille, outbreak.nicheCount]).toEqual([2, 420, 4]);
     const pandemic = budgetFromTuning(content.tuning, 'pandemic', locked);
-    expect([pandemic.genes, pandemic.amplitudePermille, pandemic.nicheCount]).toEqual([3, 300, 5]);
+    expect([pandemic.genes, pandemic.amplitudePermille, pandemic.nicheCount]).toEqual([3, 500, 5]);
 
     // Замороженные гены передаются насквозь тем же массивом: второй копии флагов в ядре нет.
     expect(outbreak.lockedGenes).toBe(locked);

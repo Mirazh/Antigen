@@ -60,14 +60,14 @@
     "outbreak": {
       "biomassMultPermille": 1000,
       "mutationGenes": 2,
-      "mutationAmplitudePermille": 280,
+      "mutationAmplitudePermille": 420,
       "niches": 4,
       "leakTargetPermille": 250
     },
     "pandemic": {
       "biomassMultPermille": 1100,
       "mutationGenes": 3,
-      "mutationAmplitudePermille": 300,
+      "mutationAmplitudePermille": 500,
       "niches": 5,
       "leakTargetPermille": 450
     }

@@ -708,8 +708,8 @@ describe('ветка tuning целиком', () => {
     // D213: профиль фазы 0 читается из `difficulty.outbreak` действующими именами ключей.
     expect(tuning.difficulty.outbreak.niches).toBe(4);
     expect(tuning.difficulty.outbreak.mutationGenes).toBe(2);
-    // D334: стартовые строки C9 пересчитаны (было 250).
-    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(280);
+    // D334, D337: стартовые строки C9 пересчитаны (было 250, затем 280); лесенка амплитуд 285 / 420 / 500.
+    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(420);
     expect(tuning.difficulty.outbreak.biomassMultPermille).toBe(1000);
     // D201: множитель очков — объект по сложностям, а не скаляр.
     expect(tuning.run.scoreMultPermille.outbreak).toBe(1000);
