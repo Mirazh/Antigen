@@ -136,7 +136,7 @@ node docs/research/difficulty-floor/lab/drive.mjs docs/research/difficulty-floor
 | `regrid/matrices/r1.json` … `r5.json` | матрицы: r1–r3 — сетка на сиде C (200 забегов на точку), r4 — проверка на сидах D и E (300), r5 — кандидат на сиде A (300) |
 | `regrid/data/regrid.csv` | сводка всех ячеек: медианы 12-й и 15-й волны, квартили, интервал, погибшие, ступень, меры, ошибки, `contentHash` |
 
-Сиды: C `0x5d1e7a93` — подбор, D `0x2f6b8d41` и E `0x3c9f61d8` — проверка, A `0x4c8e1a7d` — только сравнение с прежними таблицами. Запуск из корня проекта на коммите `a347aa5` или позже:
+Сиды: C `0x5d1e7a93` — подбор, D `0x2f6b8d41` и E `0x3c9f61d8` — проверка, A `0x4c8e1a7d` — только сравнение с прежними таблицами. Запуск из корня проекта. Ячейки без накладки сняты на строках D334 (коммит `a347aa5`): после D337 (`bc55d47`) пустая накладка даёт уже новые строки, поэтому базу воспроизводят на `a347aa5` либо накладкой `difficulty.outbreak.mutationAmplitudePermille` 280 и `difficulty.pandemic.mutationAmplitudePermille` 300:
 
 ```bash
 node docs/research/difficulty-floor/regrid/drive.mjs docs/research/difficulty-floor/regrid/matrices/r4.json --procs 7   # около 40 минут
