@@ -1,0 +1,27 @@
+[
+ {
+  "tag": "V_O1_A",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420
+   }
+  },
+  "masterSeed": "0x4c8e1a7d",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_P1_A",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420,
+    "difficulty.pandemic.mutationAmplitudePermille": 500
+   }
+  },
+  "masterSeed": "0x4c8e1a7d",
+  "runs": 300,
+  "waves": 15
+ }
+]
