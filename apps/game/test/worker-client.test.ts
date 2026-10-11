@@ -153,6 +153,9 @@ const START_GENERATION_STREAM = 0;
 /** Второе поколение подряд: в него и везёт `prevCentroids` первого (D209). */
 const NEXT_GENERATION = GENERATION + 1;
 
+/** Сколько сидов перебирает тест центроидов, прежде чем объявить фикстуру негодной. */
+const CENTROID_SEED_PROBES = 12;
+
 /**
  * Сид второй волны забега — любой ДРУГОЙ, лишь бы не первый.
  *
@@ -244,13 +247,13 @@ function testArsenal(): Arsenal {
  * Стартовая популяция забега: поток `rng.evo` с номером НОЛЬ (D218) — шаги поколения нумеруются с
  * единицы, и взять для неё `evo/1` значило бы прокрутить одну последовательность дважды.
  */
-function testPopulation(): Population {
+function testPopulation(seed: number = SEED): Population {
   const budget = testBudget();
   return initialPopulation(
     content,
     budget,
     generationLimits(content.tuning, COMPLETED_WAVE, budget),
-    stream(SEED, EVO_STREAM, START_GENERATION_STREAM),
+    stream(seed, EVO_STREAM, START_GENERATION_STREAM),
   );
 }
 
@@ -259,8 +262,8 @@ function testPopulation(): Population {
  *
  * Пустым его не берёт ни один тест этого файла, и это не вкус: `emptyDiversity()` — ровно то, что
  * фабрикует сторона, ПОТЕРЯВШАЯ состояние, и на пустом входе «вернул пришедшее» неотличимо от
- * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; мера здесь
- * не считается вовсе — тела мягкого давления пишет T-0.8.3.
+ * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; шаг
+ * поколения продвигает два из них (T-0.8.3), а поля детектора вырождения не трогает вовсе.
  */
 function carriedDiversity(): DiversityState {
   return { belowThresholdGenerations: 2, softPressure: true, degenerateGenerations: 1, armedFromGeneration: 6 };
@@ -272,8 +275,9 @@ function carriedDiversity(): DiversityState {
  * @param population популяция поколения; её буферы уедут переносом
  * @param generation номер поколения — он же сидирует оценку (`evalSeeds`), поэтому параметром, а не
  *                   константой: второе поколение подряд обязано идти со своим номером
+ * @param seed мастер-сид забега; умолчание — `SEED`, остальные нужны тесту центроидов (см. ниже)
  */
-function testRequest(population: Population, generation: number = GENERATION): EvolveRequest {
+function testRequest(population: Population, generation: number = GENERATION, seed: number = SEED): EvolveRequest {
   return {
     layout: protoLayout(content, biome),
     arsenal: testArsenal(),
@@ -284,10 +288,10 @@ function testRequest(population: Population, generation: number = GENERATION): E
     difficulty: DIFFICULTY,
     evalBudget: {
       runs: population.size * TEST_SEEDS,
-      seeds: evalSeeds(SEED, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
+      seeds: evalSeeds(seed, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
       only: 'all',
     },
-    masterSeed: SEED,
+    masterSeed: seed,
     generation,
     diversity: carriedDiversity(),
     deadlineMs: content.tuning.worker.deadlineMs,
@@ -304,11 +308,13 @@ function testRequest(population: Population, generation: number = GENERATION): E
  * @param population популяция поколения; шаг 2 пишет разметку ниш прямо в неё
  * @param prevCentroids центроиды прошлого поколения или `null` на первом (D209)
  * @param generation номер поколения: он же сидирует оценку и поток эволюции
+ * @param seed мастер-сид забега; умолчание — `SEED`
  */
 function stepGenerationAt(
   population: Population,
   prevCentroids: Int32Array | null,
   generation: number,
+  seed: number = SEED,
 ): GenerationResult {
   return stepGeneration(
     content,
@@ -321,14 +327,40 @@ function stepGenerationAt(
     DIFFICULTY,
     {
       runs: population.size * TEST_SEEDS,
-      seeds: evalSeeds(SEED, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
+      seeds: evalSeeds(seed, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
       only: 'all',
     },
-    stream(SEED, EVO_STREAM, generation),
-    SEED,
+    stream(seed, EVO_STREAM, generation),
+    seed,
     generation,
     carriedDiversity(),
   );
+}
+
+/**
+ * Сид забега, на котором второе поколение «с центроидами первого» и «без них» размечает ниши по-разному.
+ *
+ * Это свойство пары (популяция, зерно k-means++), а не кода: на части пар k-means++ раздаёт id в том
+ * же порядке, что и сопоставление с прежними центроидами, и тогда проверка «центроиды доехали» была бы
+ * тавтологией — подставляющий `null` диспетчер неотличим от исправного. Популяцию двигает калибровка
+ * (амплитуда мутаций, темп выпуска — D332, D334), поэтому сид подбирается от `SEED` вверх: первый, на
+ * котором разметки расходятся. Нет такого среди пробных — фикстура негодна, и тест говорит об этом
+ * вслух, а не проходит молча. Номер поколения подобрать нельзя: он равен `pop.generation` (C6).
+ */
+function centroidSensitiveSeed(): number {
+  for (let probe = 0; probe < CENTROID_SEED_PROBES; probe++) {
+    const seed = SEED + probe;
+    const first = stepGenerationAt(testPopulation(seed), null, GENERATION, seed);
+    const withPrev = stepGenerationAt(
+      structuredClone(first.population),
+      Int32Array.from(first.centroids),
+      NEXT_GENERATION,
+      seed,
+    );
+    const without = stepGenerationAt(structuredClone(first.population), null, NEXT_GENERATION, seed);
+    if (Array.from(withPrev.population.niches).join() !== Array.from(without.population.niches).join()) return seed;
+  }
+  throw new Error('среди пробных сидов нет такого, где центроиды двигают разметку ниш');
 }
 
 /**
@@ -729,13 +761,15 @@ describe('T-0.6.2 · Worker и его клиент', () => {
 
   it('поколение за диспетчером выводит rng.evo и возвращает centroids и diversity', async () => {
     const client = connected();
-    const reference = testPopulation();
-    const request = testRequest(testPopulation());
+    // Сид забега — тот, на котором центроиды первого поколения двигают разметку второго (см. ниже).
+    const seed = centroidSensitiveSeed();
+    const reference = testPopulation(seed);
+    const request = testRequest(testPopulation(seed), GENERATION, seed);
     const progress: number[] = [];
     const result = await client.evolve(request, (done) => progress.push(done));
 
     // Эталон — прямой вызов ядра на СВОЕЙ копии популяции.
-    const direct = stepGenerationAt(reference, null, GENERATION);
+    const direct = stepGenerationAt(reference, null, GENERATION, seed);
 
     expect(Array.from(result.population.genomes)).toEqual(Array.from(direct.population.genomes));
     expect(Array.from(result.population.niches)).toEqual(Array.from(direct.population.niches));
@@ -764,11 +798,15 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(Array.from(result.telemetry)).toEqual(
       Array.from(packTelemetry(direct.fitness.map((fitness) => fitness.telemetry))),
     );
-    // Память забега о разнообразии вернулась (D264) — ровно та, что уехала, а не свежая пустая:
-    // `postMessage` унёс её копией, и день 8 (T-0.8.3) потеряет мягкое давление, не получив ни
-    // одного сообщения. Вход разведён с пустым нарочно, иначе проверять было бы нечего.
+    // Память забега о разнообразии вернулась (D264) — продвинутая шагом поколения (T-0.8.3), а не
+    // свежая пустая и не эхо входа: `postMessage` унёс её копией, и мягкое давление потерялось бы без
+    // единого сообщения. Эталон — результат прямого вызова ядра на том же входе. Вход разведён с
+    // пустым нарочно: поля детектора вырождения шаг не трогает, и по ним видно, что пришло именно то
+    // состояние, которое уехало.
     expect(carriedDiversity(), 'фикстура обязана отличаться от пустого состояния').not.toEqual(emptyDiversity());
-    expect(result.diversity).toEqual(carriedDiversity());
+    expect(result.diversity).toEqual(direct.diversity);
+    expect(result.diversity.degenerateGenerations).toBe(carriedDiversity().degenerateGenerations);
+    expect(result.diversity.armedFromGeneration).toBe(carriedDiversity().armedFromGeneration);
     // Ход оценки пришёл ровно по строке §17.7: каждые 16 прогонов ступени и ни разу чаще. Уступок у
     // блокирующего цикла нет вовсе, и отчёт «с места уступки» дал бы здесь пустой список — то самое
     // молчание, которого протокол не знает.
@@ -783,16 +821,17 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // пока второе поколение не прогнали.
     const carriedCentroids = result.centroids;
     expect(carriedCentroids.length).toBeGreaterThan(0);
+
     const second = await client.evolve(
-      { ...testRequest(result.population, NEXT_GENERATION), prevCentroids: carriedCentroids },
+      { ...testRequest(result.population, NEXT_GENERATION, seed), prevCentroids: carriedCentroids },
       () => undefined,
     );
 
     // Эталон — прямой вызов на тех же ненулевых центроидах. Копия популяции нужна второму
     // эталону: шаг 2 пишет разметку ниш прямо в неё.
     const spare = structuredClone(direct.population);
-    const directSecond = stepGenerationAt(direct.population, Int32Array.from(direct.centroids), NEXT_GENERATION);
-    const withoutPrev = stepGenerationAt(spare, null, NEXT_GENERATION);
+    const directSecond = stepGenerationAt(direct.population, Int32Array.from(direct.centroids), NEXT_GENERATION, seed);
+    const withoutPrev = stepGenerationAt(spare, null, NEXT_GENERATION, seed);
     expect(
       Array.from(directSecond.population.niches),
       'фикстура обязана разводить «с центроидами» и «без них», иначе проверка ниже тавтологична',
@@ -976,11 +1015,25 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // вхолостую, и `state.tick` внутри `hashState` увёл бы хэш. Это свойство протокола, а не теста,
     // и здесь оно объявлено, чтобы красная строка называла причину.
     //
-    // `testSpec()` кончалась на 456-м тике; после D310 — на 448-м (тело на последнем повороте идёт к
-    // ядру от оси столбца 20, а не от его кромки). Поэтому здесь выпуск всех групп сдвинут на два
-    // тика: волна та же, кончается на 450-м.
+    // Длина волны фикстуры — следствие темпа выпуска и физики движения: `testSpec()` кончалась на
+    // 456-м тике; после D310 — на 448-м (тело на последнем повороте идёт к ядру от оси столбца 20, а
+    // не от его кромки), и выпуск всех групп сдвигали на два тика вручную. Потолок интервала D332
+    // растянул расписание групп, и ручной сдвиг пришлось бы подбирать при каждой такой правке заново,
+    // поэтому он вычисляется: наименьший сдвиг выпуска всех групп, при котором волна кончается на
+    // кратном трём тике. Волна та же — сдвинут только момент старта.
     const base = testSpec();
-    const spec: WaveSpec = { ...base, groups: base.groups.map((g) => ({ ...g, delayTicks: g.delayTicks + 2 })) };
+    const shifted = (by: number): WaveSpec => ({
+      ...base,
+      groups: base.groups.map((g) => ({ ...g, delayTicks: g.delayTicks + by })),
+    });
+    let shift = 0;
+    while (
+      shift < TRIPLE_SPEED &&
+      simulateWave(content, protoLayout(content, biome), shifted(shift), SEED).ticks % TRIPLE_SPEED !== 0
+    ) {
+      shift++;
+    }
+    const spec = shifted(shift);
     const runner = simulateWave(content, protoLayout(content, biome), spec, SEED);
     expect(runner.ticks % TRIPLE_SPEED, 'волна фикстуры кончается на тике, кратном трём').toBe(0);
 

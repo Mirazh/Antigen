@@ -59,11 +59,13 @@ describe('Лаборатория сложности · рычаги и проф�
       'evolution.mu',
       'evolution.lambda',
       'evolution.runsPerGeneration',
-      'evolution.ceilingB',
-      'evolution.immigrants',
+      'evolution.ceilingA',
+      'evolution.ceilingMaxPermille',
       'biomass.bossMultPermille',
       'economy.sellRefundPermille',
       'run.scoreMultPermille',
+      'run.stepDownLeakPermille',
+      'run.stepDownWaves',
       'timers.buildTicks',
       'difficulty.{d}.leakTargetPermille',
     ]) {
@@ -90,6 +92,56 @@ describe('Лаборатория сложности · рычаги и проф�
 
     const experiment = validateProfile(profile({ 'economy.killDivisor': 6 }), BASE);
     expect(experiment.map((i) => i.level)).toEqual(['experiment']);
+  });
+
+  it('ceilingB — рычаг с пределом §8.18 с T-0.8.2: потолок адаптации действует на мутации', () => {
+    // До T-0.8.2 правило 8 не действовало на мутацию, и правка не сдвинула бы волны — ключ был закрыт.
+    // Теперь он рычаг в пределах 100…200 ‰; ceilingA и ceilingMaxPermille остаются закрытыми: диапазона
+    // канона у них нет.
+    expect(LEVERS.map((l) => l.path)).toContain('evolution.ceilingB');
+    expect(validateProfile(profile({ 'evolution.ceilingB': 120 }), BASE)).toEqual([]);
+    const over = validateProfile(profile({ 'evolution.ceilingB': 250 }), BASE);
+    expect(over.map((i) => [i.key, i.level])).toEqual([['evolution.ceilingB', 'error']]);
+    const locked = validateProfile(profile({ 'evolution.ceilingA': 1200 }), BASE);
+    expect(locked.map((i) => i.level)).toEqual(['error']);
+  });
+
+  it('пороги мягких мер и число иммигрантов — рычаги с пределами §8.18 с T-0.8.3 (D336)', () => {
+    // До T-0.8.3 эти ключи были мёртвыми и закрытыми; теперь мягкие меры действуют, и правка порога,
+    // гистерезиса или числа иммигрантов сдвигает волны. Длина серии (D18) — определение меры, а ручки
+    // детектора вырождения ядро пока не читает вовсе (проводка — E1.10): они остаются закрытыми.
+    const paths = LEVERS.map((l) => l.path);
+    for (const key of [
+      'evolution.entropyThresholdRel',
+      'evolution.entropyHysteresisPermille',
+      'evolution.immigrants',
+    ]) {
+      expect(paths).toContain(key);
+    }
+    const inside = profile({
+      'evolution.entropyThresholdRel': 500,
+      'evolution.entropyHysteresisPermille': 1100,
+      'evolution.immigrants': 6,
+    });
+    expect(validateProfile(inside, BASE)).toEqual([]);
+
+    const outside = profile({
+      'evolution.entropyThresholdRel': 900,
+      'evolution.entropyHysteresisPermille': 1400,
+      'evolution.immigrants': 9,
+    });
+    expect(validateProfile(outside, BASE).map((i) => [i.key, i.level])).toEqual([
+      ['evolution.entropyThresholdRel', 'error'],
+      ['evolution.entropyHysteresisPermille', 'error'],
+      ['evolution.immigrants', 'error'],
+    ]);
+
+    for (const key of ['evolution.entropyGenerations', 'evolution.phenoEntropyThreshold', 'evolution.degenerateK']) {
+      expect(
+        validateProfile(profile({ [key]: 3 }), BASE).map((i) => i.level),
+        key,
+      ).toEqual(['error']);
+    }
   });
 
   it('сумма четырёх весов приспособленности обязана остаться 10000 (§8.18)', () => {

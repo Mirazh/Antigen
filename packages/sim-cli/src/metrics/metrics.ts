@@ -15,7 +15,14 @@
  */
 
 import type { BiomeData, GroupTelemetry, Layout, WaveResult } from '@antigen/core';
-import { EVENT_STRIDE, EventType, applyLayout, makeGrid, walkable } from '@antigen/core';
+import {
+  EVENT_STRIDE,
+  EventType,
+  applyLayout,
+  leakPermille as coreLeakPermille,
+  makeGrid,
+  walkable,
+} from '@antigen/core';
 
 import type { BotRunResult } from '../bots/index';
 
@@ -28,14 +35,14 @@ export const PERMILLE = 1000;
  *
  * По волне, а не накоплением: критерий дня — утечка 15-й волны (D133), и накопленная за забег величина
  * подменила бы его средним по всем волнам. Знаменатель — выпущенная биомасса, а не бюджет волны.
- * Волна, не выпустившая никого, даёт ноль — тем же правилом, каким ядро пишет поле утечки в событие
- * `WAVE_END` (`finishWave`); совпадение двух чисел держит тест `metrics.test.ts`.
+ * Волна, не выпустившая никого, даёт ноль. Формула — одна, ядровая: это ровно `leakPermille` ядра, которым оно
+ * пишет поле утечки в событие `WAVE_END` (`finishWave`) и по которому правило D132 решает, плоха ли волна
+ * (D335); совпадение с событием держит тест `metrics.test.ts`.
  *
  * @param result итог волны
  */
 export function leakPermille(result: Pick<WaveResult, 'leakedBiomass' | 'spawnedBiomass'>): number {
-  if (result.spawnedBiomass <= 0) return 0;
-  return Math.trunc((result.leakedBiomass * PERMILLE) / result.spawnedBiomass);
+  return coreLeakPermille(result.leakedBiomass, result.spawnedBiomass);
 }
 
 /** Поля записи журнала событий (§17.5): тик, тип, субъект. */

@@ -697,7 +697,8 @@ describe('ветка tuning целиком', () => {
     expect(tuning.evolution.ceilingA).toBe(1000);
     expect(tuning.evolution.ceilingB).toBe(150);
     expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
-    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    // D332: потолок межгруппового интервала — 100 (был 30); `min` и `total` прежние.
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 100, total: 600 });
     // D201: пороги ступеней деградации — отдельный ключ, а не бюджет среза главного потока.
     expect(tuning.evolution.degradeMs).toEqual({ full: 2500, half: 3000, lambda: 4000 });
     expect(tuning.worker.stepBudgetMs).toBe(4);
@@ -707,7 +708,8 @@ describe('ветка tuning целиком', () => {
     // D213: профиль фазы 0 читается из `difficulty.outbreak` действующими именами ключей.
     expect(tuning.difficulty.outbreak.niches).toBe(4);
     expect(tuning.difficulty.outbreak.mutationGenes).toBe(2);
-    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(250);
+    // D334, D337: стартовые строки C9 пересчитаны (было 250, затем 280); лесенка амплитуд 285 / 420 / 500.
+    expect(tuning.difficulty.outbreak.mutationAmplitudePermille).toBe(420);
     expect(tuning.difficulty.outbreak.biomassMultPermille).toBe(1000);
     // D201: множитель очков — объект по сложностям, а не скаляр.
     expect(tuning.run.scoreMultPermille.outbreak).toBe(1000);
@@ -721,6 +723,9 @@ describe('ветка tuning целиком', () => {
     // D309: строму проходит класс с |path_preference| ≥ 0,5 — порог в промилле живёт в контенте, а
     // не литералом в `passableFor` (§18.5).
     expect(tuning.movement.stromaPathPreferencePermille).toBe(500);
+    // D132 в редакции D335: порог плохой волны и длина серии живут в ручках, а не литералами ядра.
+    expect(tuning.run.stepDownLeakPermille).toBe(600);
+    expect(tuning.run.stepDownWaves).toBe(2);
   });
 
   it('держит порог стромы в границах 0…1000 ‰ (D309)', () => {
@@ -746,6 +751,39 @@ describe('ветка tuning целиком', () => {
       const edge = cloneTuning();
       edge.movement.stromaPathPreferencePermille = value;
       expect(loadContent({ ...baseFiles, tuning: edge }).tuning.movement.stromaPathPreferencePermille).toBe(value);
+    }
+  });
+
+  it('держит порог правила D132 в границах 0…1000 ‰ и серию не короче одной волны (D335)', () => {
+    // Порог — доля утечки волны, промилле: отрицательный сделал бы плохой каждую волну, больше
+    // 1000 ‰ — ни одну; серия в ноль волн — ступень без единой плохой волны. Границы порога
+    // включительны. Схема держит те же границы, но `apps/game` грузит контент без `ajv`.
+    const threshold = 'run.stepDownLeakPermille';
+    for (const value of [-1, 1001]) {
+      const broken = cloneTuning();
+      broken.run.stepDownLeakPermille = value;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), String(value)).toThrow(
+        new Error(`content: ${threshold} в tuning.json должен быть 0…1000 ‰, а равен ${value}`),
+      );
+    }
+    const fraction = cloneTuning();
+    fraction.run.stepDownLeakPermille = 600.5;
+    expect(() => loadContent({ ...baseFiles, tuning: fraction })).toThrow(
+      new Error(`content: ${threshold} в tuning.json — не целое: 600.5`),
+    );
+    for (const value of [0, 1000]) {
+      const edge = cloneTuning();
+      edge.run.stepDownLeakPermille = value;
+      expect(loadContent({ ...baseFiles, tuning: edge }).tuning.run.stepDownLeakPermille).toBe(value);
+    }
+
+    const waves = 'run.stepDownWaves';
+    for (const value of [0, -1]) {
+      const broken = cloneTuning();
+      broken.run.stepDownWaves = value;
+      expect(() => loadContent({ ...baseFiles, tuning: broken }), String(value)).toThrow(
+        new Error(`content: ${waves} в tuning.json должен быть ≥ 1, а равен ${value}`),
+      );
     }
   });
 
@@ -809,6 +847,11 @@ describe('ветка tuning целиком', () => {
     // Порог стромы (D309) загрузчик держит в 0…1000 ‰, и число из девятой тысячи он законно
     // отвергнет. Ему достаётся своё различимое значение в границах — ниже всех прочих.
     distinct.movement.stromaPathPreferencePermille = 999;
+    // Порог правила D132 (D335) — тоже доля 0…1000 ‰, и ему достаётся своё различимое значение.
+    distinct.run.stepDownLeakPermille = 998;
+    // Иммигрантов не больше μ (D336): загрузчик отвергает число из девятой тысячи при μ чуть меньше него.
+    // Ему тоже достаётся своё различимое значение, ниже всех прочих.
+    distinct.evolution.immigrants = 997;
 
     // Свойство копии, ради которого она и делается: одинаковых чисел в ней не осталось. Без этой
     // сверки сломанный обход дал бы зелёную проверку, ничего не проверяющую.
@@ -1108,6 +1151,7 @@ describe('ветка tuning целиком', () => {
     'evolution.degradeMs.full',
     'evolution.degradeMs.half',
     'evolution.degradeMs.lambda',
+    'evolution.entropyGenerations',
     'evolution.entropyHysteresisPermille',
     'evolution.evalBudgetMin',
     'evolution.kmeansIterations',
@@ -1130,6 +1174,8 @@ describe('ветка tuning целиком', () => {
     'run.scoreMultPermille.carrier',
     'run.scoreMultPermille.outbreak',
     'run.scoreMultPermille.pandemic',
+    // Длина серии правила D132 (D335): ноль волн — ступень без единой плохой волны.
+    'run.stepDownWaves',
     'run.waves',
     // Длительность фазы строительства (D23) и бюджеты Worker (C2, §8.12) — тики и миллисекунды.
     'timers.buildBossTicks',
@@ -1192,6 +1238,9 @@ describe('ветка tuning целиком', () => {
     // Порог стромы (D309): ноль — строма открыта каждому классу, законная настройка; границу
     // 0…1000 ‰ держит своя проверка загрузчика, и её отказ звучит иначе, чем «≥ 1».
     'movement.stromaPathPreferencePermille',
+    // Порог плохой волны правила D132 (D335): ноль — плохая любая утечка, законная настройка; границу
+    // 0…1000 ‰ держит своя проверка загрузчика, и её отказ звучит иначе, чем «≥ 1».
+    'run.stepDownLeakPermille',
     // Версия файла ручек: её сверяет ключ кэша (§17.11), а не арифметика ядра.
     'version',
   ];
@@ -1359,6 +1408,29 @@ describe('ветка tuning целиком', () => {
     const broken = cloneTuning();
     broken.evolution.spawnInterval = { min: 30, max: 10, total: 600 };
     expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(/spawnInterval/);
+  });
+
+  it('роняет серию мягкого давления в ноль поколений: меры без единого поколения давления (D18)', () => {
+    const broken = cloneTuning();
+    broken.evolution.entropyGenerations = 0;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(
+      new Error('content: evolution.entropyGenerations в tuning.json должен быть ≥ 1, а равен 0'),
+    );
+    expect(loadContent(baseFiles).tuning.evolution.entropyGenerations).toBe(2);
+  });
+
+  it('роняет число иммигрантов больше числа мест элиты: заменить больше, чем есть мест, нельзя (D27, D336)', () => {
+    const broken = cloneTuning();
+    broken.evolution.immigrants = broken.evolution.mu + 1;
+    expect(() => loadContent({ ...baseFiles, tuning: broken })).toThrow(
+      new Error(
+        `content: evolution.immigrants в tuning.json: ${broken.evolution.mu + 1} больше evolution.mu ${broken.evolution.mu}`,
+      ),
+    );
+    // Граница включена: все места элиты можно отдать иммигрантам (лаборатория ограничивает 2…8 отдельно).
+    const edge = cloneTuning();
+    edge.evolution.immigrants = edge.evolution.mu;
+    expect(() => loadContent({ ...baseFiles, tuning: edge })).not.toThrow();
   });
 
   it('роняет неположительный гистерезис', () => {

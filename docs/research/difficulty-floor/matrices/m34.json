@@ -1,0 +1,34 @@
+[
+ {
+  "tag": "GT_c100m700",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 100,
+    "difficulty.carrier.biomassMultPermille": 700
+   }
+  }
+ },
+ {
+  "tag": "GT_c100m775",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 100,
+    "difficulty.carrier.biomassMultPermille": 775
+   }
+  }
+ }
+]

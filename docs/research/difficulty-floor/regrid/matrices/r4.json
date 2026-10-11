@@ -1,0 +1,112 @@
+[
+ {
+  "tag": "V_C0_D",
+  "difficulty": "carrier",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_O0_D",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_P0_D",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_O1_D",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420
+   }
+  },
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_P1_D",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420,
+    "difficulty.pandemic.mutationAmplitudePermille": 500
+   }
+  },
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_C0_E",
+  "difficulty": "carrier",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x3c9f61d8",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_O0_E",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x3c9f61d8",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_P0_E",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x3c9f61d8",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_O1_E",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420
+   }
+  },
+  "masterSeed": "0x3c9f61d8",
+  "runs": 300,
+  "waves": 15
+ },
+ {
+  "tag": "V_P1_E",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 420,
+    "difficulty.pandemic.mutationAmplitudePermille": 500
+   }
+  },
+  "masterSeed": "0x3c9f61d8",
+  "runs": 300,
+  "waves": 15
+ }
+]

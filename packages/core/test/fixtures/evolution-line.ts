@@ -201,7 +201,7 @@ export interface FrozenGeneration {
 /**
  * Замороженные гены прототипа: всё, что не открыто фазой контента, плюс запертое биомом (§7.7).
  *
- * Собирается из данных, а не списком индексов: `resolveBudget` (T-0.8.1) соберёт ровно это.
+ * Собирается из данных, а не списком индексов: `runBudget` (`run/inputs.ts`) собирает ровно это.
  */
 function protoLockedGenes(): Uint8Array {
   const locked = new Uint8Array(GENE_COUNT);
@@ -460,7 +460,10 @@ export function initialLinePopulation(seed: number): Population {
  */
 export function evolutionLine(layout: Layout, seed: number, generations: number = GENERATIONS): LineResult {
   const budget = lineBudget();
-  const diversity = emptyDiversity();
+  // Память мягких мер идёт из результата шага в следующий вызов, как в автомате и в раннере ботов
+  // (T-0.8.3, D264): с неизменным пустым входом меры никогда не включались бы, и приёмка дня 3 не видела
+  // бы ни лишних генов малой ниши, ни иммигрантов на последних местах элиты.
+  let diversity = emptyDiversity();
 
   let population: Population = initialLinePopulation(seed);
   let prevCentroids: Int32Array | null = null;
@@ -502,6 +505,7 @@ export function evolutionLine(layout: Layout, seed: number, generations: number 
 
     population = result.population;
     prevCentroids = result.centroids;
+    diversity = result.diversity;
     // Снимок снимается ЗДЕСЬ, до следующего `stepGeneration`: дальше `assignNiches` переразметит
     // `result.population.niches` во всех 64 слотах (D214).
     frozen = freezeGeneration(result.population, result.fitness);

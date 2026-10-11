@@ -1,0 +1,58 @@
+[
+ {
+  "tag": "UX_p150",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 150
+   }
+  }
+ },
+ {
+  "tag": "UX_p250",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 250
+   }
+  }
+ },
+ {
+  "tag": "UX_o100",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 100
+   }
+  }
+ },
+ {
+  "tag": "UX_c100",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.carrier.mutationAmplitudePermille": 100
+   }
+  }
+ }
+]

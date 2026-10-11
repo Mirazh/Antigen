@@ -196,6 +196,7 @@
         "evalBudgetMin",
         "entropyThresholdRel",
         "entropyHysteresisPermille",
+        "entropyGenerations",
         "phenoEntropyThreshold",
         "degenerateK",
         "degenerateArmGen",
@@ -275,6 +276,11 @@
           "type": "integer",
           "minimum": 1000,
           "description": "гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10, D18). Меньше 1000 ‰ означало бы снятие давления ниже порога его включения"
+        },
+        "entropyGenerations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "поколений ПОДРЯД с кластерной энтропией ниже порога до включения мягких мер (§8.10: «два поколения подряд», D18). Ноль означал бы мягкие меры без единого поколения давления"
         },
         "degenerateK": {
           "type": "integer",
@@ -433,6 +439,8 @@
         "coreHp",
         "coreHpRestore",
         "leakDamageDivisor",
+        "stepDownLeakPermille",
+        "stepDownWaves",
         "scoreMultPermille"
       ],
       "properties": {
@@ -450,6 +458,17 @@
         "leakDamageDivisor": {
           "type": "integer",
           "minimum": 1
+        },
+        "stepDownLeakPermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "порог плохой волны правила D132, промилле: плохая — утечка СТРОГО выше (D132, D197, D335)"
+        },
+        "stepDownWaves": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "сколько плохих волн подряд, считая со 2-й, понижают бюджет мутаций на ступень (D132, D335)"
         },
         "scoreMultPermille": {
           "type": "object",

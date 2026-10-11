@@ -500,6 +500,11 @@ export interface TuningEvolution {
   entropyThresholdRel: number;
   /** Гистерезис снятия мягкого давления, промилле: множитель порога, 1.15 → 1380 ‰ при k = 4 (§8.10). */
   entropyHysteresisPermille: number;
+  /**
+   * Поколений **подряд** с кластерной энтропией ниже порога до включения мягких мер (§8.10, D18:
+   * «два поколения подряд»). Число правила, а не константа ядра: рядом с `degenerateK` — той же природы.
+   */
+  entropyGenerations: number;
   /** Порог энтропии распределения по квантованным фенотипам, промилле бит; максимум 6000 (§8.10). */
   phenoEntropyThreshold: number;
   /**
@@ -570,6 +575,16 @@ export interface TuningRun {
   coreHpRestore: boolean;
   /** Делитель урона ядру при утечке; урон = `trunc(biomassCost / divisor)` (D22, D199). */
   leakDamageDivisor: number;
+  /**
+   * Порог «плохой» волны правила D132, промилле: плохая — утечка СТРОГО выше порога («выше 60 %»,
+   * D132, D197, D335). Правило определено в каноне, но число лежит здесь, а не в ядре (§18.5).
+   */
+  stepDownLeakPermille: number;
+  /**
+   * Сколько плохих волн подряд, считая со 2-й, понижают бюджет мутаций на одну ступень до конца
+   * забега (D132, D335). Волна 1 в счёте не участвует — это определение правила, а не ручка.
+   */
+  stepDownWaves: number;
   /** Множитель очков по сложностям, промилле (§12.5, D121, D201). */
   scoreMultPermille: Record<DifficultyId, number>;
 }
@@ -675,6 +690,7 @@ export interface TuningJson {
     evalBudgetMin: number;
     entropyThresholdRel: number;
     entropyHysteresisPermille: number;
+    entropyGenerations: number;
     phenoEntropyThreshold: number;
     degenerateK: number;
     degenerateArmGen: number;
@@ -692,6 +708,8 @@ export interface TuningJson {
     coreHp: number;
     coreHpRestore: boolean;
     leakDamageDivisor: number;
+    stepDownLeakPermille: number;
+    stepDownWaves: number;
     scoreMultPermille: Record<string, number>;
   };
   timers: TuningTimers;
@@ -923,6 +941,8 @@ export function loadTuning(json: TuningJson): Tuning {
       evolutionJson.entropyHysteresisPermille,
       'evolution.entropyHysteresisPermille',
     ),
+    // Ноль поколений означал бы мягкие меры без единого поколения давления: включены с самого начала.
+    entropyGenerations: tuningPositive(evolutionJson.entropyGenerations, 'evolution.entropyGenerations'),
     phenoEntropyThreshold: tuningInt(evolutionJson.phenoEntropyThreshold, 'evolution.phenoEntropyThreshold'),
     degenerateK: tuningPositive(evolutionJson.degenerateK, 'evolution.degenerateK'),
     degenerateArmGen: tuningPositive(evolutionJson.degenerateArmGen, 'evolution.degenerateArmGen'),
@@ -941,6 +961,13 @@ export function loadTuning(json: TuningJson): Tuning {
     kmeansIterations: tuningPositive(evolutionJson.kmeansIterations, 'evolution.kmeansIterations'),
     spawnInterval,
   };
+  // Иммигрантами заменяются последние места списка элиты (мера (в) §8.10, D27, D336): мест не больше μ.
+  // Отказ на загрузке, а не на первом включении мер, которое может случиться на 2-й волне забега.
+  if (evolution.immigrants > evolution.mu) {
+    throw new Error(
+      `content: evolution.immigrants в tuning.json: ${evolution.immigrants} больше evolution.mu ${evolution.mu}`,
+    );
+  }
 
   const difficultyJson = tuningBranch(json.difficulty, 'difficulty');
   const difficulty = {} as Record<DifficultyId, TuningDifficulty>;
@@ -971,6 +998,10 @@ export function loadTuning(json: TuningJson): Tuning {
     // Делитель — знаменатель урона ядру (D199): ноль дал бы деление на ноль посреди волны, а
     // отрицательный — лечение ядра утечкой. Схема держит ту же границу (`minimum: 1`).
     leakDamageDivisor: tuningPositive(runJson.leakDamageDivisor, 'run.leakDamageDivisor'),
+    // Правило D132 (D335): порог — доля, число волн — счётчик серии. Ноль волн означал бы ступень
+    // без единой плохой волны, то есть бюджет, понижённый с первого отчёта.
+    stepDownLeakPermille: tuningPermille(runJson.stepDownLeakPermille, 'run.stepDownLeakPermille'),
+    stepDownWaves: tuningPositive(runJson.stepDownWaves, 'run.stepDownWaves'),
     scoreMultPermille,
   };
 

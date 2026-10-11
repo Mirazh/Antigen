@@ -1,0 +1,21 @@
+[
+ {
+  "tag": "FIN",
+  "masterSeed": "0x7c3a91e5",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 270,
+    "difficulty.outbreak.mutationAmplitudePermille": 275,
+    "difficulty.pandemic.mutationAmplitudePermille": 300,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

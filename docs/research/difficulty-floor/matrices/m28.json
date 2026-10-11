@@ -1,0 +1,78 @@
+[
+ {
+  "tag": "CM_c1200",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 40,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.biomassMultPermille": 1200
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CM_c1500",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 40,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.biomassMultPermille": 1500
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CM_o1300",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 40,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.biomassMultPermille": 1300
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CM_o1500",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 40,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.biomassMultPermille": 1500
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

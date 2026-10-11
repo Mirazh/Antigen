@@ -25,7 +25,7 @@ import genesJson from '@antigen/content/data/genes.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import type { BiomeJson, ContentIndex, DifficultyId, GeneJson, TowerJson, TuningJson } from '@antigen/core';
-import { LOG2_PERMILLE, loadContent, roundHalfUp } from '@antigen/core';
+import { entropyThresholdOf, loadContent } from '@antigen/core';
 import type { ChangeEvent, ReactElement } from 'react';
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import type { Root } from 'react-dom/client';
@@ -52,7 +52,7 @@ import {
 } from './profiles';
 import { LabPool } from './pool';
 import type { RunRecord, RunsReport } from './runner';
-import { RUNS_SCHEMA, RUNS_SCHEMA_VERSION, runRecord, runSeeds, seedHex, summarize } from './runner';
+import { RUNS_SCHEMA, RUNS_SCHEMA_VERSION, median, runRecord, runSeeds, seedHex, summarize } from './runner';
 import { waveConditions, waveStats } from './stats';
 import type { WaveStats } from './stats';
 import './difficulty.css';
@@ -119,11 +119,6 @@ function download(name: string, text: string): void {
   a.download = name;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-/** Порог кластерной энтропии C6: `round(600 · log2 k)` ‰ при `entropyThresholdRel = 600`. */
-function entropyThreshold(rel: number, niches: number): number {
-  return roundHalfUp(rel * LOG2_PERMILLE[niches - 1]);
 }
 
 /** Отчёт выборки в схеме `antigen.runs` v1 — та же форма, что пишет `sim-cli bots`. */
@@ -461,7 +456,7 @@ function App(): ReactElement {
             <label>
               Бот
               <select value="dense" disabled>
-                <option value="dense">dense (D120, D329)</option>
+                <option value="dense">dense (D120, D329, D333)</option>
               </select>
             </label>
           </div>
@@ -552,7 +547,7 @@ function App(): ReactElement {
             </section>
             <section className="panel">
               <h3>АТФ на начало фазы строительства</h3>
-              <p className="muted">Медиана. Бот покупает одну башню за фазу (D120) — остаток копится.</p>
+              <p className="muted">Медиана. Бот покупает, пока хватает АТФ (D333), — остаток копится.</p>
               <CurveChart
                 waves={maxWaves}
                 max={Math.max(
@@ -825,6 +820,9 @@ function DatasetList(props: { datasets: Dataset[]; onChange: (d: Dataset[]) => v
           <th>Забегов</th>
           <th>Медиана последней волны</th>
           <th>Погибло</th>
+          <th title="Правило D132 (D335): забегов, где бюджет мутаций понижен на ступень, и медиана волны, после которой это случилось">
+            Ступень D132
+          </th>
           <th />
         </tr>
       </thead>
@@ -851,6 +849,13 @@ function DatasetList(props: { datasets: Dataset[]; onChange: (d: Dataset[]) => v
                   : `${fmt(summary.medianLeakPermille, 1)} ‰ (цель ${d.leakTargetPermille}, ${summary.deltaPermille > 0 ? '+' : ''}${fmt(summary.deltaPermille, 1)})`}
               </td>
               <td>{summary === null ? '—' : `${summary.defeatedRuns}`}</td>
+              <td>
+                {summary === null
+                  ? '—'
+                  : summary.stepDownRuns === 0
+                    ? '0'
+                    : `${summary.stepDownRuns} (после волны ${fmt(median(summary.stepDownWaves), 1)})`}
+              </td>
               <td>
                 <button
                   type="button"
@@ -993,7 +998,7 @@ function Checks(props: { datasets: Dataset[]; statsById: Map<string, WaveStats[]
             const hit = final && Math.abs(last.leak.p50 - d.leakTargetPermille) <= CORRIDOR_HALF_WIDTH;
             const anchor = s[WAVE12_ANCHOR.wave - 1];
             const anchorMax = WAVE12_ANCHOR.max[d.difficulty];
-            const threshold = entropyThreshold(d.entropyThresholdRel, d.niches);
+            const threshold = entropyThresholdOf(d.entropyThresholdRel, d.niches);
             const lowWaves = s
               .filter((w) => w.hMedian !== null)
               .filter(
@@ -1237,7 +1242,7 @@ function DraftD(props: { datasets: Dataset[]; profiles: Profile[] }): ReactEleme
     for (const d of props.datasets.filter((x) => x.difficulty === profile.base)) {
       const s = summarize(d.runs, d.leakTargetPermille);
       lines.push(
-        `- ${d.label}: ${fmt(s.medianLeakPermille, 1)} ‰ при цели ${d.leakTargetPermille} ‰; погибло ${s.defeatedRuns} из ${d.runs.length}; contentHash ${d.contentHash}`,
+        `- ${d.label}: ${fmt(s.medianLeakPermille, 1)} ‰ при цели ${d.leakTargetPermille} ‰; погибло ${s.defeatedRuns} из ${d.runs.length}; ступень D132 в ${s.stepDownRuns} забегах; contentHash ${d.contentHash}`,
       );
     }
     lines.push('');

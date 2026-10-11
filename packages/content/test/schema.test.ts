@@ -104,12 +104,20 @@ const tuning = tuningJson as unknown as {
     ceilingMaxPermille: number;
     spawnInterval: { min: number; max: number; total: number };
     phenoEntropyThreshold: number;
+    entropyGenerations: number;
     degenerateK: number;
     degenerateArmGen: number;
     degenerateHysteresisPermille: number;
   };
   difficulty: Record<string, { niches: number }>;
-  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number; scoreMultPermille: Record<string, number> };
+  run: {
+    coreHp: number;
+    coreHpRestore: boolean;
+    leakDamageDivisor: number;
+    stepDownLeakPermille: number;
+    stepDownWaves: number;
+    scoreMultPermille: Record<string, number>;
+  };
   timers: Record<string, unknown>;
   fitnessWeights: {
     coreDamage: number;
@@ -515,6 +523,8 @@ describe('tuning.json', () => {
       'difficulty.pandemic.leakTargetPermille',
       // Порог стромы 0 ‰ — строма открыта каждому классу, как до D309: порог, а не знаменатель.
       'movement.stromaPathPreferencePermille',
+      // Порог плохой волны D132 0 ‰ — плохой считается любая утечка: порог, а не знаменатель (D335).
+      'run.stepDownLeakPermille',
     ].includes(key);
   }
 
@@ -685,6 +695,35 @@ describe('tuning.json', () => {
     expect(validate(withValue(path, 1000)), 'ровно 1000 ‰').toBe(true);
   });
 
+  it('схема держит порог правила D132 в границах 0…1000 ‰ и серию не короче одной волны (D335)', () => {
+    // Порог — доля утечки волны, промилле: отрицательный сделал бы плохой каждую волну, больше
+    // 1000 ‰ — ни одну, и ни то ни другое не читается как настройка. Серия в ноль волн означала
+    // бы ступень без единой плохой волны, то есть бюджет, понижённый с первого отчёта.
+    const validate = makeAjv().compile(tuningSchema);
+    const threshold = ['run', 'stepDownLeakPermille'];
+    expect(tuning.run.stepDownLeakPermille).toBe(600);
+    expect(validate(withValue(threshold, -1)), 'порог меньше нуля').toBe(false);
+    expect(validate(withValue(threshold, 1001)), 'порог больше 1000 ‰').toBe(false);
+    expect(validate(withValue(threshold, 0)), 'порог ровно ноль').toBe(true);
+    expect(validate(withValue(threshold, 1000)), 'порог ровно 1000 ‰').toBe(true);
+    expect(validate(withValue(threshold, 600.5)), 'дробный порог').toBe(false);
+
+    const waves = ['run', 'stepDownWaves'];
+    expect(tuning.run.stepDownWaves).toBe(2);
+    expect(validate(withValue(waves, 0)), 'серия в ноль волн').toBe(false);
+    expect(validate(withValue(waves, 1)), 'серия в одну волну').toBe(true);
+    expect(validate(withValue(waves, 2.5)), 'дробная серия').toBe(false);
+  });
+
+  it('схема держит серию мягкого давления не короче одного поколения (D18)', () => {
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['evolution', 'entropyGenerations'];
+    expect(tuning.evolution.entropyGenerations).toBe(2);
+    expect(validate(withValue(path, 0)), 'ноль поколений').toBe(false);
+    expect(validate(withValue(path, 1)), 'одно поколение').toBe(true);
+    expect(validate(withValue(path, 1.5)), 'дробное число поколений').toBe(false);
+  });
+
   it('схема держит диапазон числа ниш 3–5', () => {
     // §8.18: `nicheCount` 4, диапазон 3–5. Ниш вне диапазона — набор долей, которого в файле нет
     // (проверку связи с ним держат загрузчик ядра и проверка ниже), и k-means на двух кластерах.
@@ -756,7 +795,7 @@ describe('tuning.json', () => {
     expect(tuning.evolution.evalBudgetMin).toBeGreaterThan(0); // минимум бюджета оценки, D30
     expect(tuning.evolution.kmeansIterations).toBeGreaterThan(0); // итераций k-means, §8.9
     expect(tuning.evolution.ceilingMaxPermille).toBeGreaterThan(0); // максимум потолка адаптации, §8.15
-    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 30), §8.11
+    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 100), §8.11, D332
     expect(tuning.evolution.spawnInterval.max).toBeGreaterThanOrEqual(tuning.evolution.spawnInterval.min);
     expect(tuning.evolution.spawnInterval.total).toBeGreaterThan(0);
     for (const id of Object.keys(tuning.fitnessWeights.lifetimeNormTicks).sort()) {
@@ -766,12 +805,12 @@ describe('tuning.json', () => {
 
   it('несёт числа §8.18, которых схема §24.3 не знала (дефект Y04)', () => {
     // Штрафы «застрял» и «выжившие на потолке» (3000 / 3000), итерации k-means (8), интервал
-    // спавна (10 / 30 / 600 тиков) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
+    // спавна (10 / 100 / 600 тиков, D332) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
     // день 3 писал бы литералы в ядре против §18.5.
     expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
     expect(tuning.fitnessWeights.capPenalty).toBe(3000);
     expect(tuning.evolution.kmeansIterations).toBe(8);
-    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 100, total: 600 });
     expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
     // D201: множитель очков — объект по сложностям (§12.5), а не скаляр.
     expect(tuning.run.scoreMultPermille).toEqual({ carrier: 800, outbreak: 1000, pandemic: 1300 });
@@ -823,7 +862,8 @@ describe('tuning.json', () => {
       // §11.4 D11: `B(w) = 100 + 25w + 2w²`; `B_eff = 1.5·B(w)` на босс-волнах 5/10/15/20.
       biomass: { b0: 100, a: 25, b: 2, bossMultPermille: 1500, bossWaves: [5, 10, 15, 20] },
       // §8.18 целиком: мю/лямбда 16/48, популяция 64, сиды 4, пороги и гистерезисы §8.10 (D18),
-      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201).
+      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201), потолок
+      // межгруппового интервала 100 (D332).
       evolution: {
         population: 64,
         mu: 16,
@@ -832,12 +872,14 @@ describe('tuning.json', () => {
         seedsPerGenome: 4,
         entropyThresholdRel: 600,
         entropyHysteresisPermille: 1150,
+        // §8.10, D18: мягкие меры включаются при H ниже порога два поколения подряд.
+        entropyGenerations: 2,
         degenerateK: 4,
         ceilingA: 1000,
         ceilingB: 150,
         ceilingMaxPermille: 6000,
         kmeansIterations: 8,
-        spawnInterval: { min: 10, max: 30, total: 600 },
+        spawnInterval: { min: 10, max: 100, total: 600 },
         nicheShares: { 3: [45, 33, 22], 4: [40, 25, 20, 15], 5: [35, 25, 18, 12, 10] },
         phenoEntropyThreshold: 1500,
         degenerateArmGen: 6,
@@ -846,26 +888,27 @@ describe('tuning.json', () => {
         immigrants: 4,
         evalBudgetMin: 60,
       },
-      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213).
+      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213). Амплитуды 285 / 420 / 500 (D337;
+      // по D334 были 285 / 280 / 300) и множитель `pandemic` 1100 — стартовые строки D334 (были 150 / 250 / 350 и 1200).
       difficulty: {
         carrier: {
           biomassMultPermille: 850,
           mutationGenes: 1,
-          mutationAmplitudePermille: 150,
+          mutationAmplitudePermille: 285,
           niches: 3,
           leakTargetPermille: 100,
         },
         outbreak: {
           biomassMultPermille: 1000,
           mutationGenes: 2,
-          mutationAmplitudePermille: 250,
+          mutationAmplitudePermille: 420,
           niches: 4,
           leakTargetPermille: 250,
         },
         pandemic: {
-          biomassMultPermille: 1200,
+          biomassMultPermille: 1100,
           mutationGenes: 3,
-          mutationAmplitudePermille: 350,
+          mutationAmplitudePermille: 500,
           niches: 5,
           leakTargetPermille: 450,
         },
@@ -877,6 +920,9 @@ describe('tuning.json', () => {
         coreHp: 667,
         coreHpRestore: true,
         leakDamageDivisor: 1,
+        // D132 в редакции D335: плохая волна — утечка выше 60 %, ступень после двух подряд.
+        stepDownLeakPermille: 600,
+        stepDownWaves: 2,
         scoreMultPermille: { carrier: 800, outbreak: 1000, pandemic: 1300 },
       },
       // D23: 60 с и 75 с перед боссом, 20 тиков в секунду (§17.2).

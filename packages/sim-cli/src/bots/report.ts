@@ -8,9 +8,12 @@
  * у человека — когда появится выгрузка T-0.11.7, её записи лягут в тот же график без перевода.
  * `contentHash` стоит в шапке отчёта, а не в каждой записи: выборка бота идёт на одном контенте.
  *
- * **Часть бота.** `defeat_wave` (D196, −1 у выжившего), `fallback_rate` и `anomalies` (§18.2),
- * `ttkPerWave`, отказы конвейера и волны целиком (`BotWave`): то, чего у живого забега нет или что
- * ему не нужно.
+ * **Часть бота.** `defeat_wave` (D196, −1 у выжившего), `step_down_wave` (правило D132, D335: волна,
+ * после которой бюджет мутаций понижен на ступень, 0 — не понижен), `fallback_rate` и `anomalies`
+ * (§18.2), `ttkPerWave`, отказы конвейера и волны целиком (`BotWave`, в том числе `softPressure` —
+ * включены ли мягкие меры §8.10 в поколении после волны, D336): то, чего у живого забега нет или что
+ * ему не нужно. Поля ступени и мер добавлены в версию 1 без смены версии: читатель отчёта, снятого
+ * до T-0.8.1 или T-0.8.3, видит их отсутствие как «ступень не наступала» и «меры не включались».
  *
  * **Без `node:*`**: отчёт собирает и команда `bots`, и страница сложности; файл пишет только команда.
  */
@@ -64,6 +67,14 @@ export interface RunsSummary {
   defeatedRuns: number;
   /** Волны гибели погибших забегов, по возрастанию. */
   defeatWaves: number[];
+  /** Забегов, где наступила ступень правила D132 (D335): рядом с `defeated_runs`, потому что выборка без неё мерит смесь двух игр. */
+  stepDownRuns: number;
+  /** Волны, после которых наступила ступень, по возрастанию (с повторами, как `defeatWaves`). */
+  stepDownWaves: number[];
+  /** Забегов, где мягкие меры разнообразия (§8.10, D336) включались хотя бы в одном поколении. */
+  softPressureRuns: number;
+  /** Волны, после которых меры включились впервые, по одной на забег, по возрастанию (с повторами). */
+  softPressureWaves: number[];
   /** Доля запасных волн по всем волнам выборки, промилле. */
   fallbackRatePermille: number;
   anomalies: number;
@@ -86,6 +97,8 @@ export interface RunRecord {
   fallbackTriggered: boolean;
 
   defeat_wave: number;
+  /** Волна ступени D132; `0` — не наступала. Нет в отчётах, снятых до T-0.8.1. */
+  step_down_wave?: number;
   fallback_rate: number;
   anomalies: number;
   ttkPerWave: number[];
@@ -144,6 +157,7 @@ export function runRecord(run: BotRunResult): RunRecord {
     fallbackTriggered: run.waves.some((wave) => wave.fallback),
 
     defeat_wave: run.defeatWave,
+    step_down_wave: run.stepDownWave,
     fallback_rate: fallbackRate(run),
     anomalies: anomaliesTotal(run),
     ttkPerWave: run.waves.map((wave) => wave.ttkTicks),
@@ -172,14 +186,25 @@ export function summarize(runs: readonly RunRecord[], leakTargetPermille: number
   let anomalies = 0;
   let pipelineErrors = 0;
   const defeatWaves: number[] = [];
+  const stepDownWaves: number[] = [];
+  const softPressureWaves: number[] = [];
   for (const run of runs) {
     if (run.defeat_wave >= 0) defeatWaves.push(run.defeat_wave);
+    // Отчёт, снятый до T-0.8.1, поля не несёт: для него ступень не наступала.
+    const stepped = run.step_down_wave ?? 0;
+    if (stepped > 0) stepDownWaves.push(stepped);
+    // Отчёт, снятый до T-0.8.3, флага мер не несёт (`undefined`), и `null` — поколения не было: ни то
+    // ни другое включением не считается.
+    const firstSoft = run.waves.findIndex((wave) => wave.softPressure === true);
+    if (firstSoft >= 0) softPressureWaves.push(firstSoft + 1);
     for (const wave of run.waves) if (wave.fallback) fallbackWaves++;
     allWaves += run.waves.length;
     anomalies += run.anomalies;
     pipelineErrors += run.pipelineErrors;
   }
   defeatWaves.sort((a, b) => a - b);
+  stepDownWaves.sort((a, b) => a - b);
+  softPressureWaves.sort((a, b) => a - b);
   return {
     leakWave: waves,
     medianLeakPermille,
@@ -187,6 +212,10 @@ export function summarize(runs: readonly RunRecord[], leakTargetPermille: number
     medianLeakByWave,
     defeatedRuns: defeatWaves.length,
     defeatWaves,
+    stepDownRuns: stepDownWaves.length,
+    stepDownWaves,
+    softPressureRuns: softPressureWaves.length,
+    softPressureWaves,
     fallbackRatePermille: allWaves === 0 ? 0 : Math.trunc((fallbackWaves * PERMILLE) / allWaves),
     anomalies,
     pipelineErrors,

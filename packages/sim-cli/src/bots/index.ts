@@ -26,8 +26,10 @@
  *   `defeatWave` — первая волна, на которой ядро уничтожено.
  * - Дедлайна нет: поколение никто не торопит, и ветвь «промах дедлайна» автомата здесь недостижима.
  *   Запасной состав остаётся только у отказа конвейера.
- * - Понижения бюджета мутаций по D132 нет — как нет его и у автомата: `stepDownBudget` и оба его
- *   вызова принадлежат T-0.8.1.
+ * - Правило D132 в редакции D335 идёт ТОЙ ЖЕ функцией ядра, что и в автомате (`stepDownAfterWave`,
+ *   `runBudgetAt`): серия плохих волн считается по утечке, записанной в строку волны, ступень наступает
+ *   не раньше 3-й волны, а поколения после неё строятся бюджетом нижней сложности. Волны доигранного
+ *   после гибели ядра забега (D196) в правило входят так же, как если бы ядро выдержало.
  *
  * **Без `node:*`**: тот же модуль гоняет забеги в Worker страницы сложности
  * (`docs/research/difficulty-review.md`, 7.2), а файлы читает и пишет только команда `bots`.
@@ -41,9 +43,12 @@ import type {
   DiversityState,
   Fitness,
   Layout,
+  MutationBudget,
   MutationCard,
   Population,
+  StepDownState,
   WaveIncomeParts,
+  WaveResult,
   WaveSpec,
 } from '@antigen/core';
 import {
@@ -56,10 +61,13 @@ import {
   evolutionStream,
   fallbackWaveSpec,
   firstWaveSpec,
+  initialStepDown,
   runArsenal,
   runBudget,
+  runBudgetAt,
   simulateWave,
   startPopulation,
+  stepDownAfterWave,
   stepGeneration,
   streamSeed,
   waveIncomeParts,
@@ -70,7 +78,7 @@ import { anomalies, leakPermille, ttkTicks } from '../metrics/metrics';
 
 /**
  * Что бот знает в фазе строительства — ровно то, что видит игрок (§18.1, P-C): поле, свой АТФ, карты
- * ближайшей волны и состав прошлой. Геномов популяции здесь нет и быть не должно.
+ * ближайшей волны, состав прошлой и её ход. Геномов популяции здесь нет и быть не должно.
  *
  * Состояния забега бот не держит: один экземпляр обслуживает все забеги `runBots`, поэтому всё, что
  * ему нужно знать о забеге, приходит сюда. Боту, которому понадобится память (например, продажа
@@ -94,6 +102,11 @@ export interface BuildContext {
   readonly cards: readonly MutationCard[];
   /** Состав прошлой волны — то, что игрок видел на поле фенотипами (P-B); `null` до первой волны. */
   readonly lastWave: WaveSpec | null;
+  /**
+   * Итог прошлой волны: журнал событий, по которому видно, где ходили существа, — то, что игрок видел
+   * на экране (P-B, D333); `null` до первой волны.
+   */
+  readonly lastResult: WaveResult | null;
 }
 
 /**
@@ -115,6 +128,22 @@ export interface BotRunOptions {
   /** Сколько волн сыграть: от одной до `run.waves`. */
   waves: number;
   builder: Builder;
+  /**
+   * Поколение получено от конвейера: бюджет, которым оно построено, и сама популяция. Наблюдатель
+   * для проверок и страниц: по нему видно, что ступень D132 применена к эволюции, а не только
+   * записана в строку волны. Отказ конвейера его не зовёт — поколения нет.
+   */
+  onGeneration?: (generation: BotGeneration) => void;
+}
+
+/** Поколение забега бота, как его видит наблюдатель `BotRunOptions.onGeneration`. */
+export interface BotGeneration {
+  /** ЗАВЕРШЁННАЯ волна, после которой оно заказано; целевая — `wave + 1` (D202). */
+  wave: number;
+  /** Бюджет мутаций поколения: с учётом ступени D132 (D335). */
+  budget: MutationBudget;
+  /** Популяция, которую вернул шаг поколения. */
+  population: Population;
 }
 
 /** Карта мутации в отчёте: ген, сдвиг, шаблон и ниша — без текста и атрибуции. */
@@ -158,6 +187,11 @@ export interface BotWave {
   leakedBiomass: number;
   /** `leak_permille[w]` (§18.2). */
   leakPermille: number;
+  /**
+   * Состояние правила D132 на конец волны (D335): серия плохих волн и волна ступени (0 — не
+   * понижена). Бюджет поколения после этой волны выводится из него и сложности забега.
+   */
+  stepDown: StepDownState;
   killed: number;
   leaked: number;
   /** Живых на потолке волны (§8.17). */
@@ -179,6 +213,12 @@ export interface BotWave {
   atp: number;
   /** `H[w]`: энтропия ниш поколения после волны; `null` — поколения не было (последняя волна, отказ). */
   entropyPermille: number | null;
+  /**
+   * Мягкие меры разнообразия §8.10 в поколении, заказанном после этой волны (D336): `true` — потомки
+   * малой ниши получили лишний ген и последние места элиты заняли иммигранты. `null` — поколения не
+   * было, как у `entropyPermille`.
+   */
+  softPressure: boolean | null;
   /** Текст отказа конвейера после волны или `null`. */
   pipelineError: string | null;
 }
@@ -191,6 +231,8 @@ export interface BotRunResult {
   waves: BotWave[];
   /** Первая волна, на которой ядро уничтожено; `−1` — выстояло (D196). */
   defeatWave: number;
+  /** Волна, после которой наступила ступень D132 (D335); `0` — не наступала. */
+  stepDownWave: number;
   /** Отказов конвейера за забег (§17.7). */
   pipelineErrors: number;
   /** Поколение популяции на конец забега. */
@@ -266,8 +308,10 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
   }
   const biome = content.biomes[opts.biome];
 
-  const budget = runBudget(content, biome, difficulty);
-  let population: Population = startPopulation(content, budget, seed);
+  // Бюджет сложности запуска: ступени D132 у забега без сыгранной волны нет. Дальше им живут
+  // поколения через `runBudgetAt` — с учётом правила.
+  let stepDown: StepDownState = initialStepDown();
+  let population: Population = startPopulation(content, runBudget(content, biome, difficulty), seed);
   let generation = population.generation;
   let fitness: Fitness[] | null = null;
   let cards: MutationCard[] = [];
@@ -275,6 +319,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
   let diversity: DiversityState = emptyDiversity();
   let spec: WaveSpec = firstWaveSpec(content, biome, difficulty, seed);
   let lastWave: WaveSpec | null = null;
+  let lastResult: WaveResult | null = null;
 
   // Забег начинается с пустого поля и стартового капитала (§11.1): расставляет бот.
   const layout: Layout = { biome: biome.id, towers: [], barriers: [], zones: [] };
@@ -295,6 +340,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       wave,
       cards: shown,
       lastWave,
+      lastResult,
     });
     const phase = applyActions(content, layout, actions, atp);
     atp -= phase.spent;
@@ -318,6 +364,12 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
     const income = waveIncomeParts(tuning, wave, result.killedBiomass, result.leakedBiomass, difficulty);
     atp += income.total;
 
+    // Правило D132 (D335): утечку считает ядро, и она же пишется в строку волны. Ступень решается ДО
+    // заказа поколения — оно должно жить уже новым бюджетом.
+    const leak = leakPermille(result);
+    stepDown = stepDownAfterWave(tuning, difficulty, wave, leak, stepDown);
+    const budget = runBudgetAt(content, biome, difficulty, stepDown);
+
     const found = anomalies(result, layout, biome);
     const row: BotWave = {
       wave,
@@ -335,7 +387,8 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       spawnedBiomass: result.spawnedBiomass,
       killedBiomass: result.killedBiomass,
       leakedBiomass: result.leakedBiomass,
-      leakPermille: leakPermille(result),
+      leakPermille: leak,
+      stepDown,
       killed: result.killed,
       leaked: result.leaked,
       survived: result.survived,
@@ -348,10 +401,12 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       income,
       atp,
       entropyPermille: null,
+      softPressure: null,
       pipelineError: null,
     };
     rows.push(row);
     lastWave = spec;
+    lastResult = result;
 
     // После последней волны поколения нет: у автомата это `victory`.
     if (wave === waves) break;
@@ -383,7 +438,9 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
       cards = step.cards;
       centroids = step.centroids;
       diversity = step.diversity;
+      row.softPressure = diversity.softPressure;
       spec = step.waveSpec;
+      opts.onGeneration?.({ wave, budget, population });
     } catch (failure) {
       // Отказ конвейера (§17.7): поколения нет, ближайшая волна — запасной состав на популяции
       // прошлого поколения, карты повторяются (D258, D268). Раннер не падает — падение потеряло бы
@@ -400,6 +457,7 @@ export function runBotRun(content: ContentIndex, opts: BotRunOptions): BotRunRes
     biome: biome.id,
     waves: rows,
     defeatWave,
+    stepDownWave: stepDown.steppedAfterWave,
     pipelineErrors,
     generationReached: generation,
     layout: copyLayout(layout),

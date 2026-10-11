@@ -1,0 +1,21 @@
+[
+ {
+  "tag": "VAL",
+  "masterSeed": "0x2f6b8d41",
+  "runs": 300,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 285,
+    "difficulty.outbreak.mutationAmplitudePermille": 280,
+    "difficulty.pandemic.mutationAmplitudePermille": 300,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

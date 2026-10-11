@@ -1,0 +1,118 @@
+[
+ {
+  "tag": "O0",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "O_m1150",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.biomassMultPermille": 1150
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "O_m1300",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.biomassMultPermille": 1300
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "O_a350",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 350
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "O_cb200",
+  "difficulty": "outbreak",
+  "overlay": {
+   "tuning": {
+    "evolution.ceilingB": 200
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "P0",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {}
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "P_m1250",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.biomassMultPermille": 1250
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "P_m1400",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.biomassMultPermille": 1400
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "P_a360",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 360
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ },
+ {
+  "tag": "P_cb200",
+  "difficulty": "pandemic",
+  "overlay": {
+   "tuning": {
+    "evolution.ceilingB": 200
+   }
+  },
+  "masterSeed": "0x5d1e7a93",
+  "runs": 200,
+  "waves": 15
+ }
+]

@@ -1,0 +1,234 @@
+[
+ {
+  "tag": "CAL_c270",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 270
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_c285",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 285
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_c300",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 300
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_c315",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 315
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o275",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 275
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o290",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 290
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o305",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 305
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o320",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 320
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_p270",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.pandemic.mutationAmplitudePermille": 270,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_p285",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.pandemic.mutationAmplitudePermille": 285,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_p300",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.pandemic.mutationAmplitudePermille": 300,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_p315",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.pandemic.mutationAmplitudePermille": 315,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

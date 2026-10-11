@@ -30,12 +30,13 @@
     "seedsPerGenome": 4,
     "entropyThresholdRel": 600,
     "entropyHysteresisPermille": 1150,
+    "entropyGenerations": 2,
     "degenerateK": 4,
     "ceilingA": 1000,
     "ceilingB": 150,
     "ceilingMaxPermille": 6000,
     "kmeansIterations": 8,
-    "spawnInterval": { "min": 10, "max": 30, "total": 600 },
+    "spawnInterval": { "min": 10, "max": 100, "total": 600 },
     "nicheShares": {
       "3": [45, 33, 22],
       "4": [40, 25, 20, 15],
@@ -52,21 +53,21 @@
     "carrier": {
       "biomassMultPermille": 850,
       "mutationGenes": 1,
-      "mutationAmplitudePermille": 150,
+      "mutationAmplitudePermille": 285,
       "niches": 3,
       "leakTargetPermille": 100
     },
     "outbreak": {
       "biomassMultPermille": 1000,
       "mutationGenes": 2,
-      "mutationAmplitudePermille": 250,
+      "mutationAmplitudePermille": 420,
       "niches": 4,
       "leakTargetPermille": 250
     },
     "pandemic": {
-      "biomassMultPermille": 1200,
+      "biomassMultPermille": 1100,
       "mutationGenes": 3,
-      "mutationAmplitudePermille": 350,
+      "mutationAmplitudePermille": 500,
       "niches": 5,
       "leakTargetPermille": 450
     }
@@ -76,6 +77,8 @@
     "coreHp": 667,
     "coreHpRestore": true,
     "leakDamageDivisor": 1,
+    "stepDownLeakPermille": 600,
+    "stepDownWaves": 2,
     "scoreMultPermille": { "carrier": 800, "outbreak": 1000, "pandemic": 1300 }
   },
   "timers": {
