@@ -70,6 +70,8 @@ export interface WaveResult {
   ticks: number;
   /** Утекло биомассы (D175). */
   leakedBiomass: number;
+  /** Убито биомассы — числитель слагаемого убийств формулы дохода (§11.2, D12, D278). */
+  killedBiomass: number;
   /** Выпущено биомассы (D175). */
   spawnedBiomass: number;
   /** Нанесено урона ядру, HP; клампа нет — клампится только `coreHp` (D97, D175). */
@@ -194,7 +196,9 @@ export function simulateWaveOnStream(
  * критерий дня 5 — D129 требует не только совпадения хэшей раннера и представления, но и
  * **побайтового равенства потока `events`**, — причём ломают молча. Отсюда правило: кто бы ни крутил
  * тики (`simulateWave`, лок-степ главного потока, Worker дня 6, реплей дня 10), конец волны пишет
- * эта функция и только она. `leakPermille` и `hashHead` остаются приватными здесь же.
+ * эта функция и только она. `hashHead` остаётся приватной здесь же; `leakPermille` вынесена наружу (D335):
+ * ту же величину читает правило D132 — автомат забега, раннер ботов и проверка реплея, — и ещё одна копия
+ * формулы разошлась бы с этой молча.
  *
  * Функция зовётся **после** того, как условие §8.17 закрылось, и ничего за вызывающего не решает:
  * сколько тиков исполнить — дело цикла, а не конца волны.
@@ -233,6 +237,7 @@ export function finishWave(state: SimState): WaveResult {
     hash,
     ticks: state.tick,
     leakedBiomass: state.leakedBiomass,
+    killedBiomass: state.killedBiomass,
     spawnedBiomass: state.spawnedBiomass,
     coreDamage: state.coreDamage,
     killed: state.killed,
@@ -252,8 +257,14 @@ export function finishWave(state: SimState): WaveResult {
  * дня 8 (§12, T-0.8.6), поэтому знаменатель — выпущенная биомасса, а не бюджет волны.
  *
  * Волна, не выпустившая никого, даёт ноль: делить на ноль нечего, а утечки при этом тоже нет.
+ *
+ * Публична с D335: правило D132 («выше 60 %») сравнивает с порогом именно эту величину, а не свою
+ * копию — запись `WAVE_END` в журнале волны и решение о ступени обязаны говорить об одном числе.
+ *
+ * @param leakedBiomass утёкшая биомасса волны
+ * @param spawnedBiomass выпущенная биомасса волны
  */
-function leakPermille(leakedBiomass: number, spawnedBiomass: number): number {
+export function leakPermille(leakedBiomass: number, spawnedBiomass: number): number {
   if (spawnedBiomass <= 0) return 0;
   return Math.trunc((leakedBiomass * PERMILLE) / spawnedBiomass);
 }

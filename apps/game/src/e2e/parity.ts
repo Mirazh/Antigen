@@ -125,6 +125,16 @@ export interface ParityRenderTrace {
 export interface RunRenderTrace {
   /** Наибольшее число видов патогенов на слое `creatures` за забег. */
   peakViews: number;
+  /**
+   * Наименьшее HP ядра, которое показал HUD за забег (D280).
+   *
+   * Живое число существует только В РАЗГАР волны — тот же довод, что и у `peakViews`: между
+   * волнами `coreHpRestore` возвращает полное HP (D22), и спек, спрашивающий состояние после
+   * волны, увидит его целым. Приходит оно по третьему независимому пути — из записей `LEAK`
+   * журнала, — и сборка, в которой этот путь оборван, оставляет здесь стартовое HP, доигрывая
+   * забег как ни в чём не бывало.
+   */
+  minCoreHp: number;
 }
 
 /**
@@ -209,6 +219,55 @@ export interface AntigenHook {
   frameStats?: FrameStats;
   /** Забег боевой страницы (`index.html`, T-0.6.6). */
   run?: AntigenRunHook;
+  /** Интерфейс боевой страницы (D288): проверки раскладки и выбора врага на ×3. */
+  ui?: AntigenUiHook;
+}
+
+/** Что проверки интерфейса видят у страницы забега (D288): снимок выбора и где нарисованы враги. */
+export interface AntigenUiHook {
+  /** Снимок выбора: враг, «Найти», подробности, башня, слои, пауза, скорость, стек шага «назад» (D293). */
+  state(): {
+    creature: number | null;
+    find: string | null;
+    detail: string | null;
+    selectedTower: string | null;
+    routes: boolean;
+    buildLayer: boolean;
+    paused: boolean;
+    speed: number;
+    stack: readonly string[];
+    /** Клетка за краем карты под курсором при размещении или в «Где строить» (D322). */
+    hoverOut: { x: number; y: number } | null;
+    /** Экран загрузки на месте (D323): клавиши игры не принимаются. */
+    loading: boolean;
+  };
+  /** Враги на поле: id и точка окна, где нарисовано тело, CSS px. */
+  creatures(): { id: number; x: number; y: number }[];
+  /** Где сцена Pixi на самом деле: угол и масштаб поля по трансформации сцены, CSS px. */
+  field(): { x: number; y: number; s: number };
+  /** Башни на поле: тип и центр в точке окна, CSS px. */
+  towers(): { type: string; x: number; y: number }[];
+  /**
+   * Ручной ход кадров (`?frames=manual`): `frames` кадров по `dtMs`, каждый шаг волны дожидается
+   * ответа ядра. Без флага — отказ.
+   */
+  advance(frames: number, dtMs: number): Promise<void>;
+  /** Снимок сцены Pixi — base64 PNG: для сверки двух прогонов побайтно. */
+  snapshot(): Promise<string>;
+  /**
+   * Позы тел «Препарата»: нарисованное место и место симуляции того же кадра, px поля, и сдвиг
+   * рисунка подводом ко входу (D322), px поля: 0 — тело не на подводе, — и его проявление 0…1.
+   */
+  poses(): { id: number; px: number; py: number; sx: number; sy: number; lead: number; fade: number }[];
+  /** Следы мира «Препарата»: вспышки и остатки гибели (D290); `null` у `infographic`. */
+  worldStats(): {
+    flashes: [string, number][];
+    residues: [number, number][];
+    tissueK: number;
+    tissueTarget: number;
+    /** Где растр ткани на странице, CSS px (D322: закрывает окно). */
+    tissueRect: { x: number; y: number; w: number; h: number };
+  } | null;
 }
 
 declare global {

@@ -1,0 +1,92 @@
+[
+ {
+  "tag": "GB_o220",
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 220
+   }
+  },
+  "diffs": [
+   "outbreak"
+  ],
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "GB_o235",
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.outbreak.mutationAmplitudePermille": 235
+   }
+  },
+  "diffs": [
+   "outbreak"
+  ],
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "GB_p180",
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 180
+   }
+  },
+  "diffs": [
+   "pandemic"
+  ],
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "GB_p205",
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 205
+   }
+  },
+  "diffs": [
+   "pandemic"
+  ],
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "GB_p230",
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.pandemic.mutationAmplitudePermille": 230
+   }
+  },
+  "diffs": [
+   "pandemic"
+  ],
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

@@ -1,10 +1,6 @@
 [
   {
     "wave": 1,
-    "actions": [
-      { "type": "build", "tower": "tower:mast_cell", "cell": 93 },
-      { "type": "build", "tower": "tower:macrophage", "cell": 165 },
-      { "type": "build", "tower": "tower:macrophage", "cell": 237 }
-    ]
+    "actions": [{ "type": "build", "tower": "tower:mast_cell", "cell": 93 }]
   }
 ]

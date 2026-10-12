@@ -1,35 +1,23 @@
 /**
- * T-0.5.7 · стор, подстановка строк и DOM-панель строительства.
+ * T-0.5.7 · стор, подстановка строк, магазин и ввод поля — в раскладке D288.
  *
  * Проверки закрывают стыки дня, и ни одна не поднимает Pixi: `Application.init()` под jsdom не
- * встаёт («CanvasRenderer is not yet implemented», те же «Грабли», что у T-0.5.1 и T-0.5.4),
- * поэтому слой поля — `Container` без рендерера, а панель проверяется как DOM. Событие указателя при
- * этом настоящее: `Container.emit` работает и без приложения, то есть ввод поля проверяется тем же
- * путём, которым он приходит от игрока.
+ * встаёт, поэтому слой поля — `Container` без рендерера, а панель проверяется как DOM. Событие
+ * указателя при этом настоящее: `Container.emit` работает и без приложения, то есть ввод поля
+ * проверяется тем же путём, которым он приходит от игрока.
  *
- * - **Отказ — ключ, а не текст.** `applyBuildAction` (T-0.5.6) возвращает `reason` ключом
- *   пространства `ui.*`, панель кладёт его в стор и печатает через `t()`. Проверяется вся цепочка
- *   целиком: если ядро начнёт возвращать готовую строку, паритет ru/en сломается молча, а если
- *   панель напечатает ключ — игрок увидит `ui.build.path_blocked` вместо «Путь перекрыт».
- * - **`get()` отдаёт ту же ссылку.** `useSyncExternalStore` сравнивает снимки по ссылке, и
- *   очевидная при типе `Readonly<S>` реализация `get(){ return { ...state }; }` вешает React
- *   бесконечным циклом. Тестом это видно сразу, в браузере — только предупреждением «The result of
- *   getSnapshot should be cached».
- * - **Падеж имени в ключе `ui.*`.** Таблица D247 задана ПАРАМИ (ключ, плейсхолдер), и форма, не
- *   названная ею, — именительный. Без второй половины проверки («а там, где таблица велит
- *   родительный, он и печатается») тест остался бы зелёным и на реализации «всегда `.name`».
- * - **`t()` падает, а не печатает заглушку.** Пропавший ключ и непереданный плейсхолдер — поломка
- *   сборки строки, и §14.6 требует отказа: «ВЫБРАНО:  (,)» на экране игрока хуже упавшего вызова.
- * - **Ввод поля.** Наведение даёт плоский индекс клетки (C3), тап — действие §17.5 с ней же, точка
- *   за краем биома не даёт ни того ни другого, а снятая панель отпускает контейнер поля. Это
- *   единственный путь, которым игрок вообще строит башню, и без проверки транспонированный индекс,
- *   потерянный `off` и промах мимо границы проходят молча.
- * - **Магазин и бюджет (D253, D257).** В строке магазина стоит ЦЕНА из `towers.json`, а башня дороже
- *   остатка АТФ недоступна и кнопкой, и тапом — отдельного текста отказа у этого случая нет ни в
- *   одном документе, поэтому состояние кнопки и есть сам механизм правила. Призрак спрашивает о том
- *   же и о том же самом выражении: до D257 он знал только «выбрана башня и курсор на поле» и
- *   продолжал обещать постройку, которой тап уже не делал. Граница берётся ровно на цене — там
- *   видно подмену `>` на `>=`, и там же кнопка с призраком разошлись бы первыми.
+ * С D288 панель больше не строит сама: магазин выбирает башню, а клетку разбирает ввод поля
+ * (`ui/input.ts`) — выбор врага по нажатию, размещение, справка по клетке. Прежние проверки строки
+ * «ВЫБРАНО» и заголовка «МАГАЗИН» переписаны под это: строки нет, её место заняла строка состояния.
+ *
+ * - **Отказ — ключ, а не текст.** Ядро возвращает `reason` ключом пространства `ui.*`, точка входа
+ *   кладёт его в стор, а сообщение на поле печатает `t()` в слое тостов.
+ * - **`get()` отдаёт ту же ссылку** — иначе `useSyncExternalStore` вешает React бесконечным циклом.
+ * - **Падеж имени в ключе `ui.*`** и **`t()` падает, а не печатает заглушку** (§14.6, D247).
+ * - **Ввод поля.** Наведение даёт плоский индекс клетки (C3), нажатие при размещении — действие §17.5
+ *   с ней же, точка за краем биома не даёт ни того ни другого, снятый ввод отпускает поле.
+ * - **Бюджет (D253, D257).** Башня дороже остатка показана недоступной и нажатием по полю не ставится;
+ *   граница берётся ровно на цене.
  */
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
@@ -43,16 +31,20 @@ import { CellType, PROTO_TOWER_IDS, applyBuildAction, loadContent } from '@antig
 import type { FederatedPointerEvent, Graphics } from 'pixi.js';
 import { Container, Rectangle } from 'pixi.js';
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { setLocale, t } from '../src/i18n/index';
 import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
+import { CreatureRegistry } from '../src/render/creatures';
 import { drawTowers } from '../src/render/field';
 import { loadPalette } from '../src/render/palette';
+import type { RunModel } from '../src/state/run';
 import type { Store, UiState } from '../src/state/store';
-import { createStore } from '../src/state/store';
-import { drawBuildGhost, mountBuildPanel } from '../src/ui/build-panel';
+import { UI_DEFAULTS, createStore } from '../src/state/store';
+import { drawBuildGhost, mountBuildPanel, shopTowers } from '../src/ui/build-panel';
+import { mountHud } from '../src/ui/hud';
+import { attachInput, cellNote } from '../src/ui/input';
 
 const content = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -63,42 +55,21 @@ const content = loadContent({
 
 const biome = content.biomes['biome:bloodstream'];
 
-/** Словарь RU — тот же файл, что грузит игра: строки в тест не выписываются вторым экземпляром. */
 const ru = ruJson as Record<string, string>;
 
-/** Словарь EN — тот же файл: на нём видно, что запись числа приходит от языка, а не прибита к одному. */
 const en = enJson as Record<string, string>;
 
-/** Палитра направления — тот же файл, что грузит игра (T-0.5.2). */
 const palette = loadPalette(paletteJson);
 
-/**
- * Слои представления — стуб из контейнеров.
- *
- * Поле `app` отсутствует физически, а не заполнено заглушкой: `Application.init()` под jsdom не
- * встаёт, и обращение панели к приложению обязано падать тестом, а не проходить молча.
- */
-function layersStub(field: Container = new Container()): RenderApp {
-  const stub = {
-    field,
-    trails: new Container(),
-    creatures: new Container(),
-    icons: new Container(),
-    resize: (): void => {},
-  };
-  return stub as unknown as RenderApp;
-}
-
-/** Разметка §14.3, которую панель ищет селекторами: своя колонка и слой тостов. */
-function markup(): HTMLElement {
-  document.body.innerHTML = '<div id="app"><div id="panel"></div><div id="toast"></div></div>';
-  return element('#panel');
+/** Разметка слоёв, которые монтируют панель и HUD. */
+function markup(): void {
+  document.body.innerHTML = '<div id="app"><div id="panel"></div><div id="hud"></div><div id="toast"></div></div>';
 }
 
 /**
- * Найти элемент разметки теста.
+ * Найти обязательный элемент.
  *
- * @param selector селектор §14.3
+ * @param selector селектор
  */
 function element(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector);
@@ -106,22 +77,25 @@ function element(selector: string): HTMLElement {
   return found as HTMLElement;
 }
 
-/** Состояние UI фазы 0 на старте: капитал — `tuning.economy.startAtp` (D9, D253). */
+/** Снимок стора до забега: фаза строительства, стартовый капитал. */
 function freshState(): UiState {
-  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp, run: null };
+  return {
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: content.tuning.economy.startAtp,
+    coreHpLive: null,
+    run: null,
+    ...UI_DEFAULTS,
+  };
 }
 
-/** Пустая расстановка игрока в биоме забега. */
+/** Пустая расстановка биома забега. */
 function freshLayout(): Layout {
   return { biome: biome.id, towers: [], barriers: [], zones: [] };
 }
 
-/**
- * Первая клетка-стена биома: на неё `canPlace` не пустит ни одну башню (§5.2).
- *
- * Индекс ищется по карте, а не выписан числом: число разъехалось бы с `biomes.json` молча, и тест
- * начал бы строить башню на законной клетке, продолжая называться отказом.
- */
+/** Первая стена биома: постановка на неё отвергается ядром (§5.2). */
 function firstWallCell(): number {
   for (let i = 0; i < biome.cells.length; i++) {
     if (biome.cells[i] === CellType.wall) return i;
@@ -130,92 +104,42 @@ function firstWallCell(): number {
 }
 
 /**
- * Арсенал магазина — четыре прототипные башни в порядке колонки «Прото» таблицы §6.2 (C4).
- *
- * Колонка «Прото», а не стартовый арсенал: тот в §6.2 называет шесть башен, и третья строка
- * магазина вайрфрейма §14.2 — «[Дендрит 130][Фибробл 40]» — их и печатает. Фаза 0 везёт четыре.
- *
- * Ожидание берётся у ядра (`PROTO_TOWER_IDS`), а не собирается здесь сортировкой ключей контента:
- * сортировка — это ровно та ошибка, которую тест обязан ловить (она даёт алфавитный `complement,
- * macrophage, mast_cell, neutrophil` вместо ряда «Макрофаг, Нейтроф, Комплем, Тучная» первых двух
- * строк вайрфрейма §14.2), и повторив её, тест сверял бы реализацию с самой собой.
+ * Первая клетка стромы, куда можно поставить башню, с несовпадающими координатами: на квадратном
+ * индексе перестановка x и y незаметна.
  */
-function prototypeIds(): string[] {
-  return [...PROTO_TOWER_IDS];
-}
-
-/** Смонтированная панель со всем, что нужно тесту ввода: слой поля, стор и перехваченные действия. */
-interface Mounted {
-  /** Слой поля: тот самый контейнер, на который панель вешает слушателей. */
-  field: Container;
-  /** Стор панели. */
-  store: Store<UiState>;
-  /** Действия, дошедшие до `dispatch`, в порядке отправки. */
-  dispatched: BuildAction[];
-  /** Снять панель. */
-  unmount: () => void;
+function buildableCell(): { x: number; y: number; cell: number } {
+  for (let cell = 0; cell < biome.cells.length; cell++) {
+    const x = cell % biome.width;
+    const y = Math.trunc(cell / biome.width);
+    if (x !== y && cellNote({ biome, layout: freshLayout() }, cell) === 'ui.cell.buildable') return { x, y, cell };
+  }
+  throw new Error('в биоме забега нет строимой клетки');
 }
 
 /**
- * Поднять панель на стубе слоёв.
+ * Событие указателя в центре клетки.
  *
- * Слой поля — настоящий `Container`: `Application.init()` под jsdom не встаёт, а `Container` живёт
- * без рендерера, и события на нём приходят тем же `emit`, каким их шлёт Pixi.
- *
- * @param initial поля состояния сверх стартового снимка
- */
-async function mountPanel(initial: Partial<UiState> = {}): Promise<Mounted> {
-  const field = new Container();
-  const store = createStore<UiState>({ ...freshState(), ...initial });
-  const dispatched: BuildAction[] = [];
-  const root = markup();
-
-  let unmount = (): void => {};
-  await act(async () => {
-    unmount = mountBuildPanel(root, {
-      store,
-      content,
-      app: layersStub(field),
-      dispatch: (a: BuildAction): void => {
-        dispatched.push(a);
-      },
-    });
-  });
-
-  return { field, store, dispatched, unmount };
-}
-
-/**
- * Событие указателя в центре клетки — вход `attachFieldInput` в том же виде, в каком его шлёт Pixi.
- *
- * Панель читает только `global` и переводит точку в локальные координаты слоя (`toLocal`, §14.3),
- * поэтому остальных полей `FederatedPointerEvent` ей не нужно.
- *
- * @param x колонка клетки
- * @param y строка клетки
+ * @param x столбец
+ * @param y строка
  */
 function pointerAtCell(x: number, y: number): FederatedPointerEvent {
   return pointerAt((x + 0.5) * CELL_PX, (y + 0.5) * CELL_PX);
 }
 
 /**
- * Событие указателя в точке сцены.
+ * Событие указателя в точке поля.
  *
- * @param x координата в пикселях слоя поля
- * @param y координата в пикселях слоя поля
+ * @param x px поля
+ * @param y px поля
  */
 function pointerAt(x: number, y: number): FederatedPointerEvent {
-  return { global: { x, y } } as unknown as FederatedPointerEvent;
+  return { global: { x, y }, button: 0 } as unknown as FederatedPointerEvent;
 }
 
 /**
- * Команды рисования силуэта: действие, стиль и путь каждой инструкции `GraphicsContext`.
+ * Инструкции графики — для сверки силуэтов.
  *
- * Проекция без потерь — тем же доводом, что и в `field.test.ts` (T-0.5.2): выборочное поле
- * оставляет зелёными подмены, которых на глаз не заметить. Здесь такая подмена одна и стоит дорого
- * — чужая фигура под курсором.
- *
- * @param g графика силуэта
+ * @param g графика
  */
 function shape(g: Graphics): unknown[] {
   return g.context.instructions.map((one) => {
@@ -234,12 +158,9 @@ function shape(g: Graphics): unknown[] {
 }
 
 /**
- * Эталонный силуэт башни: тот же `drawTowers`, которым рисуются настоящие башни на поле.
+ * Силуэт башни в начале координат — эталон для призрака.
  *
- * Ожидание берётся у него, а не выписывается командами рядом: своя копия геометрии разошлась бы с
- * оригиналом на первой же правке, и тест перестал бы отличать призрак выбранной башни от чужого.
- *
- * @param type id башни с префиксом пространства
+ * @param type башня
  */
 function towerShape(type: string): unknown[] {
   const data = content.towers[type];
@@ -271,36 +192,94 @@ function towerShape(type: string): unknown[] {
   return shape(ref.children[0] as Graphics);
 }
 
-/** Кнопки магазина в порядке разметки. */
+/** Кнопки магазина. */
 function shopButtons(): HTMLButtonElement[] {
-  return [...document.querySelectorAll<HTMLButtonElement>('#panel button.build-panel__tower')];
+  return [...document.querySelectorAll<HTMLButtonElement>('#panel button.shop__item')];
 }
 
 /**
- * Кнопка магазина конкретной башни.
+ * Кнопка магазина по башне.
  *
- * Ищется по тексту, а не по позиции: позиция кнопки — это порядок арсенала, и проверять по ней
- * значило бы считать тот же порядок дважды.
- *
- * @param id id башни с префиксом пространства
+ * @param id башня
  */
 function shopButton(id: string): HTMLButtonElement {
-  const label = t('ui.shop.item', { tower_name: id, price: content.towers[id].cost });
-  const found = shopButtons().find((b) => b.textContent === label);
-  expect(found, `в магазине нет кнопки «${label}»`).toBeDefined();
+  const found = shopButtons().find((b) => b.dataset.tower === id);
+  expect(found, `в магазине нет кнопки ${id}`).toBeDefined();
   return found as HTMLButtonElement;
 }
 
-describe('T-0.5.7 · панель строительства', () => {
-  beforeEach(() => {
-    setLocale('ru', ru);
+/** Поднятые панель, HUD и ввод поля на одном сторе. */
+interface Mounted {
+  field: Container;
+  store: Store<UiState>;
+  dispatched: BuildAction[];
+  readies: number;
+  unmount: () => void;
+}
+
+let mounted: Mounted[] = [];
+
+/**
+ * Поднять панель, HUD и ввод поля — как точка входа, но без Pixi.
+ *
+ * @param initial правки стора
+ */
+function mountAll(initial: Partial<UiState> = {}): Mounted {
+  const field = new Container();
+  const store = createStore<UiState>({ ...freshState(), ...initial });
+  const registry = new CreatureRegistry();
+  const layout = freshLayout();
+  const result: Mounted = { field, store, dispatched: [], readies: 0, unmount: () => {} };
+  act(() => {
+    const hud = mountHud(element('#hud'), {
+      store,
+      content,
+      registry,
+      layout,
+      biome: content.biomes['biome:bloodstream'],
+      waveSeconds: () => 0,
+      thresholds: { damagedBelowPermille: 700, criticalAtOrBelowPermille: 250 },
+      toastRoot: element('#toast'),
+      onReady: () => result.readies++,
+    });
+    const panel = mountBuildPanel(element('#panel'), { store, content, registry, layout, painters: null });
+    const input = attachInput({
+      store,
+      content,
+      biome,
+      app: { field, app: { canvas: { style: { cursor: '' } } } } as unknown as RenderApp,
+      registry,
+      hud,
+      dispatch: (a) => result.dispatched.push(a),
+      ready: () => result.readies++,
+      towerAt: () => null,
+      layout,
+    });
+    result.unmount = (): void => {
+      input.detach();
+      panel.unmount();
+      hud.unmount();
+    };
   });
+  mounted.push(result);
+  return result;
+}
 
-  it('отказ кладёт в стор ключ, а текст собирает подстановка', async () => {
-    const store = createStore<UiState>(freshState());
+beforeEach(() => {
+  markup();
+  setLocale('ru', ru);
+});
+
+afterEach(() => {
+  act(() => {
+    for (const m of mounted) m.unmount();
+  });
+  mounted = [];
+});
+
+describe('T-0.5.7 · стор, строки, магазин и ввод поля (D288)', () => {
+  it('отказ кладёт в стор ключ, а текст собирает подстановка', () => {
     const layout = freshLayout();
-    const panel = markup();
-
     // Ядро отказывает КЛЮЧОМ пространства `ui.*` (§14.6, D252), а не готовой строкой.
     const verdict = applyBuildAction(content, layout, {
       type: 'build',
@@ -311,31 +290,15 @@ describe('T-0.5.7 · панель строительства', () => {
     expect(verdict.reason).toBe('ui.build.path_blocked');
     expect(layout.towers, 'отвергнутая постановка не меняет расстановку').toHaveLength(0);
 
-    let unmount = (): void => {};
-    await act(async () => {
-      unmount = mountBuildPanel(panel, {
-        store,
-        content,
-        app: layersStub(),
-        dispatch: (): void => {},
-      });
-    });
-    expect(document.body.textContent, 'до отказа тоста нет').not.toContain(ru['ui.build.path_blocked']);
-
-    // Ключ кладёт в стор тот, кто позвал ядро (в игре — `dispatch` точки входа); панель его читает.
-    await act(async () => {
-      store.set({ refusal: verdict.reason ?? null });
-    });
-
-    expect(store.get().refusal, 'в сторе лежит ключ, а не текст').toBe('ui.build.path_blocked');
-    expect(element('#toast').textContent, 'тост — слой 5 §14.3').toBe(ru['ui.build.path_blocked']);
-    expect(element('#toast').textContent, 'текст §5.2 дословно').toBe('Путь перекрыт');
+    const m = mountAll();
+    expect(document.body.textContent, 'до отказа сообщения нет').not.toContain(ru['ui.build.path_blocked']);
+    act(() => m.store.set({ refusal: verdict.reason ?? null }));
+    expect(element('#toast').textContent, 'сообщение — слой тостов §14.3, текст §5.2 дословно').toBe('Путь перекрыт');
     expect(document.body.textContent, 'ключ игроку не показывается').not.toContain('ui.build.path_blocked');
 
-    await act(async () => {
-      unmount();
-    });
-    expect(element('#toast').textContent, 'снятая панель убирает за собой и тост').toBe('');
+    act(() => m.unmount());
+    expect(element('#toast').textContent, 'снятый HUD убирает за собой и сообщение').toBe('');
+    mounted = [];
   });
 
   it('get() дважды подряд без set даёт ту же ссылку', () => {
@@ -365,11 +328,8 @@ describe('T-0.5.7 · панель строительства', () => {
   });
 
   it('{tower_name} в ключе ui.* печатается именительным', () => {
-    // Вайрфрейм §14.2: «ВЫБРАНО: Макрофаг (8,2)» — именительный, а не «Макрофага».
-    expect(t('ui.panel.selected', { tower_name: 'tower:macrophage', x: 8, y: 2 })).toBe('ВЫБРАНО: Макрофаг (8,2)');
-    expect(t('ui.panel.selected', { tower_name: 'tower:macrophage', x: 8, y: 2 })).toContain(
-      ru['tower.macrophage.name'],
-    );
+    // Строка магазина §14.2 «Макрофаг 100» — именительный, а не «Макрофага».
+    expect(t('ui.shop.item', { tower_name: 'tower:macrophage', price: 100 })).toBe('Макрофаг 100');
 
     // …а там, где таблица D247 велит родительный, он и печатается: без этой половины проверка выше
     // остаётся зелёной и на реализации «всегда .name».
@@ -381,118 +341,72 @@ describe('T-0.5.7 · панель строительства', () => {
   });
 
   it('пропавший ключ и непереданный плейсхолдер роняют t(), а не печатают заглушку', () => {
-    // §14.6: молчаливый `undefined` в интерфейсе означал бы ключ вместо текста на экране, а
-    // пропущенный плейсхолдер — «ВЫБРАНО:  (,)». Обе половины проверки обязательны: без второй
-    // зелёной осталась бы и реализация «бросать всегда».
     expect(() => t('ui.нет.такого')).toThrow();
     expect(() => t('ui.panel.shop')).not.toThrow();
-
-    // Ключ из прототипа `Object` — тот же «ключа нет в словаре», и спрашивать его надо СОБСТВЕННЫМ
-    // (`hasOwnProperty`): проверка по `undefined` вернула бы функцию прототипа, и вызов упал бы
-    // внутри `.replace` сообщением «template.replace is not a function» вместо внятного отказа.
+    // Ключ из прототипа `Object` — тот же «ключа нет в словаре».
     expect(() => t('toString'), 'ключ из Object.prototype словарём не является').toThrow(/нет в словаре/);
-
-    expect(() => t('ui.panel.selected', { tower_name: 'tower:macrophage' })).toThrow();
-    expect(() => t('ui.panel.selected', { tower_name: 'tower:macrophage', x: 8, y: 2 })).not.toThrow();
+    expect(() => t('ui.shop.item', { tower_name: 'tower:macrophage' })).toThrow();
+    expect(() => t('ui.shop.item', { tower_name: 'tower:macrophage', price: 100 })).not.toThrow();
   });
 
-  it('магазин печатает цену башни из контента, а не другое её поле', async () => {
-    const ids = prototypeIds();
-    expect(ids.length, 'в контенте нет ни одной прототипной башни').toBeGreaterThan(0);
-    // Арсенал ряда C4 — это ровно прототипные башни контента, без пятой и без потерянной: иначе
-    // магазин молча разошёлся бы с `towers.json`, показывая не тот набор, что помечен `prototype`.
-    expect([...ids].sort(), 'ряд C4 и `prototype` в контенте — один и тот же набор').toEqual(
+  it('магазин — четыре прототипа в порядке C4, цена из контента, роль башни (D288)', () => {
+    const ids = [...PROTO_TOWER_IDS];
+    // Арсенал ряда C4 — ровно прототипные башни контента.
+    expect([...ids].sort()).toEqual(
       Object.keys(content.towers)
         .filter((id) => content.towers[id].prototype)
         .sort(),
     );
-    // …а порядок в нём — колонки «Прото» §6.2 (C4), а не алфавита id: вайрфрейм §14.2 ставит «[Макрофаг 100]
-    // [Нейтроф 120]» в первую строку и «[Комплем 140][Тучная 90]» во вторую, тогда как сортировка
-    // ключей дала бы `complement, macrophage, mast_cell, neutrophil`.
-    expect(ids, 'порядок арсенала — не алфавит id').not.toEqual([...ids].sort());
-    expect(ids[0], 'первым в арсенале стоит макрофаг (C4, колонка «Прото» §6.2)').toBe('tower:macrophage');
+    // Порядок — колонки «Прото» §6.2, а не алфавит id.
+    expect(ids).not.toEqual([...ids].sort());
+    expect(shopTowers(content).map((tw) => tw.id)).toEqual(ids);
 
-    const mounted = await mountPanel();
-
-    // Заголовок панели — «МАГАЗИН» §14.2, транскрибированный D252. Подмена ключа на любой другой из
-    // того же пространства (`ui.panel.mutations`) молча показывает игроку «ПРЕВЬЮ МУТАЦИЙ», и по
-    // тексту это не ловит ни одна проверка ниже. Ожидание берётся из словаря, а не литералом.
-    expect(
-      element('#panel').querySelector('.build-panel__title')?.textContent,
-      'заголовок панели — ключ магазина, а не сосед по пространству',
-    ).toBe(ru['ui.panel.shop']);
-
-    // Вайрфрейм §14.2: «[Макрофаг 100]» — имя и ЦЕНА. Сверка идёт с `towers.json`, а не с любым
-    // числом: у всех четырёх прототипных башен `hp` одинаков, и подстановка `price: tower.hp`
-    // дала бы четыре одинаковых хвоста, ни одним ассертом «в строке есть число» не пойманных.
-    expect(shopButtons().map((b) => b.textContent)).toEqual(
-      ids.map((id) => t('ui.shop.item', { tower_name: id, price: content.towers[id].cost })),
-    );
+    mountAll();
+    expect(shopButtons().map((b) => b.dataset.tower)).toEqual(ids);
     for (const id of ids) {
-      expect(shopButton(id).textContent, `в строке магазина стоит цена ${id}`).toContain(
-        String(content.towers[id].cost),
+      const b = shopButton(id);
+      // Цена — поле `cost`: у всех четырёх прототипов `hp` одинаков, и подстановка не того поля
+      // дала бы четыре одинаковых числа.
+      expect(b.querySelector('.shop__price')?.textContent, id).toBe(String(content.towers[id].cost));
+      // Имя с ценой — одной строкой словаря `ui.shop.item` (D256): склейки в разметке нет.
+      expect(b.querySelector('.shop__name')?.textContent, id).toBe(
+        t('ui.shop.item', { tower_name: id, price: content.towers[id].cost }),
+      );
+      expect(b.querySelector('.shop__role')?.textContent, id).toBe(ru[`ui.shop.role.${id.replace('tower:', '')}`]);
+      expect(b.getAttribute('aria-label'), id).toBe(
+        t('ui.shop.item_title', {
+          tower_name: id,
+          role: ru[`ui.shop.role.${id.replace('tower:', '')}`],
+          price: content.towers[id].cost,
+        }),
       );
     }
-
-    await act(async () => {
-      mounted.unmount();
-    });
+    // Группа кнопок подписана заголовком магазина §14.2 — для чтения экрана.
+    expect(element('#panel .shop').getAttribute('aria-label')).toBe(ru['ui.panel.shop']);
   });
 
-  it('клик по кнопке магазина кладёт в стор её id и снимает прошлый отказ', async () => {
-    // Единственный путь, которым игрок вообще выбирает башню. Без прогона самого обработчика
-    // «кнопка пишет только `refusal: null`» — то есть выбор не работает вовсе — остаётся зелёным:
-    // остальные проверки кладут выбор в стор напрямую и по кнопке ни разу не кликают.
-    const mounted = await mountPanel({ refusal: 'ui.build.path_blocked' });
-    expect(mounted.store.get().selectedTower, 'до клика выбора нет').toBeNull();
-    expect(element('#toast').textContent, 'прошлый отказ висит тостом').toBe(ru['ui.build.path_blocked']);
+  it('клик по кнопке магазина кладёт в стор её id, снимает прошлый отказ и открывает её сведения', () => {
+    const m = mountAll({ refusal: 'ui.build.path_blocked' });
+    expect(element('#toast').textContent, 'прошлый отказ висит сообщением').toBe(ru['ui.build.path_blocked']);
 
-    await act(async () => {
-      shopButton('tower:macrophage').click();
-    });
-
-    expect(mounted.store.get().selectedTower, 'в сторе — id нажатой башни').toBe('tower:macrophage');
-    expect(mounted.store.get().refusal, 'новый выбор снимает прошлый отказ').toBeNull();
-    expect(element('#toast').textContent, 'и убирает его тост').toBe('');
-
-    // До первого наведения состояние кнопки — единственный признак выбора (строки «ВЫБРАНО» ещё
-    // нет: §14.2 печатает её вместе с координатами клетки). Инверсия `aria-pressed` показала бы
-    // нажатыми все башни, кроме выбранной, и ни один ассерт по тексту этого не видит.
-    expect(shopButton('tower:macrophage').getAttribute('aria-pressed'), 'выбранная башня нажата').toBe('true');
-    for (const id of prototypeIds().filter((id) => id !== 'tower:macrophage')) {
+    act(() => shopButton('tower:macrophage').click());
+    expect(m.store.get().selectedTower).toBe('tower:macrophage');
+    expect(m.store.get().refusal, 'новый выбор снимает прошлый отказ').toBeNull();
+    expect(element('#toast').textContent, 'и убирает его сообщение').toBe('');
+    expect(shopButton('tower:macrophage').getAttribute('aria-pressed')).toBe('true');
+    for (const id of PROTO_TOWER_IDS.filter((id) => id !== 'tower:macrophage')) {
       expect(shopButton(id).getAttribute('aria-pressed'), `не выбранная ${id} не нажата`).toBe('false');
     }
+    // Сведения открылись в нижней зоне, и в строительстве по карману — с обещанием размещения.
+    expect(element('#panel .detail').textContent).toContain(ru['ui.detail.tower_place']);
+    expect(element('#hud [data-hud="status"]').textContent).toBe(
+      t('ui.status.placing', { tower_name: 'tower:macrophage' }),
+    );
 
-    // Это единственное место набора, где выбор есть, а наведения ещё нет, — и потому единственное,
-    // где видна половина охраны `Selected`. Без проверки `hoverCell < 0` арифметика проходит молча
-    // (`−1 % width === −1`), и панель печатает «ВЫБРАНО: Макрофаг (-1,-1)» с момента выбора.
-    expect(
-      element('#panel').querySelector('.build-panel__selected'),
-      'до первого наведения строки «ВЫБРАНО» нет вовсе',
-    ).toBeNull();
-
-    // Вторая половина обязательна: без неё зелёной осталась бы и реализация «строки нет никогда».
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(8, 2));
-    });
-    expect(
-      element('#panel').querySelector('.build-panel__selected')?.textContent,
-      'с наведением строка появляется — вайрфрейм §14.2',
-    ).toBe('ВЫБРАНО: Макрофаг (8,2)');
-
-    // Второй клик переносит выбор, а не добавляет второй: нажатой остаётся ровно одна кнопка.
-    await act(async () => {
-      shopButton('tower:mast_cell').click();
-    });
-    expect(mounted.store.get().selectedTower).toBe('tower:mast_cell');
-    expect(
-      shopButtons().filter((b) => b.getAttribute('aria-pressed') === 'true').length,
-      'нажата ровно одна кнопка магазина',
-    ).toBe(1);
-
-    await act(async () => {
-      mounted.unmount();
-    });
+    // Второй клик по другой — переносит выбор, нажатой остаётся ровно одна.
+    act(() => shopButton('tower:mast_cell').click());
+    expect(m.store.get().selectedTower).toBe('tower:mast_cell');
+    expect(shopButtons().filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
   });
 
   it('форму числа выбирает Intl.PluralRules языка, а не суффикс в коде', () => {
@@ -519,7 +433,6 @@ describe('T-0.5.7 · панель строительства', () => {
     expect(t('ui.report.killed', { n: 1 })).toBe('1 pathogen killed');
     expect(t('ui.report.killed', { n: 3 })).toBe('3 pathogens killed');
   });
-
   it('число печатается записью своего языка, а не одной на оба', () => {
     // Проверка четырёхзначная намеренно: до тысячи записи RU и EN совпадают, и `Intl.NumberFormat`
     // с прибитым языком остаётся невидимым на всех числах панели (цены 90–140, координаты клетки).
@@ -536,36 +449,13 @@ describe('T-0.5.7 · панель строительства', () => {
     expect(enLine, 'и не неразрывный пробел').not.toContain('1\u00A0000');
   });
 
-  it('строка ВЫБРАНО печатает клетку под курсором, а не её транспонированную пару', async () => {
-    const mounted = await mountPanel();
+  it('наведение по полю даёт клетку C3, нажатие при размещении — постройку, снятый ввод — тишину', () => {
+    const m = mountAll({ selectedTower: 'tower:macrophage' });
+    const { x, y, cell } = buildableCell();
 
-    // Клетка с несовпадающими координатами: на квадратном индексе перестановка x и y незаметна.
-    await act(async () => {
-      mounted.store.set({ selectedTower: 'tower:macrophage', hoverCell: 2 * biome.width + 8 });
-    });
-
-    expect(element('#panel').querySelector('.build-panel__selected')?.textContent, 'вайрфрейм §14.2').toBe(
-      'ВЫБРАНО: Макрофаг (8,2)',
-    );
-
-    await act(async () => {
-      mounted.unmount();
-    });
-  });
-
-  it('наведение по полю даёт клетку C3, тап — действие постройки, снятие панели — тишину', async () => {
-    const mounted = await mountPanel({ selectedTower: 'tower:macrophage' });
-    const x = 8;
-    const y = 2;
-    const cell = y * biome.width + x;
-
-    // Сама проводка ввода, которой эмуляция `emit` не касается принципиально: без `eventMode` Pixi
-    // не доставит полю ни `pointermove`, ни `pointertap`, и в живой игре нет ни призрака, ни
-    // постройки, — а все проверки ниже остаются зелёными.
-    expect(mounted.field.eventMode, 'поле слушает указатель (§14.3)').toBe('static');
-    // Прямоугольник наведения — размеры биома, а не их перестановка: `bloodstream` неквадратный,
-    // и переставленные стороны отняли бы у поля часть клеток, добавив полосу за его краем.
-    const hit = mounted.field.hitArea as Rectangle;
+    // Проводка ввода: без `eventMode` Pixi не доставит полю ни движения, ни нажатия.
+    expect(m.field.eventMode, 'поле слушает указатель (§14.3)').toBe('static');
+    const hit = m.field.hitArea as Rectangle;
     expect([hit.x, hit.y, hit.width, hit.height], 'область наведения — прямоугольник биома').toEqual([
       0,
       0,
@@ -573,80 +463,99 @@ describe('T-0.5.7 · панель строительства', () => {
       biome.height * CELL_PX,
     ]);
 
-    // Снимок рождается на входе в клетку и на переходе в соседнюю — и больше ни разу. `set` на
-    // каждое движение мыши означает новый снимок, перерисовку React и ПОЛНУЮ пересборку слоя поля
-    // (`drawStatics` точки входа: `removeChildren` + плитки + башни + призрак) на каждый пиксель;
-    // иначе это всплывёт только дедлайном кадра дня 6.
+    // Снимок рождается на входе в клетку и на переходе в соседнюю — и больше ни разу.
     const seen: number[] = [];
-    const off = mounted.store.subscribe((state) => seen.push(state.hoverCell));
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAt((x + 0.25) * CELL_PX, (y + 0.25) * CELL_PX));
-      mounted.field.emit('pointermove', pointerAt((x + 0.75) * CELL_PX, (y + 0.75) * CELL_PX));
-      mounted.field.emit('pointermove', pointerAtCell(x + 1, y));
+    const off = m.store.subscribe((state) => {
+      if (seen[seen.length - 1] !== state.hoverCell) seen.push(state.hoverCell);
+    });
+    act(() => {
+      m.field.emit('pointermove', pointerAt((x + 0.25) * CELL_PX, (y + 0.25) * CELL_PX));
+      m.field.emit('pointermove', pointerAt((x + 0.75) * CELL_PX, (y + 0.75) * CELL_PX));
+      m.field.emit('pointermove', pointerAtCell(x + 1, y));
     });
     off();
-    expect(seen, 'два движения в одной клетке — один снимок, переход в соседнюю — второй').toEqual([cell, cell + 1]);
+    expect(seen, 'два движения в одной клетке — одна клетка, переход в соседнюю — вторая').toEqual([cell, cell + 1]);
 
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(x, y));
-    });
+    act(() => m.field.emit('pointermove', pointerAtCell(x, y)));
+    expect(m.store.get().hoverCell, 'плоский индекс C3 — y × width + x').toBe(cell);
+    expect(m.store.get().hoverCell).not.toBe(x * biome.height + y);
 
-    expect(mounted.store.get().hoverCell, 'плоский индекс C3 — y × width + x').toBe(cell);
-    // Транспонированный индекс (`x × height + y`) на этой клетке другой, и ошибку видно здесь, а
-    // не в виде башни, построенной в зеркальной клетке.
-    expect(mounted.store.get().hoverCell).not.toBe(x * biome.height + y);
-
-    await act(async () => {
-      mounted.field.emit('pointertap', pointerAtCell(x, y));
-    });
-
-    expect(mounted.dispatched, 'тап отправляет действие §17.5 с той же клеткой').toEqual([
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.dispatched, 'нажатие отправляет действие §17.5 с той же клеткой').toEqual([
       { type: 'build', tower: 'tower:macrophage', cell },
     ]);
 
-    // За краем биома клетки нет: ни призрака, ни постройки. Обе границы — правая и левая.
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAt(biome.width * CELL_PX + 1, CELL_PX / 2));
-    });
-    expect(mounted.store.get().hoverCell, 'справа за краем клетки нет').toBe(-1);
+    // За краем биома клетки нет: ни наведения, ни постройки.
+    act(() => m.field.emit('pointermove', pointerAt(biome.width * CELL_PX + 1, CELL_PX / 2)));
+    expect(m.store.get().hoverCell, 'справа за краем клетки нет').toBe(-1);
+    act(() => m.field.emit('pointerdown', pointerAt(-1, -1)));
+    expect(m.dispatched, 'нажатие мимо поля не строит').toHaveLength(1);
 
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(x, y));
-      mounted.field.emit('pointermove', pointerAt(-1, -1));
-    });
-    expect(mounted.store.get().hoverCell, 'слева за краем клетки нет').toBe(-1);
+    // Нажатие на стену при размещении не строит, а объясняет клетку сообщением у точки.
+    const wall = firstWallCell();
+    act(() => m.field.emit('pointerdown', pointerAtCell(wall % biome.width, Math.trunc(wall / biome.width))));
+    expect(m.dispatched).toHaveLength(1);
+    expect(m.store.get().note?.key).toBe('ui.cell.wall');
 
-    await act(async () => {
-      mounted.field.emit('pointertap', pointerAt(-1, -1));
-    });
-    expect(mounted.dispatched, 'тап мимо поля не строит').toHaveLength(1);
+    // Курсор ушёл с поля — клетки нет.
+    act(() => m.field.emit('pointermove', pointerAtCell(x, y)));
+    act(() => m.field.emit('pointerleave', pointerAtCell(x, y)));
+    expect(m.store.get().hoverCell, 'курсор ушёл с поля — клетки нет').toBe(-1);
 
-    // Курсор УШЁЛ с поля: `pointermove` за пределами `hitArea` не приходит вовсе — прямоугольник
-    // биома и есть вся область наведения, — поэтому без подписки на уход клетка остаётся под
-    // курсором навсегда. На плейтесте это читалось так: силуэт башни стоит на поле, пока игрок
-    // читает карты, а строка «ВЫБРАНО: Макрофаг (15,8)» называет клетку, из которой курсор ушёл.
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(x, y));
+    // Снятый ввод отпускает поле.
+    act(() => m.unmount());
+    mounted = [];
+    act(() => {
+      m.field.emit('pointermove', pointerAtCell(x, y));
+      m.field.emit('pointerdown', pointerAtCell(x, y));
     });
-    expect(mounted.store.get().hoverCell, 'курсор на поле — клетка есть').toBe(cell);
+    expect(m.store.get().hoverCell, 'снятый ввод поле не слушает').toBe(-1);
+    expect(m.dispatched, 'снятый ввод не строит').toHaveLength(1);
+  });
 
-    await act(async () => {
-      mounted.field.emit('pointerleave', pointerAtCell(x, y));
-    });
-    expect(mounted.store.get().hoverCell, 'курсор ушёл с поля — клетки нет').toBe(-1);
+  it('справка «Где строить» объясняет клетку, а без выбора и справки клик по клетке ничего не делает', () => {
+    const m = mountAll();
+    const { x, y } = buildableCell();
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.store.get().note, 'без справки сообщения нет').toBeNull();
+    act(() => m.store.set({ buildLayer: true, stack: ['build'] }));
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.store.get().note?.key).toBe('ui.cell.buildable');
+    expect(element('#toast').textContent).toBe(ru['ui.cell.buildable']);
+    expect(m.dispatched, 'справка не строит').toEqual([]);
+  });
 
-    // Снятая панель отпускает поле: без `field.off(...)` слушатели живут на контейнере и дальше,
-    // а стор продолжает меняться из панели, которой уже нет.
-    await act(async () => {
-      mounted.unmount();
+  it('клик по пустому месту поля снимает всё выбранное, кроме слоёв; размещение и справка — как прежде (D327)', () => {
+    const { x, y } = buildableCell();
+    const wall = firstWallCell();
+    const m = mountAll({
+      atp: 0,
+      creature: 7,
+      selectedTower: 'tower:complement',
+      routes: true,
+      stack: ['routes', 'tower', 'creature'],
     });
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(x, y));
-      mounted.field.emit('pointertap', pointerAtCell(x, y));
-    });
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    const s = m.store.get();
+    expect([s.creature, s.selectedTower], 'враг и показанная башня сняты').toEqual([null, null]);
+    expect([s.routes, s.stack], 'слой путей — переключатель, он остаётся').toEqual([true, ['routes']]);
+    expect(m.dispatched, 'клик по пустому месту не строит').toEqual([]);
 
-    expect(mounted.store.get().hoverCell, 'снятая панель поле не слушает').toBe(-1);
-    expect(mounted.dispatched, 'снятая панель не строит').toHaveLength(1);
+    // «Где строить»: клик по клетке объясняет её и выбранного не снимает
+    act(() =>
+      m.store.set({ selectedTower: 'tower:complement', buildLayer: true, stack: ['routes', 'tower', 'build'] }),
+    );
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.store.get().note?.key).toBe('ui.cell.buildable');
+    expect(m.store.get().selectedTower).toBe('tower:complement');
+
+    // размещение: на башню хватает АТФ — клик по стене объясняет клетку, а выбор остаётся
+    const price = content.towers['tower:macrophage'].cost;
+    act(() => m.store.set({ atp: price, selectedTower: 'tower:macrophage', buildLayer: false, stack: ['tower'] }));
+    act(() => m.field.emit('pointerdown', pointerAtCell(wall % biome.width, Math.trunc(wall / biome.width))));
+    expect(m.store.get().note?.key).toBe('ui.cell.wall');
+    expect(m.store.get().selectedTower).toBe('tower:macrophage');
+    expect(m.dispatched).toEqual([]);
   });
 
   it('призрак постройки стоит в клетке под курсором и только при выборе', () => {
@@ -700,38 +609,152 @@ describe('T-0.5.7 · панель строительства', () => {
     expect(exact.children, 'ровно на цене призрак есть').toHaveLength(1);
   });
 
-  it('башня дороже остатка АТФ недоступна кнопкой и не ставится тапом', async () => {
-    // D253: единственный вид отказа по бюджету — недоступная кнопка. Текста «не хватает АТФ» нет
-    // ни в §14.2, ни в §14.4, ни в §5.2, и сочинять его запрещает D252.
-    const ids = prototypeIds();
-    const cheapest = ids.reduce((a, b) => (content.towers[a].cost <= content.towers[b].cost ? a : b));
+  it('башня дороже остатка АТФ показана недоступной и нажатием по полю не ставится (D253)', () => {
+    const cheapest = [...PROTO_TOWER_IDS].reduce((a, b) => (content.towers[a].cost <= content.towers[b].cost ? a : b));
     const price = content.towers[cheapest].cost;
+    const { x, y, cell } = buildableCell();
 
-    const mounted = await mountPanel({ atp: price - 1, selectedTower: cheapest });
+    const m = mountAll({ atp: price - 1, selectedTower: cheapest, stack: ['tower'] });
+    expect(shopButton(cheapest).getAttribute('aria-disabled'), 'на единицу дешевле цены — недоступна').toBe('true');
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.dispatched, 'и нажатием такая башня не ставится').toEqual([]);
+    // недоступная башня — не размещение, а показ: клик по пустому месту снимает его (D327)
+    expect(m.store.get().selectedTower).toBeNull();
 
-    expect(shopButton(cheapest).disabled, 'на рубль дешевле цены — кнопка недоступна').toBe(true);
+    // Граница — ровно на цене: на ней видно подмену `>` на `>=`.
+    act(() => m.store.set({ atp: price, selectedTower: cheapest, stack: ['tower'] }));
+    expect(shopButton(cheapest).getAttribute('aria-disabled')).toBe('false');
+    act(() => m.field.emit('pointerdown', pointerAtCell(x, y)));
+    expect(m.dispatched, 'ровно на цене башня ставится').toEqual([{ type: 'build', tower: cheapest, cell }]);
+  });
 
-    await act(async () => {
-      mounted.field.emit('pointermove', pointerAtCell(6, 1));
-      mounted.field.emit('pointertap', pointerAtCell(6, 1));
+  it('клавиши: 1–4 — башня магазина, M и G — слои, F — скорость, Пробел и Esc — пауза, Enter — «Готов» (D293–D295)', () => {
+    const m = mountAll();
+    const key = (k: string, target: EventTarget = window, init: KeyboardEventInit = {}): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+      act(() => {
+        target.dispatchEvent(e);
+      });
+      return e;
+    };
+    const ui = (): [boolean, boolean, readonly string[]] => {
+      const s = m.store.get();
+      return [s.routes, s.buildLayer, s.stack];
+    };
+    key('3');
+    expect(m.store.get().selectedTower).toBe(PROTO_TOWER_IDS[2]);
+    key('m');
+    key('п');
+    expect(ui()).toEqual([true, true, ['tower', 'routes', 'build']]);
+    // B отдана биопсии (D295): в фазе 0 на ней ничего нет — ни в латинице, ни в ЙЦУКЕН.
+    key('b');
+    key('И');
+    expect(ui(), 'B ничего не переключает').toEqual([true, true, ['tower', 'routes', 'build']]);
+    // G — «Где строить» и в раскладке ЙЦУКЕН (п/П).
+    key('G');
+    expect(m.store.get().buildLayer).toBe(false);
+    key('П');
+    expect(m.store.get().buildLayer).toBe(true);
+
+    // F — скорость по кругу ×1 → ×2 → ×3 → ×1 (D295), ×3 — с первой волны (D292); а/А — то же.
+    const speeds: number[] = [];
+    for (const k of ['f', 'А', 'F', 'а']) {
+      key(k);
+      speeds.push(m.store.get().speed);
+    }
+    expect(speeds).toEqual([2, 3, 1, 2]);
+
+    // Пробел и Esc — пауза, всегда; выбранного Esc не трогает (D293).
+    key(' ');
+    expect(m.store.get().paused).toBe(true);
+    key('Escape');
+    expect(m.store.get().paused).toBe(false);
+    key('Escape');
+    expect(m.store.get().paused).toBe(true);
+    expect(ui(), 'Esc выбора не снимает').toEqual([true, true, ['tower', 'routes', 'build']]);
+    // С модификатором и на автоповторе клавиши молчат.
+    key(' ', window, { ctrlKey: true });
+    key('Escape', window, { repeat: true });
+    key('f', window, { repeat: true });
+    expect([m.store.get().paused, m.store.get().speed]).toEqual([true, 2]);
+
+    // Пробел на кнопке в фокусе — тоже пауза, а кнопку браузер не нажимает: отменены и нажатие, и
+    // отпускание, на котором браузер жмёт кнопку Пробелом (D294).
+    const onButton = key(' ', shopButton(PROTO_TOWER_IDS[0]));
+    expect(m.store.get().paused, 'Пробел на кнопке снимает паузу, как и без фокуса').toBe(false);
+    expect(onButton.defaultPrevented, 'нажатие Пробела отменено').toBe(true);
+    const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    act(() => {
+      shopButton(PROTO_TOWER_IDS[0]).dispatchEvent(up);
     });
-    expect(mounted.dispatched, 'и тапом такая башня тоже не ставится').toEqual([]);
+    expect(up.defaultPrevented, 'отпускание Пробела отменено').toBe(true);
+    expect(m.store.get().selectedTower, 'башня магазина не нажата').toBe(PROTO_TOWER_IDS[2]);
+    // Автоповтор Пробела на кнопке тоже отменён: иначе его нажатие кнопку всё-таки нажало бы.
+    expect(key(' ', shopButton(PROTO_TOWER_IDS[0]), { repeat: true }).defaultPrevented).toBe(true);
 
-    // Граница берётся РОВНО равной цене: на ней видно подмену `>` на `>=`.
-    await act(async () => {
-      mounted.store.set({ atp: price });
-    });
-    expect(shopButton(cheapest).disabled, 'ровно на цене башня доступна').toBe(false);
+    // Enter — «Готов» только в фазе строительства идущего забега.
+    key('Enter');
+    expect(m.readies, 'без забега Enter ничего не начинает').toBe(0);
+    act(() =>
+      m.store.set({
+        run: {
+          state: 'build',
+          wave: 1,
+          generation: 1,
+          coreHp: content.tuning.run.coreHp,
+          masterSeed: 1,
+          cards: [],
+          waveSpec: { wave: 1, biomassBudget: 0, groups: [], fallback: false },
+        } as unknown as RunModel,
+      }),
+    );
+    key('Enter');
+    expect(m.readies, 'Enter в строительстве — «Готов»').toBe(1);
+    // Enter на кнопке в фокусе нажимает её, а не «Готов»: ввод его не трогает и не отменяет.
+    const enter = key('Enter', shopButton(PROTO_TOWER_IDS[0]));
+    expect([m.readies, enter.defaultPrevented]).toEqual([1, false]);
+  });
 
-    await act(async () => {
-      mounted.field.emit('pointertap', pointerAtCell(6, 1));
+  it('правая кнопка снимает выбранное в обратном порядке включения — над полем и над панелью (D293)', () => {
+    const m = mountAll();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
     });
-    expect(mounted.dispatched, 'ровно на цене башня ставится').toEqual([
-      { type: 'build', tower: cheapest, cell: 1 * biome.width + 6 },
-    ]);
-
-    await act(async () => {
-      mounted.unmount();
+    act(() => shopButton(PROTO_TOWER_IDS[0]).click());
+    expect(m.store.get().stack).toEqual(['build', 'routes', 'tower']);
+    // Нажатие правой кнопки — где угодно на странице, Ctrl+клик — тоже; меню браузера не открывается.
+    const press = (on: EventTarget, init: MouseEventInit): void => {
+      act(() => {
+        on.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, ...init }));
+      });
+    };
+    const order: string[] = [];
+    const presses: [EventTarget, MouseEventInit][] = [
+      [document.body, { button: 2 }],
+      [shopButton(PROTO_TOWER_IDS[1]), { button: 2 }],
+      [document.body, { button: 0, ctrlKey: true }],
+    ];
+    for (const [on, init] of presses) {
+      press(on, init);
+      const s = m.store.get();
+      order.push(`${s.selectedTower ?? '-'},${s.routes},${s.buildLayer}`);
+    }
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    act(() => {
+      shopButton(PROTO_TOWER_IDS[1]).dispatchEvent(menu);
     });
+    expect(menu.defaultPrevented, 'меню браузера не открывается').toBe(true);
+    expect(order).toEqual(['-,true,true', '-,false,true', '-,false,false']);
+    expect(m.store.get().paused, 'шаг «назад» паузу не ставит').toBe(false);
+    // Сцена поля правую кнопку и Ctrl+клик не принимает: не строит и выбор сама не снимает.
+    act(() => shopButton(PROTO_TOWER_IDS[0]).click());
+    const at = { x: CELL_PX / 2, y: CELL_PX / 2 };
+    act(() => m.field.emit('pointerdown', { global: at, button: 2 } as unknown as FederatedPointerEvent));
+    act(() =>
+      m.field.emit('pointerdown', { global: at, button: 0, ctrlKey: true } as unknown as FederatedPointerEvent),
+    );
+    expect(m.dispatched, 'ни правая кнопка, ни Ctrl+клик не строят').toEqual([]);
+    expect(m.store.get().selectedTower, 'и выбор не снимают').toBe(PROTO_TOWER_IDS[0]);
   });
 });

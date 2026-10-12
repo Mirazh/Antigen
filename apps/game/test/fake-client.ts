@@ -111,6 +111,9 @@ class FakeClient implements FakeCoreClient {
     this.errorCb = cb;
   }
 
+  /** Подставной конец канала вне протокола не умирает: его отказы — это сообщение `error`. */
+  onBroken(): void {}
+
   /** Прислать сообщение `error` наблюдателю: им проверяется проводка до хука оснастки. */
   fireError(message: string): void {
     if (this.errorCb === null) {
@@ -177,7 +180,7 @@ class FakeClient implements FakeCoreClient {
     if (pending === null) throw new Error('FakeCoreClient.settleWave: волна не начата');
     // Журнал подставная волна не везёт: его читает `Playback` (T-0.5.4), а забег — нет. Обработчик
     // всё равно зовётся, чтобы потеря `onEvents` у автомата была видна, если она однажды случится.
-    this.eventsCb?.(result.events, 0);
+    this.eventsCb?.(result.events, 0, new Int32Array(0));
     pending.resolve(result);
   }
 }

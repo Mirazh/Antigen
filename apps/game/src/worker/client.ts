@@ -51,6 +51,14 @@ import { EVENT_STRIDE, EventType, transfers } from '@antigen/core';
 export interface MessageEndpoint {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   onmessage: ((event: MessageEvent) => void) | null;
+  /**
+   * Смерть самого конца канала вне протокола — есть только у `Worker`: скрипт не загрузился, упал
+   * при вычислении модуля или его убила среда (R14). Сообщение `error` §17.7 в этом случае не
+   * придёт никогда: его шлёт диспетчер, а диспетчера нет.
+   */
+  onerror?: ((event: ErrorEvent) => void) | null;
+  /** Сообщение, которое среда не смогла разобрать (`messageerror`): ответ пропал, ждать его нечего. */
+  onmessageerror?: ((event: MessageEvent) => void) | null;
 }
 
 /** Вход конвейера поколения — сообщение `evolve` без дискриминанта (§17.7, D264). */
@@ -68,7 +76,10 @@ export type ProgressHandler = (done: number, total: number) => void;
  * `count` — записи по `EVENT_STRIDE` слов, а не слова. Читать срез нужно синхронно: сразу после
  * обработчика буфер уезжает обратно `eventsReturn`-ом и отсоединяется (D266).
  */
-export type EventsHandler = (events: Int32Array, count: number) => void;
+/**
+ * Обработчик журнала шага: срез журнала (`count` записей) и факты HP тех же тиков (D325).
+ */
+export type EventsHandler = (events: Int32Array, count: number, facts: Int32Array) => void;
 
 /**
  * Ядро за каналом сообщений — единственный интерфейс, которым главный поток трогает симуляцию.
@@ -110,6 +121,14 @@ export interface CoreClient {
    * консоль страницы слепа ко всему, что случилось ВНУТРИ воркера.
    */
   onError(cb: (message: string) => void): void;
+  /**
+   * Кого звать, когда умер сам конец канала — вне протокола, без сообщения `error` (R14).
+   *
+   * `answered` говорит, успел ли он ответить хоть раз. Не ответивший не продвинул ни волны, ни
+   * поколения, и его работу можно повторить на запасном клиенте (`withFailover`); ответивший уже
+   * продвинул, и повторить её с середины нечем.
+   */
+  onBroken(cb: (failure: Error, answered: boolean) => void): void;
   /**
    * Начать боевую волну в лок-степе. Ответа нет: волна идёт тиками.
    *
@@ -186,6 +205,9 @@ function measureSimsPerSec(wallMs: number, runs: number): number {
 /** Миллисекунд в секунде: единица пересчёта `simsPerSec`, а не число игры. */
 const MS_PER_SEC = 1000;
 
+/** Пустая лента фактов: хвост волны без шага (волна закрылась на нулевом тике). */
+const NO_FACTS = new Int32Array(0);
+
 /** Реализация клиента. Класс, а не замыкание: у `msPerRun` в интерфейсе объявлено поле. */
 class PortClient implements CoreClient {
   /** Ожидаемое поколение: промись разрешает `evolved`, отклоняет `error` и `abort`. */
@@ -210,8 +232,15 @@ class PortClient implements CoreClient {
   private chunks: Int32Array[] = [];
   private msPerRunValue = 0;
 
+  /** Пришёл ли с того конца хоть один ответ: не ответивший не продвинул ни волны, ни поколения. */
+  private answered = false;
+  /** Конец канала умер вне протокола (R14); с этого момента работа ему не отправляется. */
+  private broken: Error | null = null;
+  private brokenCb: ((failure: Error, answered: boolean) => void) | null = null;
+
   constructor(private readonly port: MessageEndpoint) {
     port.onmessage = (event: MessageEvent): void => {
+      this.answered = true;
       // Разбор обёрнут, и это не перестраховка: диспетчер на другом конце канала устроен так же —
       // он превращает свой сбой в сообщение `error` (§17.7), — а здесь бросок уходил В НИКУДА.
       // `onmessage` зовёт среда, и его исключение не ловит никто: промиси волны и поколения
@@ -225,6 +254,20 @@ class PortClient implements CoreClient {
         this.acceptError(failure instanceof Error ? failure : new Error(message));
       }
     };
+    // Смерть `Worker` вне протокола: без этих двух обработчиков её не видел никто, и шаг волны,
+    // ушедший незагрузившемуся Worker-у, ждал ответа вечно — забег стоял в `wave` с таймером 0:00.
+    // `onerror` есть только у настоящего `Worker`: у `MessagePort` запасного пути оба конца живут в
+    // одном потоке, и умереть отдельно от главного его конец не может.
+    if ('onerror' in port) {
+      port.onerror = (event: ErrorEvent): void => {
+        this.die(`worker: ${describeFailure(event)}`);
+      };
+    }
+    if ('onmessageerror' in port) {
+      port.onmessageerror = (): void => {
+        this.die('worker: ответ не удалось разобрать (messageerror)');
+      };
+    }
   }
 
   get msPerRun(): number {
@@ -239,6 +282,8 @@ class PortClient implements CoreClient {
     if (this.evolving !== null) {
       throw new Error('CoreClient.evolve: поколение уже считается — второе сообщение evolve сбило бы поток rng.evo');
     }
+    // Мёртвому концу канала работа не уходит: ответа не будет, и ожидание повисло бы навсегда.
+    if (this.broken !== null) return Promise.reject(this.broken);
     const pending = deferred<EvolvedResult>();
     this.evolving = pending;
     this.progressCb = onProgress;
@@ -264,6 +309,10 @@ class PortClient implements CoreClient {
     this.errorCb = cb;
   }
 
+  onBroken(cb: (failure: Error, answered: boolean) => void): void {
+    this.brokenCb = cb;
+  }
+
   startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {
     this.chunks = [];
     this.waving = deferred<WaveResult>();
@@ -274,6 +323,12 @@ class PortClient implements CoreClient {
     // вешается на ту же промись и только снимает этот ярлык: `finish()` отдаёт ИСХОДНУЮ промись,
     // и её отказ вызывающий по-прежнему видит.
     this.waving.promise.catch(() => undefined);
+    if (this.broken !== null) {
+      // Волна мёртвому концу канала не уходит, а её итог сразу отклонён: `finish()` и первый шаг
+      // отвечают отказом, и автомат забега уходит по D269, а не ждёт вечно.
+      this.waving.reject(this.broken);
+      return;
+    }
     this.send({ type: 'startWave', layout, waveSpec: spec, seed, coreHp });
   }
 
@@ -282,6 +337,7 @@ class PortClient implements CoreClient {
     if (this.stepping !== null) {
       throw new Error('CoreClient.stepWave: прошлый шаг ещё не отвечен — лок-степ шагает по одному шагу');
     }
+    if (this.broken !== null) return Promise.reject(this.broken);
     const pending = deferred<void>();
     this.stepping = pending;
     this.send({ type: 'stepWave', ticks, actions });
@@ -307,6 +363,8 @@ class PortClient implements CoreClient {
 
   /** Отправить сообщение с его буферами: колонку `transfer` §17.7 называет ядро и только оно. */
   private send(msg: ToWorker): void {
+    // Мёртвому Worker-у не шлётся ничего: ответа не будет, а буферы уехали бы переносом в никуда.
+    if (this.broken !== null) return;
     this.port.postMessage(msg, transfers(msg) as Transferable[]);
   }
 
@@ -320,10 +378,10 @@ class PortClient implements CoreClient {
         this.acceptEvolved(msg);
         break;
       case 'events':
-        this.acceptEvents(msg.events, msg.count);
+        this.acceptEvents(msg.events, msg.count, msg.facts);
         break;
       case 'waveResult':
-        this.acceptWaveResult(msg.result);
+        this.acceptWaveResult(msg.result, msg.facts);
         break;
       case 'error':
         // Сообщение объявляется наблюдателю ДО того, как упадут промиси: отказ роняет только то,
@@ -367,8 +425,8 @@ class PortClient implements CoreClient {
    * там же и по `count` записей: хвост предвыделенного буфера в «волну целиком» не входит, а
    * сравнение D129 идёт по первым `count × EVENT_STRIDE` словам.
    */
-  private acceptEvents(events: Int32Array, count: number): void {
-    this.eventsCb?.(events, count);
+  private acceptEvents(events: Int32Array, count: number, facts: Int32Array): void {
+    this.eventsCb?.(events, count, facts);
     this.chunks.push(events.slice(0, count * EVENT_STRIDE));
     const back: EventsReturnMsg = { type: 'eventsReturn', events };
     this.send(back);
@@ -386,12 +444,12 @@ class PortClient implements CoreClient {
    * Итог разрешается ПЕРЕД шагом: обе промиси разрешаются микрозадачами в порядке разрешения, и
    * цикл, ждущий шаг, обязан увидеть уже закрытую волну — иначе он шагнёт по кончившейся.
    */
-  private acceptWaveResult(result: WaveResult): void {
+  private acceptWaveResult(result: WaveResult, facts: Int32Array = NO_FACTS): void {
     const records = result.events.length / EVENT_STRIDE;
     if (records < 1 || result.events[(records - 1) * EVENT_STRIDE + 1] !== EventType.WAVE_END) {
       throw new Error('CoreClient: хвост журнала волны не кончается записью WAVE_END — конец волны пишет ядро (D251)');
     }
-    this.eventsCb?.(result.events, records - 1);
+    this.eventsCb?.(result.events, records - 1, facts);
     const pending = this.waving;
     this.waving = null;
     pending?.resolve({ ...result, events: this.assemble(result.events) });
@@ -403,6 +461,22 @@ class PortClient implements CoreClient {
     this.clearDeadline();
     this.settleEvolveError(failure);
     this.settleWaveError(failure);
+  }
+
+  /**
+   * Конец канала умер вне протокола (R14): запомнить, объявить и уронить всё, что в полёте.
+   *
+   * Порядок важен. Наблюдатель смерти (`onBroken`) зовётся ПЕРВЫМ и синхронно: `withFailover`
+   * успевает подменить клиент до того, как отказы дойдут до ждущих, и те повторяют работу уже на
+   * запасном. Сообщение наблюдателю сбоев — вторым: сбой виден оснастке и после удачной подмены.
+   */
+  private die(message: string): void {
+    if (this.broken !== null) return;
+    const failure = new Error(message);
+    this.broken = failure;
+    this.brokenCb?.(failure, this.answered);
+    this.errorCb?.(message);
+    this.acceptError(failure);
   }
 
   /**
@@ -450,6 +524,19 @@ class PortClient implements CoreClient {
     if (this.deadlineTimer !== null) clearTimeout(this.deadlineTimer);
     this.deadlineTimer = null;
   }
+}
+
+/**
+ * Что сказать о смерти Worker-а. Текст и место есть не всегда: при провале загрузки скрипта среда
+ * шлёт событие без `message`, и тогда остаётся только сам факт.
+ *
+ * @param event событие `error` самого `Worker`
+ */
+function describeFailure(event: ErrorEvent): string {
+  if (typeof event.message === 'string' && event.message !== '') {
+    return event.filename ? `${event.message} (${event.filename}:${event.lineno ?? 0})` : event.message;
+  }
+  return 'Worker не загрузился или упал вне протокола (событие error)';
 }
 
 /**

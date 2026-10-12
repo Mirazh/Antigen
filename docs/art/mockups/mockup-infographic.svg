@@ -336,7 +336,7 @@
 <rect x="816" y="189" width="120" height="7" rx="1.5" fill="#E4DCCB"/>
 <rect x="816" y="189" width="74" height="7" rx="1.5" fill="#1F6FB2"/>
 <text x="944" y="197" class="m" font-size="11">нейтрофил 62 %</text>
-<text x="816" y="214" class="t" font-size="12"><tspan class="s" fill="#159A8E">Ответ · </tspan>комплемент (140 АТФ) или сыворотка памяти</text>
+<text x="816" y="214" class="t" font-size="12"><tspan class="s" fill="#159A8E">Ответ · </tspan>комплемент (140 АТФ) или Сыворотка памяти</text>
 <rect x="1076" y="222" width="172" height="24" rx="5" fill="none" stroke="#159A8E" stroke-width="1.5"/>
 <text x="1162" y="238" text-anchor="middle" class="s" font-size="11" fill="#159A8E">Показать комплемент · 140</text>
 <rect x="802" y="264" width="464" height="176" rx="8" fill="#1E2430" opacity="0.06"/>

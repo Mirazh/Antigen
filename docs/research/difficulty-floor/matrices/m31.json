@@ -1,0 +1,71 @@
+[
+ {
+  "tag": "CC_lo",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.carrier.mutationAmplitudePermille": 100,
+    "difficulty.carrier.mutationGenes": 1,
+    "difficulty.carrier.niches": 3,
+    "difficulty.carrier.biomassMultPermille": 700,
+    "difficulty.outbreak.mutationAmplitudePermille": 100,
+    "difficulty.outbreak.mutationGenes": 1,
+    "difficulty.outbreak.niches": 3,
+    "difficulty.outbreak.biomassMultPermille": 700,
+    "difficulty.pandemic.mutationAmplitudePermille": 100,
+    "difficulty.pandemic.mutationGenes": 1,
+    "difficulty.pandemic.niches": 3,
+    "difficulty.pandemic.biomassMultPermille": 700
+   }
+  }
+ },
+ {
+  "tag": "TX_half",
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.carrier.mutationAmplitudePermille": 125,
+    "difficulty.outbreak.mutationAmplitudePermille": 175,
+    "difficulty.pandemic.mutationAmplitudePermille": 250,
+    "evolution.spawnInterval.max": 100
+   }
+  }
+ },
+ {
+  "tag": "BX_can",
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {}
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "BX_up",
+  "masterSeed": "0x1b2c3d4e",
+  "runs": 30,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "difficulty.carrier.mutationAmplitudePermille": 250,
+    "difficulty.outbreak.mutationAmplitudePermille": 350,
+    "difficulty.pandemic.mutationAmplitudePermille": 450
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

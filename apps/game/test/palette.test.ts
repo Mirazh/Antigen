@@ -9,6 +9,7 @@
  * Проверяется загрузчик, а не рендер: `Application.init()` под jsdom не поднимается («Грабли»
  * T-0.5.3), поэтому Pixi этот файл не трогает вовсе — `loadPalette` чистая.
  */
+import paletteStainJson from '@antigen/content/data/palette-stain.json';
 import paletteJson from '@antigen/content/data/palette.json';
 import { describe, expect, it } from 'vitest';
 
@@ -26,7 +27,10 @@ function without(key: string): Record<string, unknown> {
 
 describe('палитра infographic', () => {
   it('loadPalette отдаёт все одиннадцать ролей числами 0xRRGGBB и оба производных тона', () => {
-    const pal = loadPalette(paletteJson);
+    const { iface, ...pal } = loadPalette(paletteJson);
+    // Тона интерфейса вне ролей (D282) — отдельной проверкой ниже: здесь сверяются роли D139.
+    expect(iface?.muted).toBe(0x4c515b);
+    expect(iface?.focus).toBe(0x0b57d0);
 
     // Полное равенство объекту, а не одиннадцать отдельных `expect`: так проверка ловит и
     // двенадцатую роль, появившуюся сверх D139, и потерянный производный тон.
@@ -97,5 +101,39 @@ describe('палитра infographic', () => {
     // Необязательный тон обязателен по форме: раз он в файле есть, он HEX. Иначе `panel: "teal"`
     // доехал бы до Pixi значением `NaN` — чёрной подложкой панели без единого сообщения.
     expect(() => loadPalette({ ...raw, derived: { wall: '#B9AE9B', panel: 'teal' } })).toThrow('panel');
+  });
+});
+
+describe('палитра «Препарата» (D281, D282)', () => {
+  it('роли D139 со своими значениями, тона интерфейса как у infographic и тона живого поля', () => {
+    const stain = loadPalette(paletteStainJson);
+    const info = loadPalette(paletteJson);
+    // Роли — свои: тело врага и акцент «Препарата» (D282).
+    expect(stain.enemy).toBe(0xb8124a);
+    expect(stain.accent).toBe(0x0e786e);
+    expect(stain.oxidative).toBe(0xe08a00);
+    // Интерфейс один на любое поле (D282).
+    expect(stain.iface).toEqual(info.iface);
+    // У живого поля — все шесть групп и метка; у infographic их нет вовсе.
+    expect(Object.keys(stain.living ?? {}).sort()).toEqual([
+      'blood',
+      'cell',
+      'effect',
+      'field',
+      'marker',
+      'microbe',
+      'organ',
+    ]);
+    expect(stain.living?.field.lumen).toBe(0xfffcfd);
+    expect(stain.living?.organ.base).toBe(0x7a67b8);
+    expect(info.living).toBeUndefined();
+  });
+
+  it('потерянный тон живого поля и лишний тон интерфейса роняют загрузку с именем поля', () => {
+    const raw = paletteStainJson as unknown as Record<string, Record<string, Record<string, unknown>>>;
+    const noLumen = { ...raw, living: { ...raw.living, field: { ...raw.living.field, lumen: undefined } } };
+    expect(() => loadPalette(noLumen)).toThrow(/living\.field\.lumen/);
+    const extra = { ...raw, interface: { ...raw.interface, glow: '#FFFFFF' } };
+    expect(() => loadPalette(extra)).toThrow(/interface\. — лишние тона glow/);
   });
 });

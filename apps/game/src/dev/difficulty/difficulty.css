@@ -1,0 +1,309 @@
+/* «Лаборатория сложности» — стили dev-страницы. Свои, а не игры: страница служебная. */
+:root {
+  --bg: #f7f7f5;
+  --panel: #ffffff;
+  --ink: #1c1f24;
+  --muted: #6b7280;
+  --line: #e2e2dc;
+  --accent: #2563eb;
+  --ok: #15803d;
+  --bad: #b91c1c;
+  --exp: #a16207;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121417;
+    --panel: #1a1d22;
+    --ink: #e6e6e3;
+    --muted: #9aa0a8;
+    --line: #2c3036;
+    --accent: #60a5fa;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --exp: #fbbf24;
+    color-scheme: dark;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    14px/1.45 system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+}
+.lab {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 16px;
+}
+h1 {
+  font-size: 22px;
+  margin: 0 0 4px;
+}
+h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+.muted {
+  color: var(--muted);
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+  gap: 16px;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+  overflow-x: auto;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin: 8px 0;
+}
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.form .wide {
+  grid-column: 1 / -1;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+textarea {
+  min-height: 60px;
+}
+button {
+  cursor: pointer;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.link {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  padding: 0;
+  text-align: left;
+}
+label.file {
+  flex-direction: row;
+  align-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  color: var(--ink);
+}
+label.file input {
+  display: none;
+}
+.profiles {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  columns: 2;
+}
+.profiles li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.profiles li.active button {
+  font-weight: 600;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 8px 0;
+}
+legend {
+  color: var(--muted);
+  font-size: 12px;
+}
+.lever {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) 110px auto minmax(90px, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 2px 0;
+}
+.lever.changed .lever-label {
+  font-weight: 600;
+}
+.lever input[type='number'] {
+  width: 100%;
+}
+.badge {
+  font-size: 11px;
+  border-radius: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.badge.experiment {
+  color: var(--exp);
+  border-color: var(--exp);
+}
+.issues {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.issues .error,
+.bad {
+  color: var(--bad);
+}
+.issues .experiment {
+  color: var(--exp);
+}
+.ok {
+  color: var(--ok);
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin: 0 6px;
+}
+.legend {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+}
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+progress {
+  width: 100%;
+}
+.chart {
+  width: 100%;
+  height: auto;
+  font-size: 11px;
+}
+.chart text {
+  fill: var(--muted);
+}
+.chart .grid {
+  stroke: var(--line);
+}
+.chart .cursor {
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+}
+.chart .axis-label {
+  font-size: 11px;
+}
+.heatmap .heat-cell {
+  cursor: pointer;
+}
+.heatmap .heat-value {
+  fill: #111;
+  font-size: 10px;
+}
+.draft {
+  width: 100%;
+  min-height: 220px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+code {
+  font-size: 12px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chip {
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 10px;
+}
+.chip.dip {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.chip.spike {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+td.num {
+  white-space: nowrap;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  .lab {
+    padding: 8px;
+  }
+  .profiles {
+    columns: 1;
+  }
+  .lever {
+    grid-template-columns: 1fr 90px;
+  }
+}

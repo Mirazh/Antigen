@@ -98,6 +98,7 @@ import {
   emptyTelemetry,
   evalSeeds,
   generationLimits,
+  genomeAt,
   initialPopulation,
   loadContent,
   packFitness,
@@ -116,7 +117,7 @@ import { createFallbackClients } from '../src/worker/fallback';
 import type { RunEvent, RunMachine, RunModel, RunState } from '../src/state/run';
 import { createRunMachine, transition } from '../src/state/run';
 import type { Store, UiState } from '../src/state/store';
-import { createStore } from '../src/state/store';
+import { UI_DEFAULTS, createStore } from '../src/state/store';
 import type { FakeCoreClient } from './fake-client';
 import { createFakeClient } from './fake-client';
 
@@ -164,9 +165,10 @@ const START_GENERATION_STREAM = 0;
 
 /**
  * Завершённая волна на момент рождения стартовой популяции — ноль: до первой волны не завершена ни
- * одна (D202). Число попадает только в `generationLimits`, и обе его половины сегодня совпадают с
- * теми, что дала бы единица (`maxCost` упирается в пол `evolution.evalBudgetMin`, а `ceiling`
- * читает лишь `normalizeFull`), поэтому выбор наблюдаем не здесь, а с T-0.8.2.
+ * одна (D202). Число попадает только в `generationLimits`, и обе его половины на стартовой популяции
+ * совпадают с теми, что дала бы единица (`maxCost` упирается в пол `evolution.evalBudgetMin`, а
+ * потолок адаптации 1000 ‰ стартовый потомок не достигает: ≤ 3 гена по ≤ амплитуде), поэтому выбор
+ * между нулём и единицей здесь не наблюдаем — его держит `generationLimits` по имени.
  */
 const NO_WAVE_COMPLETED = 0;
 
@@ -308,13 +310,23 @@ function fitnessFrom(values: readonly number[], layout: Layout, data: BiomeData 
   }));
 }
 
-/** Итог подставной волны: автомат читает из него `coreDamage`, всё остальное — форма (C6). */
-function fakeWaveResult(coreDamage: number, layout: Layout): WaveResult {
+/**
+ * Итог подставной волны: автомат читает из него `coreDamage`, а с D278 ещё и обе биомассы —
+ * убитую и утёкшую, из которых считается доход волны (§11.2). Всё остальное — форма (C6).
+ */
+function fakeWaveResult(
+  coreDamage: number,
+  layout: Layout,
+  killedBiomass = 0,
+  leakedBiomass = 0,
+  spawnedBiomass = 0,
+): WaveResult {
   return {
     hash: '0'.repeat(16),
     ticks: FAKE_TICKS,
-    leakedBiomass: 0,
-    spawnedBiomass: 0,
+    leakedBiomass,
+    killedBiomass,
+    spawnedBiomass,
     coreDamage,
     killed: 0,
     leaked: 0,
@@ -383,6 +395,8 @@ interface RunOptions {
   layout?: Layout;
   /** Сложность забега (D213): на её множителе стоит бюджет полевой волны (D202). */
   difficulty?: DifficultyId;
+  /** Регистрация наблюдателя подмены Worker-а срезами (R14): так тест держит рычаг подмены. */
+  onFallback?: (cb: () => void) => void;
 }
 
 /**
@@ -396,15 +410,17 @@ function machineWith(c: RunContent, evo: CoreClient, sim: CoreClient, opts: RunO
     selectedTower: null,
     hoverCell: -1,
     refusal: null,
+    coreHpLive: null,
     atp: index.tuning.economy.startAtp,
     run: null,
+    ...UI_DEFAULTS,
   });
   const machine = createRunMachine({
     content: index,
     files: c.files,
     layout,
     store,
-    clients: { evo, sim, mode: opts.mode ?? 'fallback' },
+    clients: { evo, sim, mode: opts.mode ?? 'fallback', onFallback: opts.onFallback },
     masterSeed: SEED,
     difficulty: opts.difficulty ?? DIFFICULTY,
     playWave: (client, waveLayout, spec, seed, coreHp) => {
@@ -445,6 +461,9 @@ function withDeadlineLever(client: CoreClient): CoreClient & { fireDeadline(): v
     },
     onError: (cb) => {
       client.onError(cb);
+    },
+    onBroken: (cb) => {
+      client.onBroken(cb);
     },
     startWave: (layout, spec, seed, coreHp) => {
       client.startWave(layout, spec, seed, coreHp);
@@ -528,7 +547,7 @@ function strangeEvents(model: Readonly<RunModel>): RunEvent[] {
   const known = KNOWN_EVENTS[model.state];
   const all: RunEvent[] = [
     { type: 'ready', arsenal: { unlocked: PROTO_TOWER_IDS, placed: [] } },
-    { type: 'waveEnded', coreDamage: 0 },
+    { type: 'waveEnded', coreDamage: 0, leakPermille: 0 },
     { type: 'coreDown', coreDamage: content.tuning.run.coreHp },
     { type: 'deadline', waveSpec: model.waveSpec },
   ];
@@ -548,6 +567,45 @@ async function until(ready: () => boolean, turns = 2000): Promise<void> {
 }
 
 describe('T-0.6.4 · автомат забега', () => {
+  it('Worker не собрался и пара ушла на срезы — mode в модели и сторе становится fallback (R14)', () => {
+    // Критерий T-0.6.6 отличает боевой путь от запасного ровно полем `mode`. Подмена Worker-а
+    // срезами доигрывает забег неотличимо, поэтому поле, застрявшее на `worker`, скрыло бы её от
+    // спека навсегда. Смена среды при этом не событие забега: состояние §4.4 от неё не меняется.
+    let fire: (() => void) | null = null;
+    const h = harness(base, {
+      mode: 'worker',
+      onFallback: (cb) => {
+        fire = cb;
+      },
+    });
+    expect(h.machine.model.mode).toBe('worker');
+    expect(fire, 'забег подписался на подмену').not.toBeNull();
+
+    (fire as unknown as () => void)();
+    expect(h.machine.model.mode).toBe('fallback');
+    expect(h.store.get().run?.mode, 'снимок в сторе тот же').toBe('fallback');
+    expect(h.machine.model.state, 'смена среды — не событие забега').toBe('build');
+  });
+
+  it('карта «закрепления» приходит в модель с геномом своего элита (D312)', async () => {
+    // `eliteIndex` указывает в популяцию ЭТОГО поколения, а популяцию модели позже сменит опоздавшее
+    // поколение, пока карты останутся прежними (D258). Поэтому геном снимается сразу, вместе с картой.
+    const h = harness();
+    await playWave(h, SMALL_CORE_DAMAGE);
+    const base = sampleEvolved(h.machine.model.wave + 1);
+    const last = base.cards.length - 1;
+    const evolved: EvolvedResult = {
+      ...base,
+      cards: base.cards.map((c, i) => (i === last ? { ...c, template: 'T_CONSOLIDATE' } : c)),
+    };
+    h.evo.settleEvolve(evolved);
+    await settle();
+    const fixed = h.machine.model.cards[last];
+    expect(fixed.template).toBe('T_CONSOLIDATE');
+    expect(Array.from(fixed.eliteGenome ?? [])).toEqual(Array.from(genomeAt(evolved.population, fixed.eliteIndex)));
+    expect(h.machine.model.cards[0].eliteGenome, 'картам с обещанной группой геном не нужен').toBeUndefined();
+  });
+
   it('report → build только по evolved или дедлайну', async () => {
     // §4.2 и C2: «отчёт нельзя пропустить до `evolved` или дедлайна». Половина проверки — таблица
     // переходов, половина — живой автомат: автомат, уходящий в `build` сразу после волны, проходит
@@ -810,6 +868,105 @@ describe('T-0.6.4 · автомат забега', () => {
     expect(withMultiplier, 'фикстура сторожит сама себя: на этой сложности формулы обязаны расходиться').not.toBe(
       biomass(content.tuning, spec.wave),
     );
+  });
+
+  it('доход за волну начисляется при входе в отчёт и не начисляется за проигранную (D278)', async () => {
+    // §11.2 и C8: платят при входе в `report`, тем же переходом, которым забег уходит считать
+    // поколение. За волну, снявшую последние HP ядра, не платят — тратить уже негде.
+    const h = harness();
+    const before = h.store.get().atp;
+    const killed = 240;
+
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, killed, 0));
+    await ready;
+
+    expect(h.machine.model.state, 'волна закрыта отчётом').toBe('report');
+    // Эталон считается формулой документа на ручках контента, а не берётся у `waveIncome`: общий
+    // вызов двигался бы вместе с кодом и подсадку «платить вдвое» оставил бы зелёной.
+    const { economy } = content.tuning;
+    const mult = content.tuning.difficulty[DIFFICULTY].biomassMultPermille;
+    const wave = 1;
+    const expected =
+      economy.incomeBase +
+      economy.incomeSlope * wave +
+      Math.trunc((killed * 1000) / (economy.killDivisor * mult)) +
+      economy.noLeakBase +
+      economy.noLeakSlope * wave;
+    expect(h.store.get().atp - before, 'доход волны 1 на чистой волне').toBe(expected);
+
+    // Проигранная волна: тот же вход, но урон смертельный — остаток не меняется вовсе.
+    const lost = harness();
+    const lostBefore = lost.store.get().atp;
+    const lethal = content.tuning.run.coreHp + 1;
+    const lostReady = lost.machine.ready();
+    await settle();
+    lost.sim.settleWave(fakeWaveResult(lethal, lost.layout, killed, 0));
+    await lostReady;
+
+    expect(lost.machine.model.state).toBe('defeat');
+    expect(lost.store.get().atp, 'за проигранную волну не платят').toBe(lostBefore);
+  });
+
+  it('D321 · доход прошлой волны лежит в сторе по слагаемым до начала следующей волны', async () => {
+    // Счётчик АТФ показывает «+N» и раскладывает его «база + убитые + без утечек (утекло K)».
+    // Эталон — формула документа на ручках контента, как в тесте D278 выше.
+    const h = harness();
+    expect(h.store.get().income, 'до первой волны показывать нечего').toBeNull();
+    const before = h.store.get().atp;
+    const killed = 110;
+
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave({ ...fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, killed, 10), leaked: 1 });
+    await ready;
+
+    const { economy } = content.tuning;
+    const mult = content.tuning.difficulty[DIFFICULTY].biomassMultPermille;
+    const base = economy.incomeBase + economy.incomeSlope;
+    const kills = Math.trunc((killed * 1000) / (economy.killDivisor * mult));
+    const income = { wave: 1, base, kills, perfect: 0, total: base + kills, leaked: 1 };
+    expect(h.store.get().income, 'одна утечка — бонус за чистую волну потерян целиком').toEqual(income);
+    expect(h.store.get().atp - before, '«+N» — ровно начисленное').toBe(income.total);
+
+    // Отчёт отпущен — фаза строительства второй волны: «+N» ещё виден.
+    h.evo.settleEvolve(sampleEvolved(2));
+    await settle();
+    expect(h.machine.model.state).toBe('build');
+    expect(h.store.get().income, 'в фазе строительства доход прошлой волны на месте').toEqual(income);
+
+    // Следующая волна пошла — «+N» пропадает вместе с ней.
+    void h.machine.ready();
+    await settle();
+    expect(h.machine.model.state).toBe('wave');
+    expect(h.store.get().income, 'с началом волны прошлый доход не показывается').toBeNull();
+  });
+
+  it('D321 · отчёт, отпущенный дедлайном, доход прошлой волны не теряет', async () => {
+    // Второй выход из отчёта (§8.12): поколение не успело, забег идёт дальше запасной волной.
+    const h = harness();
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, 240, 0));
+    await ready;
+    const income = h.store.get().income;
+    expect(income?.perfect, 'чистая волна — бонус на месте').toBeGreaterThan(0);
+
+    h.evo.fireDeadline();
+    await settle();
+    expect(h.machine.model.state, 'дедлайн отпускает отчёт').toBe('build');
+    expect(h.store.get().income, 'доход прошлой волны на месте и после дедлайна').toEqual(income);
+  });
+
+  it('D321 · за проигранную волну дохода нет — и показывать нечего', async () => {
+    const h = harness();
+    const ready = h.machine.ready();
+    await settle();
+    h.sim.settleWave(fakeWaveResult(content.tuning.run.coreHp + 1, h.layout, 240, 0));
+    await ready;
+    expect(h.machine.model.state).toBe('defeat');
+    expect(h.store.get().income).toBeNull();
   });
 
   it('обнуление ядра даёт defeat после конца волны', async () => {
@@ -1298,6 +1455,158 @@ describe('T-0.6.4 · автомат забега', () => {
     // Прибрать за собой: поколение второго отчёта всё ещё считается срезами главного потока.
     evo.abort();
     await settle();
+  });
+});
+
+/** Выпущенная биомасса подставной волны правила D132: утечка в промилле равна утёкшей биомассе. */
+const WHOLE_BIOMASS = 1000;
+
+/** Утечка открытия забега: у бота v2 она около 500–600 ‰, у прежнего бота — 900. Волна 1 не считается (D335). */
+const OPENING_LEAK = 900;
+
+/** Утечка «плохой» волны правила D132: выше порога `run.stepDownLeakPermille` (600 ‰). */
+const BAD_LEAK = 650;
+
+/** Утечка хорошей волны. */
+const GOOD_LEAK = 100;
+
+/** Бюджет мутаций сложности запуска — ровно то, чем забег начинается (§8.8, D213). */
+function budgetFor(difficulty: DifficultyId): MutationBudget {
+  return budgetFromTuning(content.tuning, difficulty, protoLockedGenes(content));
+}
+
+/**
+ * Бюджет после ступени D132, собранный руками из нижней строки таблицы §12.3: гены и амплитуда
+ * нижней сложности, а ниши и запертые гены — сложности запуска (D335).
+ */
+function loweredBudget(from: DifficultyId, to: DifficultyId): MutationBudget {
+  const row = content.tuning.difficulty[to];
+  return { ...budgetFor(from), genes: row.mutationGenes, amplitudePermille: row.mutationAmplitudePermille };
+}
+
+/** Сыграть волну с заданной утечкой в промилле и получить поколение в срок — один оборот цикла. */
+async function playLeaky(h: Harness, leakPermille: number, spawnedBiomass = WHOLE_BIOMASS): Promise<void> {
+  const ready = h.machine.ready();
+  const leaked = Math.trunc((leakPermille * spawnedBiomass) / 1000);
+  h.sim.settleWave(fakeWaveResult(SMALL_CORE_DAMAGE, h.layout, 0, leaked, spawnedBiomass));
+  await ready;
+  h.evo.settleEvolve(sampleEvolved(h.machine.model.wave + 1));
+  await settle();
+}
+
+describe('T-0.8.1 · правило D132 в автомате забега (D335)', () => {
+  it('две плохие волны подряд, считая со 2-й, понижают бюджет поколения, которое заказывает отчёт 3-й волны', async () => {
+    const h = harness(base, { difficulty: HARD });
+    await playLeaky(h, OPENING_LEAK);
+    await playLeaky(h, BAD_LEAK);
+    expect(h.machine.model.stepDown, 'после 2-й волны серия из одной').toEqual({ badWaves: 1, steppedAfterWave: 0 });
+    await playLeaky(h, BAD_LEAK);
+
+    expect(h.evo.requests.length).toBe(3);
+    expect(h.evo.requests[0].budget, 'после 1-й волны — бюджет «Пандемии»').toEqual(budgetFor(HARD));
+    expect(h.evo.requests[1].budget, 'после 2-й — тоже: серия ещё одна').toEqual(budgetFor(HARD));
+    expect(h.evo.requests[2].budget, 'после 3-й — гены и амплитуда «Вспышки»').toEqual(loweredBudget(HARD, 'outbreak'));
+    expect(h.evo.requests[2].budget.nicheCount, 'ниши остаются «Пандемии» (D335)').toBe(
+      content.tuning.difficulty.pandemic.niches,
+    );
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 2, steppedAfterWave: 3 });
+    expect(h.store.get().run?.stepDown, 'и снимок в сторе, откуда читают HUD и оснастка').toEqual({
+      badWaves: 2,
+      steppedAfterWave: 3,
+    });
+  });
+
+  it('волна 1 в счёте не участвует: плохие 1-я и 2-я волны ступени не дают (D335)', async () => {
+    const h = harness(base, { difficulty: HARD });
+    await playLeaky(h, OPENING_LEAK);
+    await playLeaky(h, BAD_LEAK);
+
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 1, steppedAfterWave: 0 });
+    expect(h.evo.requests[1].budget, 'при счёте с 1-й волны ступень наступила бы здесь').toEqual(budgetFor(HARD));
+  });
+
+  it('ступень однократна: дальше бюджет остаётся бюджетом нижней сложности, а не «Носителя» (D335)', async () => {
+    const h = harness(base, { difficulty: HARD });
+    for (const leak of [GOOD_LEAK, BAD_LEAK, BAD_LEAK, BAD_LEAK, BAD_LEAK]) await playLeaky(h, leak);
+
+    expect(h.evo.requests.length).toBe(5);
+    expect(h.evo.requests[1].budget, 'до ступени').toEqual(budgetFor(HARD));
+    for (const k of [2, 3, 4]) {
+      expect(h.evo.requests[k].budget, `поколение после волны ${k + 1}`).toEqual(loweredBudget(HARD, 'outbreak'));
+    }
+    expect(h.machine.model.stepDown, 'после ступени серия не ведётся').toEqual({ badWaves: 2, steppedAfterWave: 3 });
+  });
+
+  it('хорошая волна обрывает серию: плохая, хорошая, плохая — ступени нет', async () => {
+    const h = harness(base, { difficulty: HARD });
+    for (const leak of [GOOD_LEAK, BAD_LEAK, GOOD_LEAK, BAD_LEAK]) await playLeaky(h, leak);
+
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 1, steppedAfterWave: 0 });
+    for (const request of h.evo.requests) expect(request.budget).toEqual(budgetFor(HARD));
+  });
+
+  it('на «Носителе» правило ничего не меняет, а серия считается (D330)', async () => {
+    const h = harness(base, { difficulty: 'carrier' });
+    for (const leak of [GOOD_LEAK, BAD_LEAK, BAD_LEAK, BAD_LEAK]) await playLeaky(h, leak);
+
+    for (const request of h.evo.requests) expect(request.budget).toEqual(budgetFor('carrier'));
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 3, steppedAfterWave: 0 });
+  });
+
+  it('«Вспышка» понижается до гена и амплитуды «Носителя», ниши остаются своими', async () => {
+    const h = harness(base, { difficulty: DIFFICULTY });
+    for (const leak of [OPENING_LEAK, BAD_LEAK, BAD_LEAK]) await playLeaky(h, leak);
+
+    expect(h.evo.requests[2].budget).toEqual(loweredBudget(DIFFICULTY, 'carrier'));
+    expect(h.evo.requests[2].budget.nicheCount).toBe(content.tuning.difficulty.outbreak.niches);
+  });
+
+  it('утечку автомат берёт у ядра: утёкшая биомасса к выпущенной, а не сама утёкшая биомасса', async () => {
+    // 650 из 2000 — 325 ‰, хорошая волна; 1300 из 2000 — 650 ‰, плохая. Автомат, сравнивающий с
+    // порогом утёкшую биомассу как есть (650 и 1300), нашёл бы две плохие волны подряд.
+    const h = harness(base, { difficulty: HARD });
+    await playLeaky(h, GOOD_LEAK);
+    await playLeaky(h, 325, 2000);
+    await playLeaky(h, 650, 2000);
+
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 1, steppedAfterWave: 0 });
+    for (const request of h.evo.requests) expect(request.budget).toEqual(budgetFor(HARD));
+  });
+
+  it('порог строгий: утечка ровно 600 ‰ волну не портит', async () => {
+    const h = harness(base, { difficulty: HARD });
+    for (const leak of [GOOD_LEAK, 600, 600, 600]) await playLeaky(h, leak);
+
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 0, steppedAfterWave: 0 });
+  });
+
+  it('переход чистый: утечка приходит в событии, а состояние правила считает таблица переходов', () => {
+    const h = harness(base, { difficulty: HARD });
+    const tuning = h.index.tuning;
+    const arsenal = { unlocked: PROTO_TOWER_IDS, placed: [] };
+    // Забег, уже стоящий в фазе строительства 3-й волны с одной плохой волной за спиной.
+    const third: RunModel = { ...h.machine.model, wave: 3, stepDown: { badWaves: 1, steppedAfterWave: 0 } };
+    const inWave = transition(third, { type: 'ready', arsenal }, tuning);
+    const done = transition(
+      inWave,
+      { type: 'waveEnded', coreDamage: SMALL_CORE_DAMAGE, leakPermille: BAD_LEAK },
+      tuning,
+    );
+
+    expect(done.state).toBe('report');
+    expect(done.stepDown).toEqual({ badWaves: 2, steppedAfterWave: 3 });
+    expect(third.stepDown, 'прежняя модель не правится на месте').toEqual({ badWaves: 1, steppedAfterWave: 0 });
+
+    // Гибель ядра забег обрывает, и правилу считать нечего: состояние остаётся прежним.
+    const lethal = transition(inWave, { type: 'coreDown', coreDamage: tuning.run.coreHp }, tuning);
+    expect(lethal.state).toBe('defeat');
+    expect(lethal.stepDown).toEqual({ badWaves: 1, steppedAfterWave: 0 });
+  });
+
+  it('забег открывается без серии и без ступени', () => {
+    const h = harness(base, { difficulty: HARD });
+    expect(h.machine.model.stepDown).toEqual({ badWaves: 0, steppedAfterWave: 0 });
+    expect(h.store.get().run?.stepDown).toEqual({ badWaves: 0, steppedAfterWave: 0 });
   });
 });
 

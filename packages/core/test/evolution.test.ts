@@ -27,8 +27,8 @@
  *   задержки считаются уже ПО НАЗНАЧЕННЫМ входам и по группам своего входа. Оба свойства требуют
  *   собственных проверок: розыгрыши записаны наперёд (`scriptedRng`), иначе перестановка двух
  *   вызовов в сценарии оценки не видна, а делитель интервала при штатных 600 тиках прячется под
- *   клампом — 30 тиков выходит и на группах входа, и на группах всей волны, — поэтому он
- *   проверяется укороченной ручкой `spawnInterval.total`;
+ *   клампом — потолок интервала (30 тиков до D332, 100 после) выходит и на группах входа, и на
+ *   группах всей волны, — поэтому он проверяется укороченной ручкой `spawnInterval.total`;
  * - **D208 — инвариант `runs = геномы × сиды`.** Проверяется отказом, а не комментарием;
  * - **грабля D91** — штраф не вычитается второй раз: `value` уже с ним, `penalty` только дублирует;
  * - **грабля §8.6** — поток `rng.compose` в оценке не участвует: входы берутся из сида прогона,
@@ -55,7 +55,8 @@ import type { ContentIndex, DifficultyId, Tuning } from '../src/content/index';
 import { DIFFICULTY_IDS } from '../src/content/index';
 import { biomass, biomassDiff } from '../src/compose/biomass';
 import { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from '../src/compose/compose';
-import { emptyDiversity } from '../src/evolve/diversity';
+import type { DiversityState } from '../src/evolve/diversity';
+import { advanceDiversity, emptyDiversity, entropyPermille, smallestNiche } from '../src/evolve/diversity';
 import type { EvalBudget } from '../src/evolve/evaluate';
 import {
   evalBiomass,
@@ -126,8 +127,16 @@ import { TEST_BIOME, testBiome, testContent, testLayout } from './fixtures/wave'
 
 /** Сид забега тестов: любое целое, лишь бы одно на весь файл — от него считаются оценочные сиды. */
 const MASTER_SEED = 20260910;
-/** Амплитуда мутаций «Вспышки» в промилле (§24.3, D213) — третий вход ограничений по D223. */
-const OUTBREAK_AMPLITUDE = 250;
+/**
+ * Амплитуда мутаций «Вспышки» в промилле — третий вход ограничений по D223.
+ *
+ * Читается из ручек, а не пишется числом: в игре ограничения нормализации строит `generationLimits`
+ * из того же бюджета (`amplitudePermille: budget.amplitudePermille`), и фикстура, где предел шага
+ * флаговых генов считается по одному числу, а оператор мутации — по другому, давала бы популяцию,
+ * которой игра не производит. Строки C9 пересчитывает калибровка (D334, T-0.8.7), и тесты не должны
+ * цепляться за текущее значение.
+ */
+const OUTBREAK_AMPLITUDE = testContent.tuning.difficulty.outbreak.mutationAmplitudePermille;
 
 /** Карт на поколение ровно три — контракт C6 и вход `composeWave` (§8.14, D227). */
 const CARDS_PER_GENERATION = 3;
@@ -149,7 +158,7 @@ const T_NORM = 1200;
 
 /**
  * Замороженные гены прототипа: всё, что не открыто фазой контента, плюс запертое биомом (§7.7).
- * Собирается из данных, а не списком индексов: `resolveBudget` (T-0.8.1) соберёт ровно это.
+ * Собирается из данных, а не списком индексов: `runBudget` (`run/inputs.ts`) собирает ровно это.
  */
 function protoLockedGenes(): Uint8Array {
   const locked = new Uint8Array(GENE_COUNT);
@@ -323,6 +332,7 @@ function fakeResult(coreDamage: number, total: Partial<GroupTelemetry>, layout: 
     hash: '0000000000000000',
     ticks: 0,
     leakedBiomass: 0,
+    killedBiomass: 0,
     spawnedBiomass: 0,
     coreDamage,
     killed: 0,
@@ -638,10 +648,10 @@ describe('T-0.3.4 · приспособленность и оценка попу
 
     expect(spec.groups.map((g) => g.spawnIndex)).toEqual([entranceA, entranceB, entranceA]);
     // Задержки считаются по группам СВОЕГО входа (D217): на северном их две —
-    // `clamp(trunc(600 / 2), 10, 30)` = 30 тиков, на южном группа одна и стоит на нуле.
-    // Сценарий без `assignDelays` дал бы здесь три нуля, а порядок «сперва задержки, потом входы» —
-    // 0, 30, 60: до розыгрыша все три группы числились бы на одном входе.
-    expect(spec.groups.map((g) => g.delayTicks)).toEqual([0, 0, 30]);
+    // `clamp(trunc(600 / 2), 10, 100)` = 100 тиков (потолок D332), на южном группа одна и стоит на
+    // нуле. Сценарий без `assignDelays` дал бы здесь три нуля, а порядок «сперва задержки, потом
+    // входы» — 0, 100, 200: до розыгрыша все три группы числились бы на одном входе.
+    expect(spec.groups.map((g) => g.delayTicks)).toEqual([0, 0, 100]);
   });
 
   it('вход группы разыгрывается по path_preference из потока прогона (§8.6, D207)', () => {
@@ -776,9 +786,9 @@ describe('T-0.3.4 · приспособленность и оценка попу
     ];
     assignDelays(groups, testBiome, testContent.tuning);
 
-    // clamp(trunc(600 / 2), 10, 30) = 30 на северном входе и clamp(600, …) = 30 на южном:
-    // порядок внутри входа — порядок массива, а не общий счётчик групп.
-    expect(groups.map((g) => g.delayTicks)).toEqual([0, 0, 30]);
+    // clamp(trunc(600 / 2), 10, 100) = 100 на северном входе и clamp(600, …) = 100 на южном (потолок
+    // D332): порядок внутри входа — порядок массива, а не общий счётчик групп.
+    expect(groups.map((g) => g.delayTicks)).toEqual([0, 0, 100]);
   });
 
   it('назначение входов тратит ровно один розыгрыш на группу (D79)', () => {
@@ -822,10 +832,11 @@ describe('T-0.3.4 · приспособленность и оценка попу
     const genome = wildTypeGenome(testContent);
     const entranceA = entranceWithRouteTag(testBiome, 1);
     const entranceB = entranceWithRouteTag(testBiome, 2);
-    // Штатные 600 тиков делитель прячут: при любом числе групп до двадцати `clamp` упирается в
-    // потолок 30, и «группы входа» против «групп волны» дают одно и то же число (D217, пример
-    // решения). Ручка, укороченная до 60, выводит делитель из-под клампа — и только так правило
-    // «для каждого входа отдельно» вообще становится наблюдаемым.
+    // Штатные 600 тиков делитель прячут: при любом числе групп до шести `clamp` упирается в потолок
+    // 100 (D332; до него — до двадцати групп и потолок 30), и «группы входа» против «групп волны»
+    // дают одно и то же число (D217, пример решения). Ручка, укороченная до 60, выводит делитель
+    // из-под клампа — и только так правило «для каждого входа отдельно» вообще становится
+    // наблюдаемым.
     const shortWave = contentWithTuning((t) => {
       t.evolution.spawnInterval = { min: 10, max: 30, total: 60 };
     });
@@ -1262,6 +1273,9 @@ function countingRng(inner: Rng): { rng: Rng; counts: { int: number; permille: n
  * `evolution.kmeansIterations`, число ниш «Вспышки» — `difficulty.outbreak.niches`.
  */
 describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, стабильные id', () => {
+  /** Сколько поколений потока перебирает тест числа итераций Ллойда, прежде чем объявить фикстуру негодной. */
+  const KMEANS_PROBE_STREAMS = 32;
+
   /** Бюджет мутаций с явно заданным числом ниш: k — ручка сложности (D201), а не число теста. */
   function nicheBudget(k: number): MutationBudget {
     return { ...testBudget(), nicheCount: k };
@@ -1849,23 +1863,40 @@ describe('T-0.3.5 · ниши: признаки фенотипа, k-means++, с�
   it('число итераций Ллойда берётся из ручки evolution.kmeansIterations, а не из литерала (§8.9, §18.5)', () => {
     const budget = nicheBudget(4);
     const features = populationFeatures(testContent, testPopulation());
+    const iterations = testContent.tuning.evolution.kmeansIterations;
+    const oneIteration = contentWithTuning((t) => {
+      t.evolution.kmeansIterations = 1;
+    });
+
+    // «Одна итерация сходится не туда, куда восемь» — свойство пары (популяция, зерно k-means++), а
+    // не кода: на части пар Ллойд сходится за первый шаг, и тогда сдвиг ручки разметку не двигает
+    // вовсе, а проверка «ручка читается» становилась бы тавтологией. Популяцию двигает калибровка
+    // (амплитуда мутаций, темп выпуска), поэтому поколение потока подбирается: берётся первое
+    // из пробных, на котором разметки при одной и при восьми итерациях расходятся. Нет такого —
+    // сломана фикстура, и тест говорит об этом, а не проходит молча.
+    const differs = (generation: number): boolean =>
+      Array.from(kmeans(features, budget.nicheCount, 1, evoRng(generation)).assign).join() !==
+      Array.from(kmeans(features, budget.nicheCount, iterations, evoRng(generation)).assign).join();
+    let generation = GENERATION;
+    while (generation < GENERATION + KMEANS_PROBE_STREAMS && !differs(generation)) generation++;
+    expect(generation, 'среди пробных потоков нет такого, где одна и восемь итераций расходятся').toBeLessThan(
+      GENERATION + KMEANS_PROBE_STREAMS,
+    );
 
     const tuned = testPopulation();
-    assignNiches(testContent, tuned, null, budget, evoRng());
-    const iterations = testContent.tuning.evolution.kmeansIterations;
+    assignNiches(testContent, tuned, null, budget, evoRng(generation));
     expect(Array.from(tuned.niches)).toEqual(
-      Array.from(kmeans(features, budget.nicheCount, iterations, evoRng()).assign),
+      Array.from(kmeans(features, budget.nicheCount, iterations, evoRng(generation)).assign),
     );
 
     // Сдвиг ручки двигает разметку: ручка действительно читается, а не подменена литералом. На
     // первом поколении `matchNiches` раздаёт id по порядку кластеров, поэтому `niches` — это и
     // есть `assign`, и сравнивать можно напрямую.
-    const oneIteration = contentWithTuning((t) => {
-      t.evolution.kmeansIterations = 1;
-    });
     const single = testPopulation();
-    assignNiches(oneIteration, single, null, budget, evoRng());
-    expect(Array.from(single.niches)).toEqual(Array.from(kmeans(features, budget.nicheCount, 1, evoRng()).assign));
+    assignNiches(oneIteration, single, null, budget, evoRng(generation));
+    expect(Array.from(single.niches)).toEqual(
+      Array.from(kmeans(features, budget.nicheCount, 1, evoRng(generation)).assign),
+    );
     // …и одна итерация сходится не туда, куда восемь, — то есть закреплён и сам счётчик цикла.
     expect(Array.from(single.niches)).not.toEqual(Array.from(tuned.niches));
   });
@@ -2434,9 +2465,9 @@ describe('T-0.3.6 · отбор μ+λ, шаг поколения, общий к�
       amplitudePermille: testBudget().amplitudePermille,
     });
 
-    // ⚠ Потолок адаптации на пути мутации сегодня мёртв: правило 8 стоит в порядке ПОЛНОЙ
-    // нормализации, а в `normalizeMutation` его подключает T-0.8.2 (день 8). Поэтому `ceilingPermille`
-    // держится этой проверкой, а не поведением `evolve`: поведением его станет видно только на дне 8.
+    // Потолок адаптации виден и поведением `evolve` (T-0.8.2 подключил правило 8 к `normalizeMutation`):
+    // линия из 1 000 поколений на потолке следующей волны вышла бы за потолок завершённой —
+    // `ceiling.test.ts`. Здесь он держится по имени, рядом с пределом стоимости.
     expect(generationLimits(tuning, COSTLY_WAVE, testBudget()).ceilingPermille).not.toBe(ceiling(tuning, target));
   });
 
@@ -3315,11 +3346,11 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
 
   it('волна 1 пользуется общим назначением задержек, без своего расписания (D217, D98)', () => {
     // Все шесть групп идут в один вход (`permille` = 0 при `path_preference` = 0 даёт вход A), и
-    // интервал считается по группам ЭТОГО входа: `clamp(trunc(600 / 6), 10, 30)` = 30.
+    // интервал считается по группам ЭТОГО входа: `clamp(trunc(600 / 6), 10, 100)` = 100 (потолок D332).
     const spec = wildTypeWave(testContent, testBiome, WAVE_1_BUDGET, fixedRng(0));
     const entranceA = entranceWithRouteTag(testBiome, 1);
     for (const group of spec.groups) expect(group.spawnIndex).toBe(entranceA);
-    expect(spec.groups.map((group) => group.delayTicks)).toEqual([0, 30, 60, 90, 120, 150]);
+    expect(spec.groups.map((group) => group.delayTicks)).toEqual([0, 100, 200, 300, 400, 500]);
   });
 
   it('состав волны тратит один int() на выборку и один permille() на группу (D79)', () => {
@@ -3350,12 +3381,12 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
     expect(biomass(tuning, 2)).toBe(WAVE_2_BUDGET);
     expect(biomass(tuning, 20)).toBe(1400);
 
-    // §12.3: 850 / 1000 / 1200 ‰ и округление вниз (§11.4).
+    // §12.3: 850 / 1000 / 1100 ‰ (множитель «Пандемии» — D334, было 1200) и округление вниз (§11.4).
     expect(biomassDiff(tuning, 2, 'carrier')).toBe(134);
     expect(biomassDiff(tuning, 2, 'outbreak')).toBe(WAVE_2_BUDGET);
-    expect(biomassDiff(tuning, 2, 'pandemic')).toBe(189);
+    expect(biomassDiff(tuning, 2, 'pandemic')).toBe(173);
     expect(biomassDiff(tuning, 20, 'carrier')).toBe(1190);
-    expect(biomassDiff(tuning, 20, 'pandemic')).toBe(1680);
+    expect(biomassDiff(tuning, 20, 'pandemic')).toBe(1540);
   });
 
   it('чемпион в фазе 0 не выпускается даже на босс-волне (D149)', () => {
@@ -3697,16 +3728,16 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
   it('входы назначаются ДО задержек, и интервал считается по назначенным входам (D207, D217)', () => {
     // Розыгрыши входов записаны наперёд и чередуются, значит группы ложатся на входы по очереди.
     // Интервал считается ДЛЯ КАЖДОГО ВХОДА отдельно (D217), поэтому лестница задержек идёт парами
-    // 0 / 0 / 30 / 30 / …; посчитай задержки ДО назначения входов — и все группы окажутся на входе 0
-    // одним списком 0 / 30 / 60 / 90 / …, то есть волна растянется вдвое.
+    // 0 / 0 / 100 / 100 / … (потолок D332); посчитай задержки ДО назначения входов — и все группы
+    // окажутся на входе 0 одним списком 0 / 100 / 200 / 300 / …, то есть волна растянется вдвое.
     const entranceA = entranceWithRouteTag(testBiome, 1);
     const entranceB = entranceWithRouteTag(testBiome, 2);
     const alternating = [0, 999, 0, 999, 0, 999, 0, 999];
 
     const wild = wildTypeWave(testContent, testBiome, WAVE_1_BUDGET, entranceRng(alternating.slice(0, 6)));
     expect(entrances(wild)).toEqual([entranceA, entranceB, entranceA, entranceB, entranceA, entranceB]);
-    // Три группы на входе: `clamp(trunc(600 / 3), 10, 30)` = 30, и счётчик задержки свой у каждого.
-    expect(delays(wild)).toEqual([0, 0, 30, 30, 60, 60]);
+    // Три группы на входе: `clamp(trunc(600 / 3), 10, 100)` = 100, и счётчик задержки свой у каждого.
+    expect(delays(wild)).toEqual([0, 0, 100, 100, 200, 200]);
 
     const spec = composeWave(
       testContent,
@@ -3730,7 +3761,7 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
       entranceA,
       entranceB,
     ]);
-    expect(delays(spec)).toEqual([0, 0, 30, 30, 60, 60, 90, 90]);
+    expect(delays(spec)).toEqual([0, 0, 100, 100, 200, 200, 300, 300]);
   });
 
   it('у биома с одним входом розыгрыш входа не тратится (D79, C5 строка 6)', () => {
@@ -3742,8 +3773,8 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
     const wildCounter = countingRng(composeRng(1));
     const wild = wildTypeWave(testContent, single, WAVE_1_BUDGET, wildCounter.rng);
     expect(entrances(wild)).toEqual([0, 0, 0, 0, 0, 0]);
-    // Шесть групп одного входа: `clamp(trunc(600 / 6), 10, 30)` = 30.
-    expect(delays(wild)).toEqual([0, 30, 60, 90, 120, 150]);
+    // Шесть групп одного входа: `clamp(trunc(600 / 6), 10, 100)` = 100.
+    expect(delays(wild)).toEqual([0, 100, 200, 300, 400, 500]);
     expect(wildCounter.counts).toEqual({ int: 0, permille: 0, chance: 0 });
 
     const composeCounter = countingRng(composeRng(2));
@@ -3894,13 +3925,13 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
   it('конвейер доводит множитель сложности до бюджета волны (D213, §11.4)', () => {
     // `difficulty` в `stepGeneration` нужен ровно одному месту — шестому шагу, где базовый бюджет
     // волны умножается на множитель сложности. Все прочие тесты конвейера идут на «Вспышке», у
-    // которой множитель ровно 1000 ‰, то есть неотличим от его отсутствия. На «Пандемии» (1200 ‰)
-    // разница видна: 158 против 189.
+    // которой множитель ровно 1000 ‰, то есть неотличим от его отсутствия. На «Пандемии» (1100 ‰,
+    // D334) разница видна: 158 против 173.
     const tuning = testContent.tuning;
     const difficulty: DifficultyId = 'pandemic';
     const mutation = budgetFromTuning(tuning, difficulty, protoLockedGenes());
     expect(biomass(tuning, TARGET_WAVE)).toBe(WAVE_2_BUDGET);
-    expect(biomassDiff(tuning, TARGET_WAVE, difficulty)).toBe(189);
+    expect(biomassDiff(tuning, TARGET_WAVE, difficulty)).toBe(173);
 
     const pop = testPopulation();
     const result = stepGeneration(
@@ -3939,6 +3970,152 @@ describe('T-0.3.7 · бюджет биомассы и состав волны', 
  * одна волна дикого типа на эталонной расстановке, чтобы сверить единицу утечки с той, которую
  * ядро пишет в журнал событий.
  */
+describe('T-0.8.3 · шаг поколения несёт память мягкого давления (§8.10)', () => {
+  /** Поколение целиком на настоящем конвейере; `pop.niches` размечает сам шаг, на месте. */
+  function step(content: ContentIndex, diversity: DiversityState, evoSeed: number = MASTER_SEED) {
+    const pop = testPopulation();
+    const result = stepGeneration(
+      content,
+      testLayout(),
+      testArsenal(),
+      pop,
+      null,
+      COMPLETED_WAVE,
+      testBudget(),
+      'outbreak',
+      testEvalBudget(pop, 1, TARGET_WAVE),
+      stream(evoSeed, 'evo', GENERATION),
+      MASTER_SEED,
+      GENERATION,
+      diversity,
+    );
+    return { pop, result };
+  }
+
+  /** Сколько генов мутировало у потомка слота (журнал §8.3). */
+  function mutatedCount(pop: Population, slot: number): number {
+    const stride = pop.mutatedGenes.length / pop.size;
+    let count = 0;
+    for (let k = 0; k < stride; k++) if (pop.mutatedGenes[slot * stride + k] >= 0) count++;
+    return count;
+  }
+
+  it('память продвигается по H ниш ЭТОЙ популяции и уезжает в результат новым объектом', () => {
+    const before: DiversityState = { ...emptyDiversity(), belowThresholdGenerations: 1 };
+    const { pop, result } = step(testContent, before);
+    const k = testBudget().nicheCount;
+    // Ниши размечены шагом на месте, поэтому H считается по ним же — тем, что видит раннер ботов.
+    const h = entropyPermille(pop.niches, k);
+    expect(result.diversity).toEqual(advanceDiversity(before, h, k, testContent.tuning));
+    expect(result.diversity).not.toBe(before);
+    expect(before.belowThresholdGenerations, 'аргумент не правится на месте').toBe(1);
+
+    // Порог в 200 ‰ популяция заведомо перешагивает: счёт обязан оборваться, а меры — остаться выключенными.
+    // Без этого случая шаг, считающий H по пустой разметке (нулевая энтропия — всегда «ниже порога»),
+    // совпал бы с настоящим там, где настоящая H тоже низка.
+    const calm = contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 100;
+    });
+    const calmed = step(calm, before);
+    expect(calmed.result.diversity.belowThresholdGenerations).toBe(0);
+    expect(calmed.result.diversity.softPressure).toBe(false);
+  });
+
+  it('включённые шагом меры доходят до evolve того же поколения: потомки малой ниши получают лишний ген', () => {
+    // Порог 1000 ‰ от log2 k и серия в одно поколение включают меры на ПЕРВОМ же поколении при любой
+    // неидеальной разметке ниш, поэтому на входе их ещё нет, а в `evolve` они обязаны прийти из шага.
+    const eager = contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 1000;
+      t.evolution.entropyGenerations = 1;
+    });
+    const k = testBudget().nicheCount;
+    const genes = testBudget().genes;
+    let extra = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { pop, result } = step(eager, emptyDiversity(), seed);
+      expect(result.diversity.softPressure, `сид ${seed}: меры включены шагом`).toBe(true);
+      const small = smallestNiche(pop.niches, k);
+      for (let slot = 16; slot < 64; slot++) {
+        const parent = result.population.parentIndex[slot];
+        const inSmall = pop.niches[result.elite[parent]] === small;
+        const count = mutatedCount(result.population, slot);
+        if (inSmall) {
+          expect(count).toBeLessThanOrEqual(genes + 1);
+          if (count === genes + 1) extra++;
+        } else {
+          expect(count, `сид ${seed}, слот ${slot}: родитель вне малой ниши`).toBeLessThanOrEqual(genes);
+        }
+      }
+    }
+    // Без мер больше `genes` генов не мутирует никто: если лишний ген встретился, его принёс шаг.
+    expect(extra).toBeGreaterThan(0);
+  });
+
+  it('при ручках по умолчанию первое поколение мер не включает: серия в два поколения', () => {
+    const { result } = step(testContent, emptyDiversity());
+    expect(result.diversity.softPressure).toBe(false);
+  });
+
+  /** Контент, в котором меры включаются на первом же поколении: порог 1000 ‰ от log2 k и серия в одно поколение. */
+  function eager(): ContentIndex {
+    return contentWithTuning((t) => {
+      t.evolution.entropyThresholdRel = 1000;
+      t.evolution.entropyGenerations = 1;
+    });
+  }
+
+  const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  it('карты строятся только для пережившей замещение части элиты: иммигрант на месте карты был бы чужим геномом (D210, D336)', () => {
+    const immigrants = testContent.tuning.evolution.immigrants;
+    const survivors = testPopulation().eliteCount - immigrants;
+    let plainReachesTail = 0;
+    for (const seed of SEEDS) {
+      // Без мер карты свободно берут любое место элиты, в том числе хвостовое, — это и есть опасность.
+      const plain = step(testContent, emptyDiversity(), seed).result;
+      if (plain.cards.some((card) => card.eliteIndex >= survivors)) plainReachesTail++;
+
+      const { result } = step(eager(), emptyDiversity(), seed);
+      expect(result.diversity.softPressure, `сид ${seed}: меры включены шагом`).toBe(true);
+      expect(result.cards, `сид ${seed}`).toHaveLength(3);
+      for (const card of result.cards) {
+        expect(card.eliteIndex, `сид ${seed}, карта ${card.id}`).toBeLessThan(survivors);
+        // Слот карты оценён: в нём сидит переживший, а не иммигрант с оценкой «не оценён».
+        expect(result.fitness[card.eliteIndex].value, `сид ${seed}, карта ${card.id}`).toBeGreaterThanOrEqual(0);
+      }
+    }
+    // Не вакуум: на этих сидах без мер хвостовые места элиты в картах бывают.
+    expect(plainReachesTail).toBeGreaterThan(0);
+  });
+
+  it('результат шага по-прежнему несёт полную элиту, а слоты пережившей части — её геномы по порядку', () => {
+    const immigrants = testContent.tuning.evolution.immigrants;
+    for (const seed of SEEDS.slice(0, 4)) {
+      const { pop, result } = step(eager(), emptyDiversity(), seed);
+      expect(result.elite, `сид ${seed}`).toHaveLength(pop.eliteCount);
+      const survivors = pop.eliteCount - immigrants;
+      for (let rank = 0; rank < survivors; rank++) {
+        expect(Array.from(genomeAt(result.population, rank)), `сид ${seed}, ранг ${rank}`).toEqual(
+          Array.from(genomeAt(pop, result.elite[rank])),
+        );
+      }
+      for (let rank = survivors; rank < pop.eliteCount; rank++) {
+        expect(result.fitness[rank].value, `сид ${seed}, слот ${rank}`).toBe(UNEVALUATED);
+        expect(result.population.parentIndex[rank], `сид ${seed}, слот ${rank}`).toBe(-1);
+      }
+    }
+  });
+
+  it('при выключенных мерах карты вольны брать любые места элиты, и замещения нет', () => {
+    for (const seed of SEEDS) {
+      const { pop, result } = step(testContent, emptyDiversity(), seed);
+      for (let rank = 0; rank < pop.eliteCount; rank++) {
+        expect(result.fitness[rank].value, `сид ${seed}, слот ${rank}`).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+});
+
 describe('T-0.3.9 · оснастка свойства эволюции', () => {
   it('T-0.3.9 · утечка линии измеряется в промилле §18.2 — той же величиной, что ядро пишет в WAVE_END', () => {
     // Волна с НЕНУЛЕВОЙ утечкой обязательна: при нулевой утечке любой делитель даёт ноль, и

@@ -55,13 +55,13 @@ import type { RenderApp } from '../src/render/app';
 import { CELL_PX } from '../src/render/app';
 import type { RunModel } from '../src/state/run';
 import type { BootstrapWiring } from '../src/main';
-import { availableField, bootstrap, fetchContent, pickBiome, resolveSeed, watchCoreErrors } from '../src/main';
+import { bootstrap, fetchContent, pickBiome, resolveFlags, resolveSeed, watchCoreErrors } from '../src/main';
+import { computeLayout } from '../src/ui/layout';
 
 import { createFakeClient } from './fake-client';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const gameRoot = join(here, '..');
-const stylesheet = readFileSync(join(gameRoot, 'src', 'ui', 'layout.css'), 'utf8');
 const markup = readFileSync(join(gameRoot, 'index.html'), 'utf8');
 const contentData = join(gameRoot, '..', '..', 'packages', 'content', 'data');
 
@@ -103,18 +103,6 @@ function drivenTicker(): { app: RenderApp['app']; frame(deltaMS: number): void }
 const ru = ruJson as Record<string, string>;
 
 /**
- * Ширина колонки панели — умолчание `--panel-w` из `layout.css`, а не литерал рядом с проверкой.
- *
- * Без этого чтения тест доступной области зелен при любой ширине панели в CSS: число 480 §14.7 живёт
- * в двух местах, и расходятся они молча.
- */
-function panelWidthFromCss(): number {
-  const match = /--panel-w,\s*(\d+)px\)/.exec(stylesheet);
-  expect(match, 'в layout.css нет умолчания --panel-w').not.toBeNull();
-  return Number(match?.[1]);
-}
-
-/**
  * Биом-заглушка: `pickBiome` смотрит только на ключи записи, остальные поля `BiomeData` ему не нужны.
  *
  * @param id id биома
@@ -141,21 +129,6 @@ function element(selector: string): HTMLElement {
  */
 function hudText(name: string): string {
   return element(`#hud [data-hud="${name}"]`).textContent ?? '';
-}
-
-/**
- * Проставить элементу размеры раскладки: в jsdom нет вёрстки, и `clientWidth`/`clientHeight` у него
- * нули у всех элементов сразу.
- *
- * Ширина и высота задаются РАЗНЫМИ числами намеренно: одинаковые прячут чтение не того свойства.
- *
- * @param el элемент раскладки
- * @param width ширина в CSS-пикселях
- * @param height высота в CSS-пикселях
- */
-function sizeOf(el: HTMLElement, width: number, height: number): void {
-  Object.defineProperty(el, 'clientWidth', { value: width, configurable: true });
-  Object.defineProperty(el, 'clientHeight', { value: height, configurable: true });
 }
 
 /**
@@ -227,17 +200,6 @@ function stubContentFetch(): void {
 }
 
 describe('точка входа', () => {
-  it('доступная область поля — окно за вычетом колонки панели', () => {
-    const panelW = panelWidthFromCss();
-    // §14.7, строка «≥ 1280»: панель 480 px справа — ровно то умолчание, которое стоит в `layout.css`.
-    expect(panelW).toBe(480);
-
-    // Полю остаётся 800 — та ширина, на которой §14.3 даёт масштаб 1,0 для поля 24×16.
-    expect(availableField(1280, 720, panelW)).toEqual({ width: 800, height: 720 });
-    // Та же таблица, строка «1024–1279»: панель 360 px.
-    expect(availableField(1024, 640, 360)).toEqual({ width: 664, height: 640 });
-  });
-
   it('биом забега выбран по алфавиту id, а не по порядку ключей в JSON', () => {
     // Ключи заданы в обратном алфавитном порядке: без сортировки (и при взятии последнего ключа
     // вместо первого) выбор даёт `mucosa`. На единственном биоме фазы 0 обе ошибки немы.
@@ -309,17 +271,14 @@ describe('точка входа', () => {
     expect(unhandled).toEqual([]);
   });
 
-  it('bootstrap отдаёт полю канвас разметки, биом контента и первую колонку grid', async () => {
+  it('bootstrap отдаёт полю канвас разметки, биом контента и прямоугольник раскладки окна (D288)', async () => {
     // Разметка настоящая, из `index.html`: свой DOM рядом с проверкой означал бы, что тест проверяет
     // сам себя, а `bootstrap` ищет элементы селекторами именно этого файла.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    // §14.7, строка «≥ 1280»: окно 1280×720 при панели 480 px. Высота панели равна высоте окна —
-    // и на ней видно чтение `clientHeight` вместо `clientWidth`: полю достаётся 560 вместо 800.
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
+    // Раскладка D288 считается от окна, а не от колонок grid: поле и панель — одна группа по центру.
     stubContentFetch();
 
-    const resizes: number[][] = [];
+    const resizes: unknown[] = [];
     let seenCanvas: HTMLCanvasElement | undefined;
     let seenBiome: BiomeData | undefined;
     // Слой поля настоящий: `Container` живёт без рендерера, и на нём видно, что статика T-0.5.2
@@ -337,10 +296,10 @@ describe('точка входа', () => {
           return Promise.resolve({
             app: tickerStub(),
             field,
-            resize: (availW: number, availH: number): void => {
-              resizes.push([availW, availH]);
+            resize: (at: unknown): void => {
+              resizes.push(at);
             },
-          } as RenderApp);
+          } as unknown as RenderApp);
         },
       });
     });
@@ -358,15 +317,45 @@ describe('точка входа', () => {
       'первый ребёнок слоя `field` — графика плиток: по заливке на каждую клетку биома',
     ).toHaveLength((seenBiome?.width ?? 0) * (seenBiome?.height ?? 0));
     expect([tiles.position.x, tiles.position.y], 'плитки лежат в начале координат поля').toEqual([0, 0]);
-    // Поле уложено сразу при загрузке, а не только по первому изменению окна.
-    expect(resizes).toEqual([[800, 720]]);
-
-    // …и пересчитывается дальше: без подписки канвас остаётся в старом масштабе навсегда.
-    window.dispatchEvent(new Event('resize'));
-    expect(resizes).toEqual([
-      [800, 720],
-      [800, 720],
+    // Поле уложено сразу при загрузке — канвас во всё окно, сцена в прямоугольник поля раскладки.
+    const L = computeLayout(window.innerWidth, window.innerHeight, 24, 16);
+    const placed = { W: L.W, H: L.H, x: L.field.x, y: L.field.y, s: L.field.s };
+    expect(resizes).toEqual([placed]);
+    // Панель стоит рядом с полем, там, где её поставила раскладка. Окно jsdom — 1024×768: масштаб
+    // интерфейса 1 (D303), размер в пикселях раскладки совпадает с экранным.
+    expect(L.ui).toBe(1);
+    const panel = element('#panel');
+    expect([panel.style.left, panel.style.top, panel.style.width, panel.style.height, panel.style.transform]).toEqual([
+      `${L.panel.x}px`,
+      `${L.panel.y}px`,
+      `${L.panel.w}px`,
+      `${L.panel.h}px`,
+      'scale(1)',
     ]);
+    const note = element('#toast [data-hud="window-small"]');
+    expect(note.hidden, 'окно от минимума — без предупреждения').toBe(true);
+
+    // …и пересчитывается дальше: без подписки канвас остаётся в старом масштабе навсегда. `act` —
+    // потому что новая раскладка уходит в стор, и HUD с панелью перерисовываются.
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(resizes).toEqual([placed, placed]);
+
+    // Окно меньше 960×540 (D302): полоса предупреждения видна, интерфейс и поле — в 0,75. Высоту
+    // полосы jsdom не меряет (ноль), поэтому раскладка — та же, что без неё.
+    vi.stubGlobal('innerWidth', 800);
+    vi.stubGlobal('innerHeight', 500);
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    const S = computeLayout(800, 500, 24, 16);
+    expect(S.ui).toBe(0.75);
+    expect(resizes.at(-1)).toEqual({ W: 800, H: 500, x: S.field.x, y: S.field.y, s: S.field.s });
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe(ru['ui.window.small']);
+    expect([panel.style.width, panel.style.transform]).toEqual([`${S.panel.w / 0.75}px`, 'scale(0.75)']);
+    expect([element('#app').style.minWidth, element('#app').style.minHeight]).toEqual(['800px', '500px']);
 
     vi.unstubAllGlobals();
   });
@@ -379,8 +368,6 @@ describe('точка входа', () => {
     // плюрализованный ключ T-0.6.5 роняет `t()` — `Intl.PluralRules('en')` спросит суффикс `_other`,
     // которого в RU-словаре не будет никогда.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const field = new Container();
@@ -390,15 +377,15 @@ describe('точка входа', () => {
           Promise.resolve({
             app: tickerStub(),
             field,
-            resize: (_availW: number, _availH: number): void => {},
-          } as RenderApp),
+            resize: (): void => {},
+          } as unknown as RenderApp),
       });
     });
 
     // Половина первая — СЛОВАРЬ: строка смонтированной панели пришла из `ru.json`, а не осталась
     // ключом и не приехала английской. Ожидание берётся из самого файла, иначе проверка разойдётся
     // с ним молча.
-    expect(element('#panel').textContent, 'заголовок магазина §14.2 по-русски').toContain(ru['ui.panel.shop']);
+    expect(element('#panel').textContent, 'подсказка нижней зоны §14.2 по-русски').toContain(ru['ui.detail.hint']);
 
     // Половина вторая — сам ЯЗЫК, и в разметке панели его не видно: цены прототипов трёхзначные, а
     // до тысячи записи RU и EN совпадают. Спрашивается он тем же `t()`, которым панель и набрана:
@@ -421,8 +408,6 @@ describe('точка входа', () => {
     // (D9, D253), — и в игре такой дефект молча берёт за тучную клетку цену макрофага. Вторая
     // постройка закрывает заодно и накопительность остатка: списания обязаны складываться.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const content = diskContent();
@@ -438,8 +423,8 @@ describe('точка входа', () => {
           Promise.resolve({
             app: tickerStub(),
             field,
-            resize: (_availW: number, _availH: number): void => {},
-          } as RenderApp),
+            resize: (): void => {},
+          } as unknown as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -549,8 +534,6 @@ describe('точка входа', () => {
     // действие или выбор башни в магазине, а §14.2 даёт ему полторы секунды. День 6 положил над
     // той же точкой экрана заголовки «МАГАЗИН» и «ПРЕВЬЮ МУТАЦИЙ», и чёрный текст лёг прямо на них.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const content = diskContent();
@@ -609,14 +592,12 @@ describe('точка входа', () => {
     }
   });
 
-  it('вне фазы строительства расстановка заморожена: отказ тостом, остаток цел, магазин заперт', async () => {
+  it('вне фазы строительства расстановка заморожена: отказ тостом, остаток цел, магазин только показывает', async () => {
     // «Готов» замораживает расстановку — столп P-A и контракт T-0.6.4. Без охраны расстановка
     // расходится НАДВОЕ и молча: `startWave` уносит `layout` в Worker копией, поэтому построенная
     // во время волны башня в бой не попадает, а в сообщение `evolve` уезжает ЖИВОЙ `layout` — и
     // эволюция оценивает расстановку, которой бой не видел. Игрок при этом платит.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const content = diskContent();
@@ -656,12 +637,22 @@ describe('точка входа', () => {
       expect(layout.towers, `фаза ${state}: расстановка не тронута`).toHaveLength(towersBefore);
       expect(store.get().atp, `фаза ${state}: остаток цел`).toBe(atpBefore);
 
-      const shop = [...document.querySelectorAll<HTMLButtonElement>('#panel .build-panel__tower')];
-      expect(shop.length, `фаза ${state}: магазин на месте`).toBeGreaterThan(0);
-      expect(
-        shop.every((button) => button.disabled),
-        `фаза ${state}: все кнопки магазина заперты`,
-      ).toBe(true);
+      // Магазин вне строительства открывает сведения башни (D288), но размещения нет: подробности
+      // говорят «Строить можно между волнами», а строка состояния не обещает постройки.
+      const shop = [...document.querySelectorAll<HTMLButtonElement>('#panel .shop__item')];
+      expect(shop.length, `фаза ${state}: магазин на месте`).toBe(4);
+      act(() => {
+        shop[0].click();
+      });
+      expect(element('#panel').textContent, `фаза ${state}: сведения башни без размещения`).toContain(
+        ru['ui.detail.tower_wait'],
+      );
+      expect(element('#hud [data-hud="status"]').textContent, `фаза ${state}: размещения нет`).not.toContain(
+        t('ui.status.placing', { tower_name: 'tower:macrophage' }),
+      );
+      act(() => {
+        shop[0].click();
+      });
     }
 
     // И обратно: в фазе строительства всё работает, иначе охрана заперла бы игру целиком.
@@ -673,6 +664,20 @@ describe('точка входа', () => {
     });
     expect(store.get().refusal, 'в фазе строительства отказа нет').toBeNull();
     expect(layout.towers, 'башня встала').toHaveLength(towersBefore + 1);
+  });
+
+  it('оболочка по умолчанию — «Слои» (D298); `?shell=plain` — без слоёв, `?shell=rigid` — отладка', () => {
+    const flags = (search: string): [boolean, boolean] => {
+      const f = resolveFlags(search, false);
+      return [f.layers, f.rigid];
+    };
+    expect(flags(''), 'без флага — «Слои»').toEqual([true, false]);
+    expect(flags('?shell=layers'), 'прежний флаг слоёв — то же умолчание').toEqual([true, false]);
+    expect(flags('?shell=plain'), 'прежний вид без слоёв — для сравнения').toEqual([false, false]);
+    expect(flags('?shell=rigid'), '«Жёсткость» — поверх слоёв').toEqual([true, true]);
+    // «Меньше движения»: адрес сильнее системной настройки.
+    expect(resolveFlags('?reduced=0', true).reduced).toBe(false);
+    expect(resolveFlags('', true).reduced).toBe(true);
   });
 
   it('сид забега приходит из адреса страницы, а негодная запись заменяется выбранным', () => {
@@ -717,8 +722,6 @@ describe('точка входа', () => {
     // точку входа не знает, поэтому и непоставленный `mountHud`, и подписка, печатающая снимок
     // только в фазе `build`, остаются зелёными на всём наборе.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     // Сид задаётся адресом страницы — тем самым способом, которым его задаёт спек T-0.6.6.
@@ -735,25 +738,25 @@ describe('точка входа', () => {
           Promise.resolve({
             app: tickerStub(),
             field,
-            resize: (_availW: number, _availH: number): void => {},
-          } as RenderApp),
+            resize: (): void => {},
+          } as unknown as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
       });
     });
 
-    // Полосы §14.2 подняты целиком: недостающий узел означает значение, которого игрок не увидит
+    // Полосы D288 подняты целиком: недостающий узел означает значение, которого игрок не увидит
     // никогда, а найти его больше негде — разметку HUD собирает только `mountHud`.
-    for (const name of ['atp', 'wave', 'generation', 'core', 'seed', 'strain', 'next']) {
+    for (const name of ['atp', 'wave', 'generation', 'core', 'seed', 'time', 'status', 'ready']) {
       expect(document.querySelector(`#hud [data-hud="${name}"]`), `в слое #hud нет узла ${name}`).not.toBeNull();
     }
 
     // Снимок забега доехал до полосы: номер волны — первый, число волн — из ручек (§18.5), остаток
     // АТФ — стартовый капитал (D9), сид — тот, что стоял в адресе.
-    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: 1, waves: content.tuning.run.waves }));
-    expect(hudText('core')).toBe(t('ui.hud.core', { hp: content.tuning.run.coreHp }));
-    expect(hudText('atp')).toBe(t('ui.hud.atp', { atp: content.tuning.economy.startAtp }));
+    expect(hudText('wave')).toBe(t('ui.hud.value.wave', { wave: 1, waves: content.tuning.run.waves }));
+    expect(hudText('core')).toBe(t('ui.hud.value.core', { hp: content.tuning.run.coreHp }));
+    expect(hudText('atp')).toBe(t('ui.hud.value.atp', { atp: content.tuning.economy.startAtp }));
     expect(hudText('seed'), 'сид забега — из `?seed=` адреса страницы').toBe(t('ui.hud.seed', { seed: '0A7F19C2' }));
 
     const { store, run, dispatch } = wiring as BootstrapWiring;
@@ -774,26 +777,23 @@ describe('точка входа', () => {
     expect(left, 'покупка изменила остаток — иначе источники по-прежнему неразличимы').not.toBe(
       content.tuning.economy.startAtp,
     );
-    expect(hudText('atp'), 'остаток АТФ на полосе — из стора').toBe(t('ui.hud.atp', { atp: left }));
+    expect(hudText('atp'), 'остаток АТФ на полосе — из стора').toBe(t('ui.hud.value.atp', { atp: left }));
 
-    // Отчёт: строка «⟳ Штамм готовится…» и запертая «Дальше» — то, ради чего карточка и заведена.
-    // Подписка, печатающая только фазу `build`, не покажет их игроку ни разу.
+    // Отчёт: «⟳ Штамм готовится…» — в строке состояния нижней полосы (D288). Подписка, печатающая
+    // только фазу `build`, не покажет её игроку ни разу.
     const report: RunModel = { ...run.model, state: 'report', evolving: true };
     await act(async () => {
       store.set({ run: report });
     });
-    expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
-    // «Дальше» заперта в обеих фазах: действия у неё нет, и живой она не бывает никогда.
-    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
-    // А «Готов» — наоборот: в отчёте заперта, в строительстве живая.
+    expect(hudText('status')).toContain(t('ui.report.strain_pending'));
+    // «Готов» в отчёте заперт, в строительстве живой.
     expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в отчёте «Готов» заперт').toBe(true);
 
     // И обратно в `build`: строка гаснет, «Готов» отпирается.
     await act(async () => {
       store.set({ run: { ...report, state: 'build', evolving: false } });
     });
-    expect(hudText('strain')).toBe('');
-    expect((element('#hud [data-hud="next"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(hudText('status')).not.toContain(t('ui.report.strain_pending'));
     expect((element('#hud [data-hud="ready"]') as HTMLButtonElement).disabled, 'в строительстве «Готов» живой').toBe(
       false,
     );
@@ -810,8 +810,6 @@ describe('точка входа', () => {
     // сторон: кадры фазы `build` в сводку не идут, кадры отчёта идут, после прихода поколения счёт
     // снова стоит.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const ticker = drivenTicker();
@@ -824,8 +822,8 @@ describe('точка входа', () => {
           Promise.resolve({
             app: ticker.app,
             field,
-            resize: (_availW: number, _availH: number): void => {},
-          } as RenderApp),
+            resize: (): void => {},
+          } as unknown as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -884,6 +882,63 @@ describe('точка входа', () => {
     vi.unstubAllGlobals();
   });
 
+  it('постройка в долг не проходит: воронка молча её не принимает, хук отвечает своим кодом (D253)', async () => {
+    // Бюджет проверяла только панель: хук оснастки звал `dispatch` напрямую, и сценарий строил в долг
+    // (АТФ уходил в минус). Теперь бюджет держит сама воронка, а хук отдаёт код, по которому сценарий
+    // видит отказ. Тоста нет: интерфейс такой постройки не предлагает, и строки для неё в §14 нет.
+    document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+    stubContentFetch();
+
+    const content = diskContent();
+    const biome = pickBiome(content.biomes);
+    let wiring: BootstrapWiring | undefined;
+    await act(async () => {
+      await bootstrap({
+        createRender: (): Promise<RenderApp> =>
+          Promise.resolve({
+            app: tickerStub(),
+            field: new Container(),
+            resize: (): void => {},
+          } as unknown as RenderApp),
+        onWired: (w: BootstrapWiring): void => {
+          wiring = w;
+        },
+      });
+    });
+    const { store, dispatch, layout } = wiring as BootstrapWiring;
+    const cells = buildableCells(biome, 4);
+    // 300 АТФ: макрофаг (100) — через хук, как строит сценарий, нейтрофил (120) — воронкой; остаётся 80
+    let verdict: string | null = 'не звали';
+    await act(async () => {
+      verdict = window.__antigen?.run?.build({ type: 'build', tower: 'tower:macrophage', cell: cells[0] }) ?? null;
+    });
+    expect(verdict, 'доступная постройка через хук проходит, как прежде').toBeNull();
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:neutrophil', cell: cells[1] });
+    });
+    const atp = store.get().atp;
+    expect(atp).toBe(content.tuning.economy.startAtp - 220);
+    expect(content.towers['tower:complement'].cost, 'проверке нужна башня дороже остатка').toBeGreaterThan(atp);
+    expect(layout.towers).toHaveLength(2);
+
+    // воронка: в долг — ни башни, ни списания, ни тоста
+    await act(async () => {
+      dispatch({ type: 'build', tower: 'tower:complement', cell: cells[2] });
+    });
+    expect(layout.towers, 'постройка в долг расстановку не меняет').toHaveLength(2);
+    expect(store.get().atp, 'остаток цел').toBe(atp);
+    expect(store.get().refusal, 'тоста для недоступной постройки нет').toBeNull();
+
+    // хук: тот же отказ, но с кодом — сценарий его видит
+    await act(async () => {
+      verdict = window.__antigen?.run?.build({ type: 'build', tower: 'tower:complement', cell: cells[3] }) ?? null;
+    });
+    expect(verdict, 'хук отвечает кодом отказа оснастки').toBe('hook.unaffordable');
+    expect(layout.towers).toHaveLength(2);
+    expect(store.get().atp).toBe(atp);
+    vi.unstubAllGlobals();
+  });
+
   it('bootstrap доносит выбранную среду ядра до хука неизменной', async () => {
     // Свидетельство (2) критерия T-0.6.6 («`run.mode` равен `worker`») в спеке самоподтверждающееся:
     // он сравнивает поле хука с литералом, а не с наблюдаемой величиной. Проводку держит эта
@@ -891,8 +946,6 @@ describe('точка входа', () => {
     // глобала `Worker` нет вовсе, поэтому `createCoreClients()` выбирает `fallback` — это и есть
     // независимая величина, с которой сверяется хук.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const field = new Container();
@@ -904,8 +957,8 @@ describe('точка входа', () => {
           Promise.resolve({
             app: tickerStub(),
             field,
-            resize: (_availW: number, _availH: number): void => {},
-          } as RenderApp),
+            resize: (): void => {},
+          } as unknown as RenderApp),
         onWired: (w: BootstrapWiring): void => {
           wiring = w;
         },
@@ -964,8 +1017,6 @@ describe('точка входа', () => {
     // Ждать волну не нужно: `ready()` применяет переход СИНХРОННО, до первого `await`, — значит
     // состояние `wave` в сторе и есть доказательство того, что нажатие дошло.
     document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
-    sizeOf(element('#app'), 1280, 720);
-    sizeOf(element('#panel'), 480, 720);
     stubContentFetch();
 
     const field = new Container();

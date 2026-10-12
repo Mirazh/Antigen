@@ -1,0 +1,79 @@
+[
+ {
+  "tag": "CAL_c290",
+  "diffs": [
+   "carrier"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.carrier.mutationAmplitudePermille": 290
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o280",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 280
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_o285",
+  "diffs": [
+   "outbreak"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.outbreak.mutationAmplitudePermille": 285
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ },
+ {
+  "tag": "CAL_p295",
+  "diffs": [
+   "pandemic"
+  ],
+  "masterSeed": "0x5d1e7a93",
+  "runs": 100,
+  "waves": 15,
+  "overlay": {
+   "tuning": {
+    "evolution.spawnInterval.max": 100,
+    "difficulty.pandemic.mutationAmplitudePermille": 295,
+    "difficulty.pandemic.biomassMultPermille": 1100
+   }
+  },
+  "bot": {
+   "spend": "all",
+   "route": "observed"
+  }
+ }
+]

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import type { BaselineWindow, BenchReport } from '../src/batch/bench';
+import type { RunsReport } from '../src/bots/report';
 import { TICKS_PER_SEC_THRESHOLD } from '../src/batch/bench';
 import type { Command, Io } from '../src/index';
 import { COMMANDS, main, resolveCommand } from '../src/index';
@@ -44,8 +45,9 @@ function tmpFile(name: string): string {
 const FAST = ['--runs', '1', '--repeats', '3'];
 
 describe('диспетчер команд', () => {
-  it('COMMANDS содержит bench', () => {
+  it('COMMANDS содержит bench и bots', () => {
     expect(Object.keys(COMMANDS)).toContain('bench');
+    expect(Object.keys(COMMANDS)).toContain('bots');
   });
 
   it('двусоставное имя команды разбирается целиком', () => {
@@ -95,7 +97,7 @@ describe('sim-cli bench', () => {
 
   it('ниже порога — ненулевой код возврата', () => {
     const io = collectIo();
-    // 20 мс на прогон в 591 тик — 29 550 тиков/с против порога 360 000 (D194).
+    // 20 мс на прогон в 598 тиков — 29 900 тиков/с против порога 360 000 (D194).
     const code = main(['bench', ...FAST, '--out', tmpFile('slow.json')], { io, now: scriptedClock(20, 4) });
     expect(code).toBe(1);
     expect(io.errors.join('\n')).toContain(String(TICKS_PER_SEC_THRESHOLD));
@@ -117,7 +119,7 @@ describe('sim-cli bench', () => {
 
     const report = JSON.parse(readFileSync(out, 'utf8')) as BenchReport;
     expect(report.result.msPerRun).toBe(1);
-    expect(report.result.ticksPerRun).toBe(591);
+    expect(report.result.ticksPerRun).toBe(598);
     expect(report.fixture.creatures).toBe(30);
     expect(report.threshold.ticksPerSec).toBe(TICKS_PER_SEC_THRESHOLD);
     // `contentHash` — один проход FNV-1a по канонизированным файлам (D159): 8 hex, а не 16 (§17.4).
@@ -213,5 +215,86 @@ describe('sim-cli bench', () => {
       now: scriptedClock(1, 4),
     });
     expect(code).toBe(1);
+  });
+});
+
+/**
+ * Команда `bots` (T-0.8.6): выборка забегов бота, медиана утечки последней волны и рядом — две
+ * величины D196. Здесь выборка крошечная (один забег на две волны): число критерия меряет T-0.8.7,
+ * а этот файл держит форму команды, вывода и отчёта.
+ */
+describe('sim-cli bots', () => {
+  const git = (): { sha: string; dirty: boolean } => ({ sha: 'f'.repeat(40), dirty: false });
+
+  it('печатает медиану, defeated_runs и волны гибели и пишет отчёт, где у каждого забега есть defeat_wave', () => {
+    const io = collectIo();
+    const out = tmpFile('bots.json');
+    const code = main(
+      [
+        'bots',
+        '--bot',
+        'dense',
+        '--difficulty',
+        'carrier',
+        '--runs',
+        '1',
+        '--waves',
+        '2',
+        '--seed',
+        '0x3a7f19c2',
+        '--out',
+        out,
+      ],
+      { io, git },
+    );
+    expect(code).toBe(0);
+    const stdout = io.lines.join('\n');
+    expect(stdout).toContain('leak_permille[2]');
+    expect(stdout).toContain('defeated_runs');
+    expect(stdout).toContain('волны гибели');
+    // Правило D132 (D335): рядом с долей погибших — доля забегов со ступенью; у «Носителя» её нет.
+    expect(stdout).toContain('step_down_runs     0 из 1; ступень D132 после волн: нет');
+    expect(stdout).toContain(out);
+
+    const report = JSON.parse(readFileSync(out, 'utf8')) as RunsReport;
+    expect(report.schema).toBe('antigen.runs');
+    expect(report.version).toBe(1);
+    expect(report.git).toEqual(git());
+    expect(report.conditions).toMatchObject({
+      bot: 'dense',
+      difficulty: 'carrier',
+      waves: 2,
+      runs: 1,
+      masterSeed: '3a7f19c2',
+    });
+    expect(report.runs).toHaveLength(1);
+    const [run] = report.runs;
+    expect(typeof run.defeat_wave).toBe('number');
+    expect(run.step_down_wave, 'на «Носителе» ступени нет (D330)').toBe(0);
+    expect(report.summary.stepDownRuns).toBe(0);
+    expect(report.summary.stepDownWaves).toEqual([]);
+    expect(run.waves.map((w) => w.stepDown)).toHaveLength(2);
+    expect(run.leakPerWave).toHaveLength(2);
+    expect(run.H_perWave).toHaveLength(2);
+    expect(run.waves.map((w) => w.wave)).toEqual([1, 2]);
+    expect(report.summary.medianLeakPermille).toBe(run.leakPerWave[1]);
+  });
+
+  it('без --difficulty — отказ: умолчания у сложности нет (D213)', () => {
+    const io = collectIo();
+    expect(
+      main(['bots', '--bot', 'dense', '--runs', '1', '--waves', '1', '--out', tmpFile('x.json')], { io, git }),
+    ).not.toBe(0);
+    expect(io.errors.join('\n')).toContain('--difficulty');
+  });
+
+  it('бота static не существует: --bot принимает только dense', () => {
+    const io = collectIo();
+    const code = main(['bots', '--bot', 'static', '--difficulty', 'outbreak', '--runs', '1', '--waves', '1'], {
+      io,
+      git,
+    });
+    expect(code).not.toBe(0);
+    expect(io.errors.join('\n')).toContain('dense');
   });
 });

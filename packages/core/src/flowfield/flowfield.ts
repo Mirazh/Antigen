@@ -25,7 +25,16 @@
 import type { BiomeData } from '../content/biome';
 import type { Genome } from '../genome/genome';
 import type { Grid } from '../grid/grid';
-import { CellType, OPPOSITE, coreCells, cutsCorner, makeGrid, neighbor, walkable } from '../grid/grid';
+import {
+  CellType,
+  OPPOSITE,
+  coreCells,
+  cutsCorner,
+  makeGrid,
+  neighbor,
+  passableForClass,
+  walkable,
+} from '../grid/grid';
 // Тиков в секунде — общая константа шага §17.2: делитель `crossTicks / 20` в `expectedDamage` (§5.3).
 import { TICKS_PER_SECOND } from '../math/time';
 import { dpsEffective, slowPermilleAt } from '../sim/towers';
@@ -54,8 +63,9 @@ export interface FlowField {
  * но не объявляет: поля вычитаны из формулы `cost_k` и из правила «`barrier` проходим только для
  * класса с `burrow` > 0» (C3). Имена — контракт карточки T-0.1.6.
  *
- * Все четыре — в промилле, как в `Genome`: C3 говорит прямо, что в формулах `cost_k` гены стоят в
- * промилле (`tower_fear` 1.0 = 1000, `path_preference` ±1.0 = ±1000, `resist_signal` 0.8 = 800).
+ * Все четыре гена — в промилле, как в `Genome`: C3 говорит прямо, что в формулах `cost_k` гены стоят
+ * в промилле (`tower_fear` 1.0 = 1000, `path_preference` ±1.0 = ±1000, `resist_signal` 0.8 = 800). В
+ * промилле и порог стромы D309 — пятое число, но не ген, а ручка контента (`tuning.movement`).
  * На дне 1 читается только `burrowPermille` — остальные три ждут T-0.2.4, но объявлены здесь,
  * потому что тип принадлежит формуле, а не задаче: `flowFieldClass` (T-0.2.2) собирает его из
  * генома целиком.
@@ -65,10 +75,24 @@ export interface ClassParams {
   readonly burrowPermille: number;
   /** `resist_signal` в промилле: множитель `slow_penalty` (C5, ген 11: «`slow_penalty` ×(1−v)»). */
   readonly resistSignalPermille: number;
-  /** `tower_fear` в промилле: множитель `fear_penalty` (C3). */
+  /**
+   * `tower_fear` в промилле (после правила 9, D226): множитель `fear_penalty` (C3); > 0 — класс
+   * проходит строму `buildable` (D309, `walksStroma`).
+   */
   readonly towerFearPermille: number;
-  /** `path_preference` в промилле со знаком: `route_penalty` на непредпочитаемом маршруте (C3). */
+  /**
+   * `path_preference` в промилле со знаком: `route_penalty` на непредпочитаемом маршруте (C3);
+   * модуль не меньше `stromaPathPreferencePermille` — класс проходит строму `buildable` (D309,
+   * `walksStroma`).
+   */
   readonly pathPreferencePermille: number;
+  /**
+   * Порог стромы D309 в промилле — `tuning.movement.stromaPathPreferencePermille`: класс с
+   * |`path_preference`| не меньше него проходит строму. Не свойство генома, а ручка контента; в класс
+   * его кладёт `flowFieldClass`, и обе проходимости класса — клетки (`passableFor`) и угла
+   * (`cutsCorner` с классом) — читают его отсюда через одну функцию `walksStroma`, а не литералом.
+   */
+  readonly stromaPathPreferencePermille: number;
   /**
    * Геном класса: §5.3 пишет `dpsEffective(tower, genome_k)` — оценка башни считается против
    * стойкостей и оболочки того самого генома, которым класс и определён («класс `k` = уникальный
@@ -107,21 +131,38 @@ const BARRIER_COST_BURROW = 30;
 const GENOME_LENGTH = 22;
 
 /**
- * Класс без единого включённого гена — им считается `distBase` (D77: цены только `base(cell)`).
+ * Класс без единого включённого гена — им считаются цены `distBase` (D77: цены только `base(cell)`).
  *
  * Нулевые `resistSignalPermille`, `towerFearPermille` и `pathPreferencePermille` обнуляют три
  * слагаемых T-0.2.4 тождественно, а `genome` и `speedUnitsPerTick` до них не доходят: их читает
  * только `expectedDamage`, а он вызывается лишь при `tower_fear > 0`. Плюс сетка, по которой
  * считается `distBase`, башен не несёт вовсе (D77).
+ *
+ * Проходимость этого класса `distBase` НЕ берёт: у класса без генов маршрута строма закрыта (D309),
+ * а базовое поле обязано покрывать и её — см. `buildDistBase`. Порог стромы здесь поэтому не
+ * читается никем; нуль — «строма открыта каждому классу» — выбран так, чтобы и прочтение через
+ * класс совпало с `walkable`, если кто-то когда-нибудь его сделает.
  */
 const BASE_CLASS: ClassParams = {
   burrowPermille: 0,
   resistSignalPermille: 0,
   towerFearPermille: 0,
   pathPreferencePermille: 0,
+  stromaPathPreferencePermille: 0,
   genome: new Int32Array(GENOME_LENGTH),
   speedUnitsPerTick: 1,
 };
+
+/**
+ * Класс без генов маршрута с порогом стромы из контента (D309): так ходит дикий тип. Нужен проверке
+ * путей по сосудам при загрузке биома — она обязана открыть строму ровно тогда, когда её открывает
+ * поле направлений, в том числе при законном пороге 0.
+ *
+ * @param stromaPathPreferencePermille порог `tuning.movement.stromaPathPreferencePermille`
+ */
+export function routelessClass(stromaPathPreferencePermille: number): ClassParams {
+  return { ...BASE_CLASS, stromaPathPreferencePermille };
+}
 
 /**
  * Множитель `fear_penalty` (C3): `trunc(tower_fear_permille × expectedDamage / 4000)`. Проверка
@@ -150,12 +191,20 @@ const PENALIZED_TAG_POSITIVE = 1;
 const PENALIZED_TAG_NEGATIVE = 2;
 
 /**
- * Клетка проходима для класса `k`: то же, что `walkable` (§5.2), плюс `barrier` для класса с
- * `burrow` > 0 (C3). Единственное место, где проходимость зависит от генома.
+ * Клетка проходима для класса `k` (C3): `tissue`, `spawn_vessel` и ядро — всегда; строма
+ * `buildable` — только классу с |`path_preference`| не меньше порога или с положительным
+ * `tower_fear` (D309, `walksStroma`); `barrier` — только классу с `burrow` > 0; стенка и башня —
+ * никогда.
+ *
+ * Сама норма — `passableForClass` в `grid.ts`, одна на поле, правило углов и проверку путей по
+ * сосудам при загрузке биома; тест `flowfield.test.ts` «правило углов и passableFor — одна норма для
+ * каждого класса» держит это и дальше.
+ *
+ * `walkable` (§5.2) классов не знает и строму считает проходимой: им живёт `canPlace` — правило
+ * «нельзя перекрыть путь» — и `distBase` (D77).
  */
 export function passableFor(grid: Grid, cell: number, k: ClassParams): boolean {
-  if (walkable(grid, cell)) return true;
-  return cell >= 0 && grid.cells[cell] === CellType.barrier && k.burrowPermille > 0;
+  return passableForClass(grid, cell, k);
 }
 
 /**
@@ -208,6 +257,9 @@ export function expectedDamage(grid: Grid, cell: number, k: ClassParams): number
  * Непроходимая клетка стоит `INF`. Складывать эту цену нельзя и не с чем: `buildFlowField` зовёт
  * `costK` только после `passableFor`, а наружу `INF` едет как ответ «сюда нет хода».
  *
+ * Строма `buildable` стоит 10 и для класса, которому она закрыта (D309): решение меняет
+ * проходимость, а не цены C3, и закрывает строму `passableFor`, а не эта функция.
+ *
  * Штрафы клампятся снизу нулём. На нормализованном геноме (C5: `resist_signal` ≤ 0.8) они и так
  * неотрицательны; кламп нужен фаззингу дня 9, где ненормализованный геном дал бы отрицательное
  * ребро, а Дейкстра на отрицательных рёбрах перестаёт быть корректной вовсе.
@@ -256,8 +308,19 @@ export function costK(grid: Grid, cell: number, k: ClassParams): number {
  *
  * Буфер `out` перезаписывается целиком (`fill`), поэтому его можно переиспользовать между
  * классами и между волнами — этого и ждёт `startWave` дня 2, которому §17.2 запрещает аллокации.
+ *
+ * Проходимость — класса `k`: `passableFor` и правило углов с тем же классом (C3, D309).
  */
 export function buildFlowField(grid: Grid, k: ClassParams, out: FlowField): void {
+  fillField(grid, k, true, out);
+}
+
+/**
+ * Дейкстра §5.3 для обоих полей: поля класса (`byClass`) и `distBase`. Разница одна — чья
+ * проходимость: класса `k` (`passableFor`, `cutsCorner(…, k)`) или правила §5.2 без класса
+ * (`walkable`, `cutsCorner` без `k`), которым строится `distBase` (D77). Цены у обоих — `costK`.
+ */
+function fillField(grid: Grid, k: ClassParams, byClass: boolean, out: FlowField): void {
   out.dist.fill(INF);
   out.dir.fill(-1);
   const heap = new IntMinHeap(); // ключ (dist, index): при равной цене — меньший index
@@ -270,7 +333,11 @@ export function buildFlowField(grid: Grid, k: ClassParams, out: FlowField): void
     if (d > out.dist[i]) continue;
     for (let o = 0; o < 8; o++) {
       const j = neighbor(grid, i, o);
-      if (j < 0 || !passableFor(grid, j, k) || cutsCorner(grid, i, o, k)) continue;
+      if (j < 0) continue;
+      const open = byClass
+        ? passableFor(grid, j, k) && !cutsCorner(grid, i, o, k)
+        : walkable(grid, j) && !cutsCorner(grid, i, o);
+      if (!open) continue;
       // Диагональ дороже прямой ровно в 1448/1024 раза (§5.3, ⚠ допущение GDD): 10 → 14.
       const step = o < 4 ? costK(grid, j, k) : Math.trunc((costK(grid, j, k) * 1448) / 1024);
       if (d + step < out.dist[j]) {
@@ -292,13 +359,36 @@ export function buildFlowField(grid: Grid, k: ClassParams, out: FlowField): void
  *
  * Считается один раз при загрузке биома, поэтому аллокация здесь допустима: в тике этот код не
  * работает.
+ *
+ * Проходимость — правило §5.2 без класса (`walkable`), а не класса без генов: строма в поле есть,
+ * хотя дикому типу она закрыта (D309). Поле одно на всех, а по строме ходят линии с генами маршрута
+ * — без её клеток у такого существа на строме доля пути (D76) и ключ `first` считались бы от `INF`.
+ * Поэтому D309 базового поля не сдвинул ни на клетку.
  */
 export function buildDistBase(biome: BiomeData): Int32Array {
+  return buildBaseField(biome).dist;
+}
+
+/**
+ * Базовое поле целиком — расстояние `distBase` и направления того же прохода Дейкстры (D77, D329).
+ *
+ * Направления нужны боту `dense`: «покрытие пути по `distBase`» D329 — это клетки кратчайших
+ * маршрутов от входов к ядру, а кратчайший маршрут по полю — цепочка его собственных направлений.
+ * Спуск по одному `dist` (шаг в соседа с меньшим расстоянием) с ним не совпадает: диагональ дороже
+ * прямой (1448/1024), и сосед с меньшим `dist` не обязан лежать на кратчайшем пути. Восстановить же
+ * шаг по ценам значило бы держать вторую копию `costK` и класса поля вне этого файла.
+ *
+ * Поле одно на биом и не видит ни башен, ни барьеров — как и `distBase`, половиной которого оно
+ * является. Аллокация допустима по той же причине: в тике этот код не работает.
+ *
+ * @param biome данные биома
+ */
+export function buildBaseField(biome: BiomeData): FlowField {
   const grid = makeGrid(biome);
   const out: FlowField = {
     dist: new Int32Array(grid.cells.length),
     dir: new Int8Array(grid.cells.length),
   };
-  buildFlowField(grid, BASE_CLASS, out);
-  return out.dist;
+  fillField(grid, BASE_CLASS, false, out);
+  return out;
 }

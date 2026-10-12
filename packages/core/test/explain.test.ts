@@ -118,6 +118,28 @@ function uniformPopulation(genome: Genome): Population {
 }
 
 /**
+ * Сдвинуть геном места-заполнителя на единицу хранения по КАЖДОМУ гену.
+ *
+ * Заполнитель — линия, которая чуть отошла от дикого типа: карту закрепления из чистого дикого
+ * типа D313 собрать запрещает («закрепила скорость» при дикой скорости — ложь D271). Сдвигаются
+ * только гены с диапазоном шире тысячи единиц хранения: у них единица в нормировке
+ * `|v − d| / range` усекается до нуля, и выбор гена закрепления вырождается в «меньший индекс
+ * среди изменившихся» — порядок, на котором стоят ожидания блока. У целочисленных генов с узким
+ * диапазоном та же единица дала бы сотни промилле и перетянула бы выбор на себя.
+ *
+ * @param pop популяция
+ * @param slot место-заполнитель
+ */
+function nudgeFiller(pop: Population, slot: number): void {
+  for (let i = 0; i < GENE_COUNT; i++) {
+    if (testContent.GENE_RANGE[i] > PERMILLE_UNITS) pop.genomes[slot * GENE_COUNT + i] += 1;
+  }
+}
+
+/** Промилле в единице: порог «единица хранения усекается до нуля» у `nudgeFiller`. */
+const PERMILLE_UNITS = 1000;
+
+/**
  * Популяция из двух ниш: слоты 0–31 — первый геном с `niches = 0`, слоты 32–63 — второй с
  * `niches = 1`. Разметка расставляется руками ровно так, как её оставляет `assignNiches`
  * (стабильные id ниш), потому что проверяется чтение СТРОКИ таблицы центроидов по номеру ниши.
@@ -929,10 +951,12 @@ describe('T-0.4.2 · оснастка: фикстура входа карт', ()
   it('Вход карт воспроизводим: бюджет мутаций — профиль «Вспышки», ниш ровно четыре', () => {
     const input = buildExplainInput(FIXTURE_SEED);
 
-    // Числа профиля D201 и D213 — 2 гена, 250 ‰, 4 ниши; на «Носителе» их 1 / 150 ‰ / 3.
+    // Профиль D201 и D213 — 2 гена, 4 ниши и амплитуда строки `outbreak` (280 ‰ после D334); на
+    // «Носителе» гена один, а ниш три. Амплитуда сверяется с ручкой, а не с числом: калибровка
+    // (T-0.8.7) двигает строки, а проверяется здесь, что бюджет взят из строки именно этой сложности.
     const budget = referenceBudget();
     expect(budget.genes).toBe(2);
-    expect(budget.amplitudePermille).toBe(250);
+    expect(budget.amplitudePermille).toBe(testContent.tuning.difficulty[DIFFICULTY].mutationAmplitudePermille);
     expect(budget.nicheCount).toBe(OUTBREAK_NICHES);
     expect(testContent.tuning.difficulty[DIFFICULTY].niches).toBe(OUTBREAK_NICHES);
 
@@ -1012,11 +1036,13 @@ describe('T-0.4.2 · оснастка: фикстура входа карт', ()
     expect(onCompleted.ceilingPermille).not.toBe(onTarget.ceilingPermille);
     expect(onCompleted.maxCost).toBe(evalMaxCost(testContent.tuning, TARGET_WAVE));
 
-    // Сегодня подмена `COMPLETED_WAVE` на `TARGET_WAVE` у пределов не видна ни одному полю входа:
-    // правило 8 подключает T-0.8.2 (день 8), то есть `ceilingPermille` на путь мутации пока не
-    // влияет, и популяция на пределах ЦЕЛЕВОЙ волны выходит побайтово той же. Равенство закреплено
-    // намеренно — как только правило 8 заработает, этот тест упадёт, и с того дня путаницу волн
-    // ловит сверка геномов с эталоном (тест «вход совпадает с конвейером §8.2»).
+    // Подмена `COMPLETED_WAVE` на `TARGET_WAVE` у пределов стартовой популяции не видна ни одному
+    // полю входа: правило 8 подключено к `normalizeMutation` (T-0.8.2), но потолок волны 0 — 1000 ‰, а
+    // стартовый потомок несёт не больше трёх мутировавших генов по ≤ амплитуде каждый (≤ 900 ‰ на
+    // «Пандемии»), то есть потолка не достигает. Популяция на пределах ЦЕЛЕВОЙ волны выходит
+    // побайтово той же, равенство закреплено намеренно; путаницу волн на длинной линии ловит
+    // `ceiling.test.ts`, а на конвейере — сверка геномов с эталоном (тест «вход совпадает с
+    // конвейером §8.2»).
     const onTargetPopulation = initialPopulation(
       testContent,
       budget,
@@ -1051,32 +1077,31 @@ describe('T-0.4.2 · оснастка: фикстура входа карт', ()
  * (D239), — наборов плейсхолдеров эти решения не меняли. Набор изменило одно: D242 разложил зону
  * `T_SPEED` на `{tower_name}` и `{landmark}`.
  *
- * `T_CHAMPION` — единственный шаблон без `{gen}`: «Чемпион штамма: …» начинается не с поколения.
- * Инвариант «у всех есть gen» ложен, и это записано здесь, чтобы его не завели.
+ * **Ни у одной строки нет `{gen}` и `{niche_name}`** (D279): их печатает заголовок карты, и до D279
+ * четырнадцать шаблонов начинались с «Поколение {gen}: », а два несли ещё и имя линии — то есть
+ * каждая карта печатала поколение дважды. В `params` оба имени остаются: их кладёт `buildParams`
+ * плейсхолдерами заголовка (D244), и проверяются они отдельным списком ниже.
  */
 const TEMPLATE_TABLE: readonly (readonly [string, readonly string[]])[] = [
-  [
-    'T_RESIST',
-    ['gen', 'gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark'],
-  ],
-  ['T_RESIST_SIGNAL', ['gen', 'delta_signed', 'tower_name', 'sec']],
+  ['T_RESIST', ['gene_name', 'value_pct', 'damage_type_ru', 'delta_signed', 'death_share', 'tower_name', 'landmark']],
+  ['T_RESIST_SIGNAL', ['delta_signed', 'tower_name', 'sec']],
   // Зону называют ДВА плейсхолдера, а слова «зону … у …» принадлежат самой строке (D242):
   // «линия проходила зону {tower_name} у {landmark} на {sec} с быстрее». Плейсхолдера
   // `{zone_name}` не существует — он был бы конкатенацией (§14.6) и парой id в одном значении
   // (D128).
-  ['T_SPEED', ['gen', 'delta_signed', 'tower_name', 'landmark', 'sec']],
-  ['T_HP', ['gen', 'delta_signed', 'survive_share', 'tower_name']],
-  ['T_STAT', ['gen', 'gene_name', 'delta_signed', 'attribution']],
-  ['T_ROUTE', ['gen', 'route_name', 'leak_share']],
-  ['T_FEAR', ['gen', 'tower_name', 'delta_pct']],
-  ['T_CHOKE', ['gen', 'choke_name', 'sec']],
-  ['T_BEHAVIOR_NEW', ['gen', 'behavior_name', 'behavior_hint']],
-  ['T_BEHAVIOR_MORE', ['gen', 'behavior_name', 'param_before', 'param_after', 'attribution']],
-  ['T_ARMOR', ['gen', 'delta_signed', 'tower_name', 'delta_pct']],
-  ['T_GROUP', ['gen', 'n', 'tower_name', 'retargets']],
-  ['T_DECOY', ['gen', 'share', 'waste_pct']],
-  ['T_CONSOLIDATE', ['gen', 'niche_name', 'gene_name']],
-  ['T_CHAMPION', ['niche_name', 'top_gene_1', 'top_gene_2', 'cost_mult']],
+  ['T_SPEED', ['delta_signed', 'tower_name', 'landmark', 'sec']],
+  ['T_HP', ['delta_signed', 'survive_share', 'tower_name']],
+  ['T_STAT', ['gene_name', 'delta_signed', 'attribution']],
+  ['T_ROUTE', ['route_name', 'leak_share']],
+  ['T_FEAR', ['tower_name', 'delta_pct']],
+  ['T_CHOKE', ['choke_name', 'sec']],
+  ['T_BEHAVIOR_NEW', ['behavior_name', 'behavior_hint']],
+  ['T_BEHAVIOR_MORE', ['behavior_name', 'param_before', 'param_after', 'attribution']],
+  ['T_ARMOR', ['delta_signed', 'tower_name', 'delta_pct']],
+  ['T_GROUP', ['n', 'tower_name', 'retargets']],
+  ['T_DECOY', ['share', 'waste_pct']],
+  ['T_CONSOLIDATE', ['gene_name']],
+  ['T_CHAMPION', ['top_gene_1', 'top_gene_2', 'cost_mult']],
 ];
 
 /**
@@ -2368,44 +2393,46 @@ const CARDS_PER_GENERATION = 3;
  * Снапшот сам себя не удостоверяет: он фиксирует то, что вернула функция, и первый же прогон
  * объявит правильным любой её ответ. Поэтому рядом со снапшотом стоят числа, выведенные из
  * документов при помощи распечатки входа (гены, приросты и ниши элиты — свойства фикстуры T-0.4.2,
- * а не этой карточки):
+ * а не этой карточки). Вывод выполнен заново после D332, D334 и D337: фикстура собрана настоящим
+ * конвейером, а амплитуда мутаций и темп выпуска двигают и популяцию, и оценки, поэтому прежние
+ * числа (карты `w2-e0`, `w2-e14`, `w2-e8`) к новой фикстуре не относятся. Отбор при этом выведен
+ * отдельным кодом, не вызывающим `explain`, и совпал с его ответом:
  *
  * - доли ниш после отбора (`p_c` в промилле, C6): элита фикстуры лежит в нишах
- *   `3,3,1,3,3,1,3,3,3,1,2,2,2,0,0,1`, то есть 7 мест у ниши 3, 4 у ниши 1, 3 у ниши 2 и 2 у ниши 0;
+ *   `0,1,0,0,1,1,1,0,0,0,0,3,3,2,2,2`, то есть 7 мест у ниши 0, 4 у ниши 1, 3 у ниши 2 и 2 у ниши 3;
  *   `7 × 1000 / 16` = 437 ‰, `4 × 1000 / 16` = 250 ‰, `3 × 1000 / 16` = 187 ‰, `2 × 1000 / 16` = 125 ‰
  *   (деление усечением, §17.2);
  * - `score = trunc(trunc(gain × p_c / 1000) × (behavior ? 15 : 10) / 10)`: у элиты 0 (`path_preference`,
- *   `gain` = 2173, ниша 3) — `trunc(2173 × 437 / 1000)` = 949 и `trunc(949 × 15 / 10)` = 1423; у элиты 2
- *   (`hp`, `gain` = 1037, ниша 1) — `trunc(1037 × 250 / 1000)` = 259;
- * - `must` — первый по порядку сортировки поведенческий ген с `gain > 300`: это элита 0, она же и
+ *   `gain` = 3264, ниша 0) — `trunc(3264 × 437 / 1000)` = 1426 и `trunc(1426 × 15 / 10)` = 2139; у элиты 5
+ *   (`hp`, `gain` = 547, ниша 1) — `trunc(547 × 250 / 1000)` = 136; у элиты 11 (`resist_enzymatic`,
+ *   `gain` = 274, ниша 3) — `trunc(274 × 125 / 1000)` = 34;
+ * - `must` — первый по порядку сортировки поведенческий ген с `gain > 300`: это элита 0, она же
  *   первая по `score`;
- * - дальше правило «≤ 1 карта на ген, ≤ 1 на нишу» снимает всё, что идёт в нишах 3 и 1 по гену
- *   `path_preference`, и первым проходит `hp` элиты 2 (score 259);
+ * - дальше правило «≤ 1 карта на ген, ≤ 1 на нишу» снимает всё, что идёт в нише 0 (её занимает
+ *   `must`: элиты 2, 3, 7, 8, 9 и 10, в том числе `hp` элиты 2 со `score` 597) и по гену
+ *   `path_preference` (элита 1, ниша 1, `score` 694);
  * - **все кандидаты по гену `speed` выпадают до сортировки** (D234): `zoneTicksByTower` фикстуры
- *   нулевой во всех шестнадцати записях элиты, а `T_SPEED` требует башню зоны — «шаблон, который
- *   требует плейсхолдер без данных, не выбирается». Без этого правила элита 10 (score 52) отняла бы
- *   третью карту, а `buildParams` уронил бы `explain`;
- * - **элита 13 кандидатом не становится вовсе** (D271): её журнал мутаций несёт `resist_enzymatic`
- *   с ФАКТИЧЕСКОЙ дельтой ноль — дикий тип стойкости стоит на нижней границе, и шаг вниз сняло
- *   клампом, — а её второй ген `speed` снимают ворота D234. Третьего настоящего кандидата у
- *   фикстуры нет: тем же нулём кончились записи стойкостей у элит 4, 7 и 14;
- * - значит третью карту добирает `consolidation` (D125, D227): лучший по `value` элит
- *   НЕИСПОЛЬЗОВАННОЙ ниши — элита 10 (`value` 3437, ниша 2; элита упорядочена по убыванию оценки,
- *   D31, а ниши 3 и 1 уже названы), — и в нём ген с максимальным `|v − d| / range` среди генов вне
- *   `usedGene`: `speed`, у которого `|1329 − 1000| / 1400` = 235 ‰ при нуле у всех остальных
- *   двадцати одного;
+ *   нулевой во всех 64 записях, а `T_SPEED` требует башню зоны — «шаблон, который требует
+ *   плейсхолдер без данных, не выбирается». Без этих ворот `speed` элиты 1 (`score` 463) обогнал бы
+ *   все оставшиеся кандидаты, а `buildParams` уронил бы `explain`: башни зоны нет;
+ * - вторую карту берёт самый ранний из оставшихся: `hp` (1) элиты 5 (слот 35, ниша 1, `score` 136,
+ *   шаблон `T_HP`); третью — `resist_enzymatic` (4) элиты 11 (слот 28, ниша 3, `score` 34, шаблон
+ *   `T_RESIST`); ген 4 элиты 12 (`score` 12) и `resist_kinetic` элиты 14 (`score` −6) до цикла не
+ *   доходят — карт уже три;
+ * - кандидатов хватило на все три места, поэтому `consolidation` (D125, D227) на фикстуре не вызывается:
+ *   её ветки проверены на синтетических входах ниже;
  * - `id` карты — `w{wave}-e{eliteIndex}` целевой волны `w + 1` = 2 (D26, D228).
  */
-const FIXTURE_CARD_IDS: readonly string[] = ['w2-e0', 'w2-e2', 'w2-e10'];
+const FIXTURE_CARD_IDS: readonly string[] = ['w2-e0', 'w2-e5', 'w2-e11'];
 
 /** Шаблоны тех же трёх карт: ген карты выбирает шаблон, а не атрибуция (C6 «Выбор шаблона»). */
-const FIXTURE_CARD_TEMPLATES: readonly string[] = ['T_ROUTE', 'T_HP', 'T_CONSOLIDATE'];
+const FIXTURE_CARD_TEMPLATES: readonly string[] = ['T_ROUTE', 'T_HP', 'T_RESIST'];
 
-/** Гены тех же трёх карт в том же порядке (§7.2: 6 — `path_preference`, 1 — `hp`, 0 — `speed`). */
-const FIXTURE_CARD_GENES: readonly GeneName[] = ['path_preference', 'hp', 'speed'];
+/** Гены тех же трёх карт в том же порядке (§7.2: 6 — `path_preference`, 1 — `hp`, 4 — `resist_enzymatic`). */
+const FIXTURE_CARD_GENES: readonly GeneName[] = ['path_preference', 'hp', 'resist_enzymatic'];
 
 /** Ниши тех же трёх карт: правило «≤ 1 карта на нишу» делает их попарно разными (§8.14). */
-const FIXTURE_CARD_NICHES: readonly number[] = [3, 1, 2];
+const FIXTURE_CARD_NICHES: readonly number[] = [0, 1, 3];
 
 /** Приспособленность лучшего элита синтетического входа; шаг между соседними слотами — 10. */
 const TOP_FITNESS = 1000,
@@ -2483,19 +2510,25 @@ function syntheticInput(candidates: readonly CandidateSpec[]): SyntheticInput {
   }
 
   const elite = new Int16Array(ELITE_COUNT);
+  for (let e = candidates.length; e < ELITE_COUNT; e++) {
+    const slot = e - candidates.length;
+    elite[e] = slot;
+    population.niches[slot] = 1 + (slot % (SYNTH_NICHE_COUNT - 1));
+    nudgeFiller(population, slot);
+  }
+  const wild = wildTypeGenome(testContent);
   for (let i = 0; i < candidates.length; i++) {
     const spec = candidates[i];
     elite[i] = spec.child;
     population.parentIndex[spec.child] = spec.parent;
     population.mutatedGenes[spec.child * MUTATED_STRIDE] = spec.gene;
-    population.genomes[spec.child * GENE_COUNT + spec.gene] = spec.storage;
+    // Изменённый ген отсчитывается от родителя: родитель-заполнитель сдвинут `nudgeFiller`, и
+    // дельта кандидата (разность с родителем) обязана остаться той, что задал тест, — в том числе
+    // нулевой (D271).
+    const parentShift = population.genomes[spec.parent * GENE_COUNT + spec.gene] - wild[spec.gene];
+    population.genomes[spec.child * GENE_COUNT + spec.gene] = spec.storage + parentShift;
     population.niches[spec.child] = spec.niche;
     fitness[spec.child] = fitnessOf(spec.value, spec.telemetry);
-  }
-  for (let e = candidates.length; e < ELITE_COUNT; e++) {
-    const slot = e - candidates.length;
-    elite[e] = slot;
-    population.niches[slot] = 1 + (slot % (SYNTH_NICHE_COUNT - 1));
   }
   return { population, fitness, elite, layout: testLayout() };
 }
@@ -2552,6 +2585,8 @@ function unmovedCandidateInput(): SyntheticInput {
  */
 function exhaustedInput(): SyntheticInput {
   const population = uniformPopulation(wildTypeGenome(testContent));
+  nudgeFiller(population, 0);
+  nudgeFiller(population, 1);
   const fitness = new Array<Fitness>(POPULATION_SIZE);
   for (let slot = 0; slot < POPULATION_SIZE; slot++) {
     fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
@@ -3011,7 +3046,7 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     expect(cards.map((card) => card.niche)).toEqual(FIXTURE_CARD_NICHES);
     // `eliteIndex` — место в элите, а не слот популяции: `composeWave` находит геном карты по нему
     // без поиска (D26).
-    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 2, 10]);
+    expect(cards.map((card) => card.eliteIndex)).toEqual([0, 5, 11]);
     // Поколение карты — `generation + 1`: карта объясняет переход и показывается в `build` волны 2
     // (§8.2, §8.4).
     expect(cards.map((card) => card.gen)).toEqual([2, 2, 2]);
@@ -3048,9 +3083,10 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     // слот 0 в нише 1 и слот 1 в нише 2.
     expect(cards.map((card) => card.niche)).toEqual([0, 1, 2]);
     expect(cards.map((card) => card.eliteIndex)).toEqual([0, 1, 2]);
-    // Ген закрепления — argmax `|v − d| / range` среди генов вне `usedGene` (D227): у дикого типа
-    // слота 0 все отклонения нулевые, и правило вырождается в меньший индекс — `speed`; у слота 1
-    // поднят `resist_oxidative`, и он же назван картой.
+    // Ген закрепления — argmax `|v − d| / range` среди ИЗМЕНИВШИХСЯ генов вне `usedGene` (D227,
+    // D313): у слота 0 гены сдвинуты на единицу хранения, нормированные отклонения усекаются до
+    // нуля, и правило вырождается в меньший индекс — `speed`; у слота 1 поднят `resist_oxidative`,
+    // и он же назван картой.
     expect(cards.map((card) => card.gene)).toEqual([GENE.hp, GENE.speed, GENE.resist_oxidative]);
     // Дельта карты закрепления равна нулю, а дискриминатором служит шаблон (D237).
     const hpData = testContent.genes[GENE.hp];
@@ -3197,6 +3233,66 @@ describe('T-0.4.4 · explain: три карты, закрепление, сна�
     expect(second.e).not.toBe(first.e);
     // Неиспользованных ниш не осталось — берётся следующий по `value` элит той же ниши (D227).
     expect(second.niche).toBe(first.niche);
+  });
+
+  it('Карты детерминированы из телеметрии: закрепление не называет ген, равный дикому типу (D313)', () => {
+    // Лучший по `value` элит свободной ниши — чистый дикий тип: закреплять у него нечего, и прежнее
+    // правило назвало бы первый свободный ген — «закрепила скорость» при дикой скорости. D313 берёт
+    // следующий элит той же очереди, у которого ген изменился, и называет именно этот ген.
+    const population = uniformPopulation(wildTypeGenome(testContent));
+    const oxidative = testContent.genes[GENE.resist_oxidative];
+    population.genomes[1 * GENE_COUNT + GENE.resist_oxidative] =
+      toStorage(oxidative.default, oxidative.scale) + RAISED_RESIST;
+    population.niches.set([0, 1, 2]);
+    const fitness = new Array<Fitness>(POPULATION_SIZE);
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
+    }
+    const elite = new Int16Array([0, 1, 2]);
+
+    const card = consolidation(population, fitness, elite, testContent, new Set(), new Set(), new Set());
+    expect(card.e, 'дикий элит пропущен в пользу следующего по value').toBe(1);
+    expect(card.gene, 'назван изменившийся ген, а не меньший индекс').toBe(GENE.resist_oxidative);
+
+    // Ни у одного свободного элита нет изменившегося гена — явная ошибка, а не карта-неправда.
+    const allWild = uniformPopulation(wildTypeGenome(testContent));
+    allWild.niches.set([0, 1]);
+    expect(() =>
+      consolidation(allWild, fitness, new Int16Array([0, 1]), testContent, new Set(), new Set(), new Set()),
+    ).toThrow(/D313/);
+  });
+
+  it('Карты детерминированы из телеметрии: изменившийся ген только среди названных — закрепление его повторяет (D328)', () => {
+    // Свободные элиты — дикий тип, кроме слота 1, у которого изменилась стойкость к окислению, а этот
+    // ген уже назван предыдущей картой. По D313 закреплять вне названных нечего; D328 берёт тот же
+    // ген у этого элита, а не роняет конвейер: карт остаётся три, дикий ген не называется.
+    const population = uniformPopulation(wildTypeGenome(testContent));
+    const oxidative = testContent.genes[GENE.resist_oxidative];
+    population.genomes[1 * GENE_COUNT + GENE.resist_oxidative] =
+      toStorage(oxidative.default, oxidative.scale) + RAISED_RESIST;
+    population.niches.set([0, 1, 2]);
+    const fitness = new Array<Fitness>(POPULATION_SIZE);
+    for (let slot = 0; slot < POPULATION_SIZE; slot++) {
+      fitness[slot] = fitnessOf(TOP_FITNESS - slot * FITNESS_STEP, cardTelemetry(0));
+    }
+    const usedGene = new Set<number>([GENE.resist_oxidative]);
+    const usedNiche = new Set<number>();
+    const usedElite = new Set<number>();
+
+    const card = consolidation(
+      population,
+      fitness,
+      new Int16Array([0, 1, 2]),
+      testContent,
+      usedNiche,
+      usedGene,
+      usedElite,
+    );
+    expect(card.template).toBe('T_CONSOLIDATE');
+    expect(card.e, 'элит с изменившимся геном').toBe(1);
+    expect(card.gene, 'повторён уже названный, но изменившийся ген').toBe(GENE.resist_oxidative);
+    expect(usedElite.has(1)).toBe(true);
+    expect(usedNiche.has(1)).toBe(true);
   });
 
   it('Карты детерминированы из телеметрии: карта несёт атрибуцию и одну-две контрмеры (C6)', () => {

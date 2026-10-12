@@ -23,7 +23,8 @@
  *
  * **Число розыгрышей — контракт (D79):** `1 + 2k + c` обращений к `rng.evo` на потомка, и все они
  * внутри `mutateInto`. Своих розыгрышей `evolve` не делает ни одного; обход слотов — по возрастанию
- * (§17.2), потому что порядок слотов и есть порядок обращений к потоку.
+ * (§17.2), потому что порядок слотов и есть порядок обращений к потоку. Иммигранты мягких мер
+ * порождаются тем же оператором и идут по потоку ПОСЛЕ всех потомков (D336).
  *
  * **Чисел игры в файле нет** (§18.5): μ — `population.eliteCount`, λ — остаток слотов, потомков на
  * родителя — их частное. Бюджет генов и амплитуда приходят из `MutationBudget` (D201, D213),
@@ -31,12 +32,14 @@
  */
 
 import type { ContentIndex } from '../content/index';
+import { wildTypeGenome } from '../genome/genome';
 import type { GenomeLimits } from '../genome/normalize';
 import type { Rng } from '../rng/sfc32';
 import type { GroupTelemetry } from '../sim/telemetry';
 import { emptyTelemetryLike } from '../sim/telemetry';
 
 import type { DiversityState } from './diversity';
+import { immigrantSlots, smallestNiche } from './diversity';
 import type { Fitness } from './fitness';
 import { UNEVALUATED } from './fitness';
 import type { MutationBudget, Population } from './population';
@@ -61,9 +64,11 @@ import { copyGenome, emptyPopulation, mutateInto } from './population';
  * «не оценён» (D208) берутся у соседней записи того же массива `Fitness` через `emptyTelemetryLike`,
  * и новый параметр ради одних только длин не нужен.
  *
- * `diversity` стоит последним параметром и телом пока не читается: мягкие меры §8.10 — «+1 ген
- * самой малой нише» и четыре иммигранта вместо четырёх худших элит (D27) — это T-0.8.3. Места, где
- * они врезаются, названы комментариями по ходу тела.
+ * `diversity` стоит последним параметром и несёт память мягких мер §8.10, уже продвинутую шагом
+ * поколения на ЭТОЙ популяции (T-0.8.3): пока `softPressure` включён, потомки самой малой ниши
+ * мутируют `min(3, budget.genes + 1)` генами (мера (б)), а `evolution.immigrants` последних мест
+ * списка элиты занимают иммигранты (мера (в), D27, D336). Мера (а), «жёсткие квоты», в фазу 0 не
+ * входит (D336) и живёт в отборе, а не здесь.
  */
 export function evolve(
   content: ContentIndex,
@@ -75,7 +80,6 @@ export function evolve(
   rng: Rng,
   diversity: DiversityState,
 ): { population: Population; fitness: Fitness[] } {
-  // `diversity` телом не читается: мягкие меры §8.10 — T-0.8.3 (разбор — в шапке функции).
   const size = population.size;
   const mu = population.eliteCount;
   const lambda = size - mu;
@@ -114,9 +118,12 @@ export function evolve(
     reordered[i] = fitness[from];
   }
 
-  // Мягкие меры §8.10 (T-0.8.3) врезаются здесь: `softPressureActive(diversity)` и `smallestNiche`
-  // по распределению ВСЕЙ оценённой популяции до отбора (D209), а бюджет генов малой ниши становится
-  // `min(3, budget.genes + 1)`. На дне 3 состояние пустое, и бюджет у всех потомков один.
+  // Мера (б) §8.10: пока мягкие меры включены (`diversity.softPressure` — его решает шаг поколения по
+  // H этой популяции, T-0.8.3), потомки самой малой ниши мутируют по `min(3, budget.genes + 1)` генам.
+  // Малая ниша считается по распределению ВСЕЙ оценённой популяции ДО отбора, то есть по `population.niches`
+  // входа, а не по нишам элиты нового поколения (D209). Выключены меры — бюджет у всех один.
+  const soft = diversity.softPressure;
+  const small = soft ? smallestNiche(population.niches, budget.nicheCount) : -1;
   const perParent = Math.trunc(lambda / mu);
 
   // 2. Каждый родитель → `λ/μ` потомков, слоты 16–63. Обход по возрастанию слота (§17.2): порядок
@@ -124,7 +131,8 @@ export function evolve(
   for (let parent = 0; parent < mu; parent++) {
     for (let child = 0; child < perParent; child++) {
       const slot = mu + parent * perParent + child;
-      const mutated = mutateInto(content, next, slot, parent, budget.genes, budget, limits, rng);
+      const genes = soft && next.niches[parent] === small ? Math.min(stride, budget.genes + 1) : budget.genes;
+      const mutated = mutateInto(content, next, slot, parent, genes, budget, limits, rng);
       next.parentIndex[slot] = parent;
       next.mutatedGenes.set(mutated, slot * stride);
       // `next.niches[slot]` НЕ присваивается: §8.17 ставит `niches` только элите, и разметку слотов
@@ -137,8 +145,40 @@ export function evolve(
     }
   }
 
-  // 3. Четыре иммигранта вместо четырёх худших среди слотов 0–15 (§8.10, D27) — T-0.8.3. Их план
-  // вычисляется ДО шага объяснения конвейера (D210), а применяется здесь, на шаге 5.
+  // 3. Мера (в) §8.10 (D27, D336): иммигранты вместо последних мест списка элиты — ПОСЛЕ потомков, как
+  // в §8.17: иммигрант, порождающий потомков до первой оценки, был бы вторым отличием от псевдокода.
+  // План (`immigrantSlots`) известен конвейеру ещё до шага объяснения (D210), здесь он применяется.
+  const replaced = immigrantSlots(content.tuning, diversity, mu);
+  if (replaced.length > 0) {
+    // Родителя потомков заменённой элиты в её слоте больше нет: `parentIndex` на него показал бы карте
+    // следующего поколения чужую дельту и чужой прирост, поэтому потомки остаются в популяции без
+    // происхождения — `parentIndex = −1` и пустой журнал, как у дикого типа (D336, §8.14).
+    const gone = new Uint8Array(mu);
+    for (const slot of replaced) gone[slot] = 1;
+    for (let slot = mu; slot < size; slot++) {
+      const parent = next.parentIndex[slot];
+      if (parent >= 0 && gone[parent] === 1) {
+        next.parentIndex[slot] = -1;
+        next.mutatedGenes.fill(-1, slot * stride, (slot + 1) * stride);
+      }
+    }
+    // Иммигрант — дикий тип плюс штатная мутация с бюджетом поколения, тем же оператором и теми же
+    // ограничениями, что у потомков (C6). Оператор рождает потомка в соседнем слоте ТОЙ ЖЕ популяции, а
+    // в `next` дикого типа нет, поэтому он строится в черновой популяции: родитель — слот 0, потомок —
+    // слот 1. Розыгрыши идут после всех потомков, по возрастанию слота (D79, §17.2).
+    const scratch = emptyPopulation(next.generation);
+    scratch.genomes.set(wildTypeGenome(content), 0);
+    for (const slot of replaced) {
+      const mutated = mutateInto(content, scratch, 1, 0, budget.genes, budget, limits, rng);
+      copyGenome(scratch, 1, next, slot);
+      // `−1` — не «слот родителя»: у иммигранта его нет (§8.3). Ниша остаётся меткой заменённой элиты
+      // до k-means следующего поколения; на состав волны это не влияет — `value = −1`, `composeWave`
+      // берёт только оценённых.
+      next.parentIndex[slot] = -1;
+      next.mutatedGenes.set(mutated, slot * stride);
+      reordered[slot] = unevaluated(shape);
+    }
+  }
 
   return { population: next, fitness: reordered };
 }

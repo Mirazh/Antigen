@@ -114,10 +114,10 @@ it('два генома внутри одной корзины таблицы AR
   expect(visualKey(alsoLow)).toBe(visualKey(low));
   expect(visualKey(across)).not.toBe(visualKey(low));
 
-  // Скорость: «<0,9: 1 жгутик · 0,9–1,2: 2 · 1,2–1,6: 3 · ≥1,6: 4».
-  const slow = wildWith(GENE.speed, 900);
-  const alsoSlow = wildWith(GENE.speed, 1199);
-  const faster = wildWith(GENE.speed, 1200);
+  // Скорость (D283): «<1,15: круг без жгутиков · 1,15–1,4: k 1,7 и 2 · 1,4–1,6: k 1,95 и 3 · ≥1,6: k 2,2 и 4».
+  const slow = wildWith(GENE.speed, 1150);
+  const alsoSlow = wildWith(GENE.speed, 1399);
+  const faster = wildWith(GENE.speed, 1400);
   expect(visualKey(alsoSlow)).toBe(visualKey(slow));
   expect(visualKey(faster)).not.toBe(visualKey(slow));
 
@@ -516,12 +516,14 @@ describe('genome', () => {
     // Четыре промилле формулы `cost_k` плюс два поля, которые T-0.2.4 добавила вместе с
     // `expectedDamage`: сам геном (стойкости и оболочка для `dpsEffective`, §5.3) и скорость
     // класса (`crossTicks = 1024 / speedUnitsPerTick`). Скорость обязана совпадать с полем
-    // фенотипа: выражение §7.6 у них общее.
+    // фенотипа: выражение §7.6 у них общее. Порог стромы (D309) — не из генома, а из контента:
+    // `flowFieldClass` — единственное место, где он попадает в класс.
     expect(flowFieldClass(content, g)).toEqual({
       burrowPermille: 400,
       resistSignalPermille: 300,
       towerFearPermille: 200,
       pathPreferencePermille: -600,
+      stromaPathPreferencePermille: 500,
       genome: g,
       speedUnitsPerTick: 61,
     });
@@ -541,8 +543,8 @@ describe('quantizeForVisual', () => {
   it('кладёт дикий тип в корзины «нет отклонения»', () => {
     const q = quantizeForVisual(wildTypeGenome(content));
     expect(Array.from(q)).toEqual([
-      1, // speed 1.0 → 0,9–1,2: два жгутика
-      1, // hp 1.0 → 0,8–1,5: диск 0,45r
+      0, // speed 1.0 → <1,15: круг без жгутиков (D283)
+      1, // hp 1.0 → 0,8–1,5: пятно 0,42r (D284)
       0, // resist_kinetic 0 → сектор пуст
       0, // resist_oxidative
       0, // resist_enzymatic
@@ -567,7 +569,7 @@ describe('quantizeForVisual', () => {
   });
 
   it('квантует прототипные гены по всем порогам ART §4.1: speed, hp, три стойкости, armor_shell', () => {
-    // Критерий карточки берёт по одному порогу на строку (speed 1,2 · hp 1,5 · resist 0,3 —
+    // Критерий карточки берёт по одному порогу на строку (speed 1,4 · hp 1,5 · resist 0,3 —
     // и только у `resist_kinetic`), поэтому шесть из четырнадцати порогов таблицы не переходит
     // ни один тест: сдвиг такого порога на единицу оставляет прогон зелёным, а корзины
     // `resist_oxidative` и `resist_enzymatic` не наблюдаемы вовсе — дикий тип держит их на нуле.
@@ -577,15 +579,16 @@ describe('quantizeForVisual', () => {
     // Ниже — по точке с каждой стороны каждого порога; все значения внутри диапазонов C5
     // (speed 0,6–2,0 · hp 0,5–4,0 · стойкости 0–0,8 · armor_shell 0–30), то есть достижимы.
 
-    // `speed` — жгутики: «<0,9: 1 · 0,9–1,2: 2 · 1,2–1,6: 3 · ≥1,6: 4». Границы полуоткрыты снизу.
-    expect(bucketOf(GENE.speed, 899)).toBe(0);
-    expect(bucketOf(GENE.speed, 900)).toBe(1);
-    expect(bucketOf(GENE.speed, 1199)).toBe(1);
-    expect(bucketOf(GENE.speed, 1200)).toBe(2);
+    // `speed` — форма тела и жгутики (D283): «<1,15: круг без жгутиков · 1,15–1,4: k 1,7 и 2 ·
+    // 1,4–1,6: k 1,95 и 3 · ≥1,6: k 2,2 и 4». Границы полуоткрыты снизу.
+    expect(bucketOf(GENE.speed, 1149)).toBe(0);
+    expect(bucketOf(GENE.speed, 1150)).toBe(1);
+    expect(bucketOf(GENE.speed, 1399)).toBe(1);
+    expect(bucketOf(GENE.speed, 1400)).toBe(2);
     expect(bucketOf(GENE.speed, 1599)).toBe(2);
     expect(bucketOf(GENE.speed, 1600)).toBe(3);
 
-    // `hp` — внутренний диск: «0,30r (≤0,8) · 0,45r (0,8–1,5) · 0,60r (1,5–2,5) · 0,75r (>2,5)».
+    // `hp` — внутренний диск: «0,30r (≤0,8) · 0,42r (0,8–1,5) · 0,66r (1,5–2,5) · 0,80r (>2,5)» (D284).
     // Здесь границы полуоткрыты сверху: крайние записи строки читаются как `≤` и `>`.
     expect(bucketOf(GENE.hp, 800)).toBe(0);
     expect(bucketOf(GENE.hp, 801)).toBe(1);

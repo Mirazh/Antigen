@@ -31,12 +31,15 @@ import { describe, expect, it } from 'vitest';
 
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
+import paletteStainJson from '@antigen/content/data/palette-stain.json';
 import paletteJson from '@antigen/content/data/palette.json';
+import presentationJson from '@antigen/content/data/presentation.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
 import biomeSchema from '@antigen/content/schema/biome.schema.json';
 import geneSchema from '@antigen/content/schema/gene.schema.json';
 import paletteSchema from '@antigen/content/schema/palette.schema.json';
+import presentationSchema from '@antigen/content/schema/presentation.schema.json';
 import towerSchema from '@antigen/content/schema/tower.schema.json';
 import tuningSchema from '@antigen/content/schema/tuning.schema.json';
 
@@ -101,12 +104,20 @@ const tuning = tuningJson as unknown as {
     ceilingMaxPermille: number;
     spawnInterval: { min: number; max: number; total: number };
     phenoEntropyThreshold: number;
+    entropyGenerations: number;
     degenerateK: number;
     degenerateArmGen: number;
     degenerateHysteresisPermille: number;
   };
   difficulty: Record<string, { niches: number }>;
-  run: { coreHp: number; coreHpRestore: boolean; leakDamageDivisor: number; scoreMultPermille: Record<string, number> };
+  run: {
+    coreHp: number;
+    coreHpRestore: boolean;
+    leakDamageDivisor: number;
+    stepDownLeakPermille: number;
+    stepDownWaves: number;
+    scoreMultPermille: Record<string, number>;
+  };
   timers: Record<string, unknown>;
   fitnessWeights: {
     coreDamage: number;
@@ -118,6 +129,7 @@ const tuning = tuningJson as unknown as {
     lifetimeNormTicks: Record<string, number>;
   };
   worker: { deadlineMs: number; stepBudgetMs: number };
+  movement: { stromaPathPreferencePermille: number };
 };
 
 /**
@@ -130,6 +142,17 @@ const tuning = tuningJson as unknown as {
  * нельзя, §17.1).
  */
 const palette = paletteJson as unknown as Record<string, unknown> & { derived: Record<string, unknown> };
+
+/**
+ * Палитра живого поля «Препарат» (D281, D282): те же одиннадцать ролей D139 против той же схемы, плюс объект
+ * `living` — тона ткани, крови, органа и микроба, которых среди ролей нет.
+ */
+const paletteStain = paletteStainJson as unknown as Record<string, unknown> & { derived: Record<string, unknown> };
+
+/** Числа представления вне `contentHash` (D286, D159): пороги состояний органа-ядра. */
+const presentation = presentationJson as unknown as {
+  coreStates: { damagedBelowPermille: number; criticalAtOrBelowPermille: number };
+};
 
 /**
  * Одиннадцать ролей D139 в порядке таблицы ART §2.1. Список выписан здесь, а не взят из ключей
@@ -202,26 +225,44 @@ it('каждый файл data проходит свою схему', () => {
   expect(tuning.run.coreHpRestore).toBe(true);
   expect(tuning.run.leakDamageDivisor).toBe(1);
 
-  // `palette.json` — тоже файл-объект (см. комментарий у константы `palette`). Ветка дописана
-  // T-0.5.2: список `validators` выше обходит агрегаты `{ id: запись }`, а палитра — не агрегат.
+  // Палитры — файлы-объекты (см. комментарий у константы `palette`). Ветка дописана T-0.5.2: список
+  // `validators` выше обходит агрегаты `{ id: запись }`, а палитра — не агрегат. Палитр две: эталон
+  // `infographic` и живое поле «Препарат» (D281); обе идут против одной схемы.
   const validatePalette = ajv.compile(paletteSchema);
-  const paletteOk = validatePalette(palette);
-  expect(
-    paletteOk,
-    `palette.json:\n${paletteOk ? '' : ajv.errorsText(validatePalette.errors, { separator: '\n' })}`,
-  ).toBe(true);
-  // D139: ролей ровно одиннадцать, ни одной сверх. Схема ловит и лишнюю роль
-  // (`additionalProperties: false`), и потерянную (`required`), — здесь то же сказано поимённо,
-  // чтобы отчёт называл виновную роль, а не «файл не прошёл схему».
-  for (const role of PALETTE_ROLES) {
-    expect(palette[role], `palette.json: нет роли «${role}» (D139)`).toBeTypeOf('string');
+  for (const [name, file] of [
+    ['palette.json', palette],
+    ['palette-stain.json', paletteStain],
+  ] as const) {
+    const ok = validatePalette(file);
+    expect(ok, `${name}:\n${ok ? '' : ajv.errorsText(validatePalette.errors, { separator: '\n' })}`).toBe(true);
+    // D139: одиннадцать ролей. Схема ловит и лишнюю роль (`additionalProperties: false`), и
+    // потерянную (`required`), — здесь то же сказано поимённо, чтобы отчёт называл виновную роль, а не
+    // «файл не прошёл схему».
+    for (const role of PALETTE_ROLES) {
+      expect(file[role], `${name}: нет роли «${role}» (D139)`).toBeTypeOf('string');
+    }
+    // Производный тон стенки обязателен (ART §2.1): он есть у всех направлений, и барьеры красятся им
+    // же. `panel` необязателен, и у `infographic` его нет. Тона интерфейса вне ролей (D282) нужны обеим
+    // палитрам: интерфейс один на любое поле.
+    expect(file.derived.wall, `${name}: нет производного тона derived.wall`).toBeTypeOf('string');
+    expect(file.interface, `${name}: нет объекта interface (D282)`).toBeTypeOf('object');
   }
-  expect(sortedKeys(palette), 'palette.json: одиннадцать ролей D139 плюс derived').toHaveLength(
-    PALETTE_ROLES.length + 1,
+  // Сверх ролей — ровно объекты D282: `derived`, `interface`, а у живого поля ещё `living`.
+  expect(sortedKeys(palette), 'palette.json: роли D139, derived и interface').toHaveLength(PALETTE_ROLES.length + 2);
+  expect(sortedKeys(paletteStain), 'palette-stain.json: роли D139, derived, interface и living').toHaveLength(
+    PALETTE_ROLES.length + 3,
   );
-  // Производный тон стенки обязателен (ART §2.1): он есть у всех пяти направлений, и барьеры
-  // красятся им же. `panel` необязателен, и у `infographic` его нет.
-  expect(palette.derived.wall, 'palette.json: нет производного тона derived.wall').toBeTypeOf('string');
+  // Тона интерфейса одинаковы у обеих палитр (D282): интерфейс не меняется вместе с полем.
+  expect(paletteStain.interface).toEqual(palette.interface);
+
+  // Числа представления (D286): пороги состояний ядра — промилле, критическое строго ниже повреждения.
+  const validatePresentation = ajv.compile(presentationSchema);
+  const presentationOk = validatePresentation(presentation);
+  expect(
+    presentationOk,
+    `presentation.json:\n${presentationOk ? '' : ajv.errorsText(validatePresentation.errors, { separator: '\n' })}`,
+  ).toBe(true);
+  expect(presentation.coreStates).toEqual({ damagedBelowPermille: 700, criticalAtOrBelowPermille: 250 });
 
   // Индексы генов образуют 0–21 без пропусков и дублей.
   expect(sortedKeys(genes)).toHaveLength(GENE_COUNT);
@@ -480,6 +521,10 @@ describe('tuning.json', () => {
       'difficulty.carrier.leakTargetPermille',
       'difficulty.outbreak.leakTargetPermille',
       'difficulty.pandemic.leakTargetPermille',
+      // Порог стромы 0 ‰ — строма открыта каждому классу, как до D309: порог, а не знаменатель.
+      'movement.stromaPathPreferencePermille',
+      // Порог плохой волны D132 0 ‰ — плохой считается любая утечка: порог, а не знаменатель (D335).
+      'run.stepDownLeakPermille',
     ].includes(key);
   }
 
@@ -638,6 +683,47 @@ describe('tuning.json', () => {
     }
   });
 
+  it('схема держит порог стромы в границах 0…1000 ‰ (D309)', () => {
+    // Порог сравнивается с |path_preference| в промилле (C5: −1…+1 = ±1000): отрицательный открыл бы
+    // строму всем молча, больше 1000 ‰ — не открыл бы никому. Границы включительны.
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['movement', 'stromaPathPreferencePermille'];
+    expect(tuning.movement.stromaPathPreferencePermille).toBe(500);
+    expect(validate(withValue(path, -1)), 'меньше нуля').toBe(false);
+    expect(validate(withValue(path, 1001)), 'больше 1000 ‰').toBe(false);
+    expect(validate(withValue(path, 0)), 'ровно ноль').toBe(true);
+    expect(validate(withValue(path, 1000)), 'ровно 1000 ‰').toBe(true);
+  });
+
+  it('схема держит порог правила D132 в границах 0…1000 ‰ и серию не короче одной волны (D335)', () => {
+    // Порог — доля утечки волны, промилле: отрицательный сделал бы плохой каждую волну, больше
+    // 1000 ‰ — ни одну, и ни то ни другое не читается как настройка. Серия в ноль волн означала
+    // бы ступень без единой плохой волны, то есть бюджет, понижённый с первого отчёта.
+    const validate = makeAjv().compile(tuningSchema);
+    const threshold = ['run', 'stepDownLeakPermille'];
+    expect(tuning.run.stepDownLeakPermille).toBe(600);
+    expect(validate(withValue(threshold, -1)), 'порог меньше нуля').toBe(false);
+    expect(validate(withValue(threshold, 1001)), 'порог больше 1000 ‰').toBe(false);
+    expect(validate(withValue(threshold, 0)), 'порог ровно ноль').toBe(true);
+    expect(validate(withValue(threshold, 1000)), 'порог ровно 1000 ‰').toBe(true);
+    expect(validate(withValue(threshold, 600.5)), 'дробный порог').toBe(false);
+
+    const waves = ['run', 'stepDownWaves'];
+    expect(tuning.run.stepDownWaves).toBe(2);
+    expect(validate(withValue(waves, 0)), 'серия в ноль волн').toBe(false);
+    expect(validate(withValue(waves, 1)), 'серия в одну волну').toBe(true);
+    expect(validate(withValue(waves, 2.5)), 'дробная серия').toBe(false);
+  });
+
+  it('схема держит серию мягкого давления не короче одного поколения (D18)', () => {
+    const validate = makeAjv().compile(tuningSchema);
+    const path = ['evolution', 'entropyGenerations'];
+    expect(tuning.evolution.entropyGenerations).toBe(2);
+    expect(validate(withValue(path, 0)), 'ноль поколений').toBe(false);
+    expect(validate(withValue(path, 1)), 'одно поколение').toBe(true);
+    expect(validate(withValue(path, 1.5)), 'дробное число поколений').toBe(false);
+  });
+
   it('схема держит диапазон числа ниш 3–5', () => {
     // §8.18: `nicheCount` 4, диапазон 3–5. Ниш вне диапазона — набор долей, которого в файле нет
     // (проверку связи с ним держат загрузчик ядра и проверка ниже), и k-means на двух кластерах.
@@ -709,7 +795,7 @@ describe('tuning.json', () => {
     expect(tuning.evolution.evalBudgetMin).toBeGreaterThan(0); // минимум бюджета оценки, D30
     expect(tuning.evolution.kmeansIterations).toBeGreaterThan(0); // итераций k-means, §8.9
     expect(tuning.evolution.ceilingMaxPermille).toBeGreaterThan(0); // максимум потолка адаптации, §8.15
-    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 30), §8.11
+    expect(tuning.evolution.spawnInterval.min).toBeGreaterThan(0); // clamp(600 / групп, 10, 100), §8.11, D332
     expect(tuning.evolution.spawnInterval.max).toBeGreaterThanOrEqual(tuning.evolution.spawnInterval.min);
     expect(tuning.evolution.spawnInterval.total).toBeGreaterThan(0);
     for (const id of Object.keys(tuning.fitnessWeights.lifetimeNormTicks).sort()) {
@@ -719,12 +805,12 @@ describe('tuning.json', () => {
 
   it('несёт числа §8.18, которых схема §24.3 не знала (дефект Y04)', () => {
     // Штрафы «застрял» и «выжившие на потолке» (3000 / 3000), итерации k-means (8), интервал
-    // спавна (10 / 30 / 600 тиков) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
+    // спавна (10 / 100 / 600 тиков, D332) и максимум потолка адаптации (6000 ‰) — таблица §8.18. Без них
     // день 3 писал бы литералы в ядре против §18.5.
     expect(tuning.fitnessWeights.stuckPenalty).toBe(3000);
     expect(tuning.fitnessWeights.capPenalty).toBe(3000);
     expect(tuning.evolution.kmeansIterations).toBe(8);
-    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 30, total: 600 });
+    expect(tuning.evolution.spawnInterval).toEqual({ min: 10, max: 100, total: 600 });
     expect(tuning.evolution.ceilingMaxPermille).toBe(6000);
     // D201: множитель очков — объект по сложностям (§12.5), а не скаляр.
     expect(tuning.run.scoreMultPermille).toEqual({ carrier: 800, outbreak: 1000, pandemic: 1300 });
@@ -776,7 +862,8 @@ describe('tuning.json', () => {
       // §11.4 D11: `B(w) = 100 + 25w + 2w²`; `B_eff = 1.5·B(w)` на босс-волнах 5/10/15/20.
       biomass: { b0: 100, a: 25, b: 2, bossMultPermille: 1500, bossWaves: [5, 10, 15, 20] },
       // §8.18 целиком: мю/лямбда 16/48, популяция 64, сиды 4, пороги и гистерезисы §8.10 (D18),
-      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201).
+      // потолок адаптации §8.15 (D17), доли ниш §8.11, ступени деградации §8.12 (D201), потолок
+      // межгруппового интервала 100 (D332).
       evolution: {
         population: 64,
         mu: 16,
@@ -785,12 +872,14 @@ describe('tuning.json', () => {
         seedsPerGenome: 4,
         entropyThresholdRel: 600,
         entropyHysteresisPermille: 1150,
+        // §8.10, D18: мягкие меры включаются при H ниже порога два поколения подряд.
+        entropyGenerations: 2,
         degenerateK: 4,
         ceilingA: 1000,
         ceilingB: 150,
         ceilingMaxPermille: 6000,
         kmeansIterations: 8,
-        spawnInterval: { min: 10, max: 30, total: 600 },
+        spawnInterval: { min: 10, max: 100, total: 600 },
         nicheShares: { 3: [45, 33, 22], 4: [40, 25, 20, 15], 5: [35, 25, 18, 12, 10] },
         phenoEntropyThreshold: 1500,
         degenerateArmGen: 6,
@@ -799,26 +888,27 @@ describe('tuning.json', () => {
         immigrants: 4,
         evalBudgetMin: 60,
       },
-      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213).
+      // §12.3: таблица профилей сложности; фаза 0 идёт на `outbreak` (D213). Амплитуды 285 / 420 / 500 (D337;
+      // по D334 были 285 / 280 / 300) и множитель `pandemic` 1100 — стартовые строки D334 (были 150 / 250 / 350 и 1200).
       difficulty: {
         carrier: {
           biomassMultPermille: 850,
           mutationGenes: 1,
-          mutationAmplitudePermille: 150,
+          mutationAmplitudePermille: 285,
           niches: 3,
           leakTargetPermille: 100,
         },
         outbreak: {
           biomassMultPermille: 1000,
           mutationGenes: 2,
-          mutationAmplitudePermille: 250,
+          mutationAmplitudePermille: 420,
           niches: 4,
           leakTargetPermille: 250,
         },
         pandemic: {
-          biomassMultPermille: 1200,
+          biomassMultPermille: 1100,
           mutationGenes: 3,
-          mutationAmplitudePermille: 350,
+          mutationAmplitudePermille: 500,
           niches: 5,
           leakTargetPermille: 450,
         },
@@ -830,6 +920,9 @@ describe('tuning.json', () => {
         coreHp: 667,
         coreHpRestore: true,
         leakDamageDivisor: 1,
+        // D132 в редакции D335: плохая волна — утечка выше 60 %, ступень после двух подряд.
+        stepDownLeakPermille: 600,
+        stepDownWaves: 2,
         scoreMultPermille: { carrier: 800, outbreak: 1000, pandemic: 1300 },
       },
       // D23: 60 с и 75 с перед боссом, 20 тиков в секунду (§17.2).
@@ -847,6 +940,8 @@ describe('tuning.json', () => {
       },
       // C2 и §8.12: дедлайн 5 с от входа в `report`, срез главного потока 4 мс (D201).
       worker: { deadlineMs: 5000, stepBudgetMs: 4 },
+      // D309: строму проходит класс с |path_preference| ≥ 0,5 (или `tower_fear` > 0).
+      movement: { stromaPathPreferencePermille: 500 },
     });
   });
 });

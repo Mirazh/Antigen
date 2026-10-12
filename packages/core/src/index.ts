@@ -48,6 +48,7 @@ export {
   neighbor,
   shift,
   walkable,
+  walksStroma,
 } from './grid/grid';
 export { canPlace } from './grid/can-place';
 
@@ -85,6 +86,7 @@ export type {
   TuningEvolution,
   TuningFitnessWeights,
   TuningJson,
+  TuningMovement,
   TuningRun,
   TuningSpawnInterval,
   TuningTimers,
@@ -119,9 +121,9 @@ export {
 export { NICHE_FEATURE_COUNT, nicheFeatures, quantizeForNiche, quantizeForVisual, visualKey } from './genome/quantize';
 // genome/normalize — T-0.3.2. Имени `normalizeGenome` не существует: план и §7.5 называют так пару
 // `normalizeMutation` + `normalizeFull`, а не отдельную функцию. Из дня 8 в день 3 решением D203
-// вернулся шаг починки D131; правило 8 при этом действует только в `normalizeFull` (так его
-// называет D203), а его подключение в `normalizeMutation` и тест на 1 000 поколений остаются за
-// T-0.8.2. `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
+// вернулся шаг починки D131; правило 8 день 3 подключил только к `normalizeFull` (так его называет
+// D203), а в `normalizeMutation` его подключил T-0.8.2 вместе с тестом на 1 000 поколений
+// (`ceiling.test.ts`). `GenomeLimits` — уже вычисленные ограничения вместо номера волны (D202).
 export type { GenomeLimits } from './genome/normalize';
 export { ceiling, deviationSumPermille, normalizeFull, normalizeMutation } from './genome/normalize';
 
@@ -152,7 +154,17 @@ export { evalBiomass, evalMaxCost, evalSeeds, evaluate, evaluateIter, homogeneou
 // сигнатур не трогает. `evolve` получает `content` и `GenomeLimits` вместо номера волны (D202) —
 // разбор при самой функции. `generationLimits` — вся арифметика волны D202 одним именем.
 export type { DiversityState } from './evolve/diversity';
-export { emptyDiversity } from './evolve/diversity';
+export {
+  advanceDiversity,
+  degenerateArmed,
+  emptyDiversity,
+  entropyPermille,
+  entropyThreshold,
+  entropyThresholdOf,
+  phenoEntropyPermille,
+  smallestNiche,
+  softPressureActive,
+} from './evolve/diversity';
 export { select } from './evolve/select';
 export { evolve } from './evolve/evolve';
 // `stepGenerationIter` и его пара «сделано / всего» — T-0.6.3 (D265): генераторная форма нужна
@@ -168,6 +180,34 @@ export { generationLimits, stepGeneration, stepGenerationIter } from './evolve/g
 // ниш берётся из него и только из него (D209), разбор в шапке функции.
 export { biomass, biomassDiff } from './compose/biomass';
 export { assignDelays, assignEntrances, buildChampion, composeWave, wildTypeWave } from './compose/compose';
+
+// Доход за волну — §11.2 и D12, включённые в фазе 0 решением D278. Живёт в ядре, а не в `apps/game`:
+// число уезжает в снапшот забега и в отчёт бота дня 8, и второй его счёт на стороне представления
+// разошёлся бы с первым молча.
+export { waveIncome, waveIncomeParts } from './economy';
+export type { WaveIncomeParts } from './economy';
+
+// Вход конвейера забега — общий для автомата забега `apps/game` и раннера ботов `sim-cli` (T-0.8.4):
+// две копии сборки разошлись бы молча, и автономные забеги мерили бы не ту игру.
+export {
+  COMPOSE_STREAM,
+  EVO_STREAM,
+  SIM_STREAM,
+  battleSeed,
+  evalBudgetOf,
+  evolutionStream,
+  fallbackWaveSpec,
+  firstWaveSpec,
+  lockedGenes,
+  runArsenal,
+  runBudget,
+  startPopulation,
+} from './run/inputs';
+
+// Правило D132 в редакции D335 — одна функция на троих: автомат забега, раннер ботов и (с дня 10)
+// проверка реплея. Ступень в файл реплея не пишется, а выводится из утечек проверенных волн.
+export type { StepDownState } from './run/step-down';
+export { initialStepDown, lowerDifficulty, runBudgetAt, stepDownAfterWave, stepDownBudget } from './run/step-down';
 
 // explain — T-0.4.4, последний шаг дня 4. Наружу уходят два имени: сама функция и `Arsenal`, без
 // которого её не вызвать (D114). Третье имя контракта карточки — `MutationCard` — стоит в бочке с
@@ -204,6 +244,7 @@ export { accumulate, collectTelemetry, emptyTelemetry, emptyTelemetryLike, sumTe
 export type { TowerField } from './sim/towers';
 export {
   PERIODIC_INTERVAL_TICKS,
+  PERIODIC_UNITS_PER_HP,
   RETARGET_INTERVAL_TICKS,
   aoeTargets,
   applyDamage,
@@ -211,7 +252,7 @@ export {
   bakeTowerField,
   dpsEffective,
   hitTicksEff,
-  periodicDamage,
+  periodicUnits,
   priorityKey,
   selectTarget,
   slowPermilleAt,
@@ -245,7 +286,7 @@ export { DeathCause, stepWave, waveOver } from './sim/step';
 // `finishWave` дописала T-0.5.5 (D251): конец волны — хэш, запись `WAVE_END` и сборка
 // `WaveResult` — пишется одним слоем, и зовут его оба пути, раннер и лок-степ представления.
 export type { WaveResult } from './sim/simulate';
-export { finishWave, simulateWave } from './sim/simulate';
+export { finishWave, leakPermille, simulateWave } from './sim/simulate';
 export { PROTO_TOWER_IDS, protoLayout } from './sim/proto-layout';
 
 // sim — T-0.1.7. Проба детерминизма: временная оснастка критерия дня 1, её место днём 2 занимают
@@ -280,7 +321,17 @@ export { packFitness, packTelemetry, unpackFitness, unpackTelemetry } from './wo
 
 // flowfield — T-0.1.6; полные слагаемые `costK` и `expectedDamage` дописала T-0.2.4, упаковку
 // полей волны в `SimState.flow` — T-0.2.3. Пятое слагаемое `cost_k` (`edema_penalty`) приходит
-// вместе с зонами после раннего доступа (D24).
+// вместе с зонами после раннего доступа (D24). `buildBaseField` — то же базовое поле с направлениями:
+// по ним бот `dense` шёл кратчайшим маршрутом D329, не заводя своей копии цен клеток; с D333 бот ходит
+// путями дикого типа (`flowFieldClass` + `buildFlowField`), а поле остаётся примитивом ядра.
 export type { ClassParams, FlowField } from './flowfield/flowfield';
-export { INF, buildDistBase, buildFlowField, costK, expectedDamage, passableFor } from './flowfield/flowfield';
+export {
+  INF,
+  buildBaseField,
+  buildDistBase,
+  buildFlowField,
+  costK,
+  expectedDamage,
+  passableFor,
+} from './flowfield/flowfield';
 export { IntMinHeap } from './flowfield/heap';

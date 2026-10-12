@@ -106,7 +106,7 @@ describe('T-0.6.6 · кадровый цикл боевой волны', () => {
     const ticker = tickerStub();
     const loop = loopStub();
     const scene = layersWith(0);
-    const trace: RunRenderTrace = { peakViews: 0 };
+    const trace: RunRenderTrace = { peakViews: 0, minCoreHp: Number.POSITIVE_INFINITY };
     void advanceOnFrames(ticker.host, loop, scene.layers, trace);
 
     ticker.frame();
@@ -131,7 +131,7 @@ describe('T-0.6.6 · кадровый цикл боевой волны', () => {
     const ticker = tickerStub();
     const loop = loopStub();
     const scene = layersWith(3);
-    const trace: RunRenderTrace = { peakViews: 0 };
+    const trace: RunRenderTrace = { peakViews: 0, minCoreHp: Number.POSITIVE_INFINITY };
     void advanceOnFrames(ticker.host, loop, scene.layers, trace);
 
     ticker.frame();
@@ -154,7 +154,7 @@ describe('T-0.6.6 · кадровый цикл боевой волны', () => {
     const ticker = tickerStub();
     const loop = loopStub();
     const scene = layersWith(2);
-    const trace: RunRenderTrace = { peakViews: 0 };
+    const trace: RunRenderTrace = { peakViews: 0, minCoreHp: Number.POSITIVE_INFINITY };
     let finished = false;
     const running = advanceOnFrames(ticker.host, loop, scene.layers, trace).then(() => {
       finished = true;
@@ -178,7 +178,7 @@ describe('T-0.6.6 · кадровый цикл боевой волны', () => {
     const ticker = tickerStub();
     const loop = loopStub();
     const scene = layersWith(0);
-    const trace: RunRenderTrace = { peakViews: 0 };
+    const trace: RunRenderTrace = { peakViews: 0, minCoreHp: Number.POSITIVE_INFINITY };
     const running = advanceOnFrames(ticker.host, loop, scene.layers, trace).then(
       () => 'доиграна',
       (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)),

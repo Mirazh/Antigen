@@ -109,6 +109,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CoreClient, EvolveRequest, MessageEndpoint } from '../src/worker/client';
 import { createClient, measureMsPerRun } from '../src/worker/client';
 import { attachDispatcher, createDispatcher } from '../src/worker/dispatch';
+import { withFailover } from '../src/worker/fallback';
 
 const raw: RawContentFiles = {
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -151,6 +152,9 @@ const START_GENERATION_STREAM = 0;
 
 /** Второе поколение подряд: в него и везёт `prevCentroids` первого (D209). */
 const NEXT_GENERATION = GENERATION + 1;
+
+/** Сколько сидов перебирает тест центроидов, прежде чем объявить фикстуру негодной. */
+const CENTROID_SEED_PROBES = 12;
 
 /**
  * Сид второй волны забега — любой ДРУГОЙ, лишь бы не первый.
@@ -243,13 +247,13 @@ function testArsenal(): Arsenal {
  * Стартовая популяция забега: поток `rng.evo` с номером НОЛЬ (D218) — шаги поколения нумеруются с
  * единицы, и взять для неё `evo/1` значило бы прокрутить одну последовательность дважды.
  */
-function testPopulation(): Population {
+function testPopulation(seed: number = SEED): Population {
   const budget = testBudget();
   return initialPopulation(
     content,
     budget,
     generationLimits(content.tuning, COMPLETED_WAVE, budget),
-    stream(SEED, EVO_STREAM, START_GENERATION_STREAM),
+    stream(seed, EVO_STREAM, START_GENERATION_STREAM),
   );
 }
 
@@ -258,8 +262,8 @@ function testPopulation(): Population {
  *
  * Пустым его не берёт ни один тест этого файла, и это не вкус: `emptyDiversity()` — ровно то, что
  * фабрикует сторона, ПОТЕРЯВШАЯ состояние, и на пустом входе «вернул пришедшее» неотличимо от
- * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; мера здесь
- * не считается вовсе — тела мягкого давления пишет T-0.8.3.
+ * «выдумал пустое». Все четыре поля разведены и разнотипны, поэтому провод виден целиком; шаг
+ * поколения продвигает два из них (T-0.8.3), а поля детектора вырождения не трогает вовсе.
  */
 function carriedDiversity(): DiversityState {
   return { belowThresholdGenerations: 2, softPressure: true, degenerateGenerations: 1, armedFromGeneration: 6 };
@@ -271,8 +275,9 @@ function carriedDiversity(): DiversityState {
  * @param population популяция поколения; её буферы уедут переносом
  * @param generation номер поколения — он же сидирует оценку (`evalSeeds`), поэтому параметром, а не
  *                   константой: второе поколение подряд обязано идти со своим номером
+ * @param seed мастер-сид забега; умолчание — `SEED`, остальные нужны тесту центроидов (см. ниже)
  */
-function testRequest(population: Population, generation: number = GENERATION): EvolveRequest {
+function testRequest(population: Population, generation: number = GENERATION, seed: number = SEED): EvolveRequest {
   return {
     layout: protoLayout(content, biome),
     arsenal: testArsenal(),
@@ -283,10 +288,10 @@ function testRequest(population: Population, generation: number = GENERATION): E
     difficulty: DIFFICULTY,
     evalBudget: {
       runs: population.size * TEST_SEEDS,
-      seeds: evalSeeds(SEED, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
+      seeds: evalSeeds(seed, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
       only: 'all',
     },
-    masterSeed: SEED,
+    masterSeed: seed,
     generation,
     diversity: carriedDiversity(),
     deadlineMs: content.tuning.worker.deadlineMs,
@@ -303,11 +308,13 @@ function testRequest(population: Population, generation: number = GENERATION): E
  * @param population популяция поколения; шаг 2 пишет разметку ниш прямо в неё
  * @param prevCentroids центроиды прошлого поколения или `null` на первом (D209)
  * @param generation номер поколения: он же сидирует оценку и поток эволюции
+ * @param seed мастер-сид забега; умолчание — `SEED`
  */
 function stepGenerationAt(
   population: Population,
   prevCentroids: Int32Array | null,
   generation: number,
+  seed: number = SEED,
 ): GenerationResult {
   return stepGeneration(
     content,
@@ -320,14 +327,40 @@ function stepGenerationAt(
     DIFFICULTY,
     {
       runs: population.size * TEST_SEEDS,
-      seeds: evalSeeds(SEED, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
+      seeds: evalSeeds(seed, COMPLETED_WAVE + 1, generation, TEST_SEEDS),
       only: 'all',
     },
-    stream(SEED, EVO_STREAM, generation),
-    SEED,
+    stream(seed, EVO_STREAM, generation),
+    seed,
     generation,
     carriedDiversity(),
   );
+}
+
+/**
+ * Сид забега, на котором второе поколение «с центроидами первого» и «без них» размечает ниши по-разному.
+ *
+ * Это свойство пары (популяция, зерно k-means++), а не кода: на части пар k-means++ раздаёт id в том
+ * же порядке, что и сопоставление с прежними центроидами, и тогда проверка «центроиды доехали» была бы
+ * тавтологией — подставляющий `null` диспетчер неотличим от исправного. Популяцию двигает калибровка
+ * (амплитуда мутаций, темп выпуска — D332, D334), поэтому сид подбирается от `SEED` вверх: первый, на
+ * котором разметки расходятся. Нет такого среди пробных — фикстура негодна, и тест говорит об этом
+ * вслух, а не проходит молча. Номер поколения подобрать нельзя: он равен `pop.generation` (C6).
+ */
+function centroidSensitiveSeed(): number {
+  for (let probe = 0; probe < CENTROID_SEED_PROBES; probe++) {
+    const seed = SEED + probe;
+    const first = stepGenerationAt(testPopulation(seed), null, GENERATION, seed);
+    const withPrev = stepGenerationAt(
+      structuredClone(first.population),
+      Int32Array.from(first.centroids),
+      NEXT_GENERATION,
+      seed,
+    );
+    const without = stepGenerationAt(structuredClone(first.population), null, NEXT_GENERATION, seed);
+    if (Array.from(withPrev.population.niches).join() !== Array.from(without.population.niches).join()) return seed;
+  }
+  throw new Error('среди пробных сидов нет такого, где центроиды двигают разметку ниш');
 }
 
 /**
@@ -451,6 +484,7 @@ function connected(): CoreClient {
  * @param ticks тиков на шаг: 1, 2 или 3 (§17.7)
  * @param actions действия игрока волны целиком; нужные тику отбирает `stepWave` ядра (D190)
  * @param coreHp перенесённый остаток HP ядра (D260); без него волна берёт `tuning.run.coreHp`
+ * @param spec состав волны; без него — `testSpec()`
  */
 async function playWave(
   client: CoreClient,
@@ -458,8 +492,9 @@ async function playWave(
   ticks: 1 | 2 | 3 = 1,
   actions: Action[] = [],
   coreHp?: number,
+  spec: WaveSpec = testSpec(),
 ): Promise<{ result: WaveResult; steps: number }> {
-  client.startWave(protoLayout(content, biome), testSpec(), seed, coreHp);
+  client.startWave(protoLayout(content, biome), spec, seed, coreHp);
   const finished = client.finish();
   let ended = false;
   void finished.then(() => {
@@ -726,13 +761,15 @@ describe('T-0.6.2 · Worker и его клиент', () => {
 
   it('поколение за диспетчером выводит rng.evo и возвращает centroids и diversity', async () => {
     const client = connected();
-    const reference = testPopulation();
-    const request = testRequest(testPopulation());
+    // Сид забега — тот, на котором центроиды первого поколения двигают разметку второго (см. ниже).
+    const seed = centroidSensitiveSeed();
+    const reference = testPopulation(seed);
+    const request = testRequest(testPopulation(seed), GENERATION, seed);
     const progress: number[] = [];
     const result = await client.evolve(request, (done) => progress.push(done));
 
     // Эталон — прямой вызов ядра на СВОЕЙ копии популяции.
-    const direct = stepGenerationAt(reference, null, GENERATION);
+    const direct = stepGenerationAt(reference, null, GENERATION, seed);
 
     expect(Array.from(result.population.genomes)).toEqual(Array.from(direct.population.genomes));
     expect(Array.from(result.population.niches)).toEqual(Array.from(direct.population.niches));
@@ -761,11 +798,15 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(Array.from(result.telemetry)).toEqual(
       Array.from(packTelemetry(direct.fitness.map((fitness) => fitness.telemetry))),
     );
-    // Память забега о разнообразии вернулась (D264) — ровно та, что уехала, а не свежая пустая:
-    // `postMessage` унёс её копией, и день 8 (T-0.8.3) потеряет мягкое давление, не получив ни
-    // одного сообщения. Вход разведён с пустым нарочно, иначе проверять было бы нечего.
+    // Память забега о разнообразии вернулась (D264) — продвинутая шагом поколения (T-0.8.3), а не
+    // свежая пустая и не эхо входа: `postMessage` унёс её копией, и мягкое давление потерялось бы без
+    // единого сообщения. Эталон — результат прямого вызова ядра на том же входе. Вход разведён с
+    // пустым нарочно: поля детектора вырождения шаг не трогает, и по ним видно, что пришло именно то
+    // состояние, которое уехало.
     expect(carriedDiversity(), 'фикстура обязана отличаться от пустого состояния').not.toEqual(emptyDiversity());
-    expect(result.diversity).toEqual(carriedDiversity());
+    expect(result.diversity).toEqual(direct.diversity);
+    expect(result.diversity.degenerateGenerations).toBe(carriedDiversity().degenerateGenerations);
+    expect(result.diversity.armedFromGeneration).toBe(carriedDiversity().armedFromGeneration);
     // Ход оценки пришёл ровно по строке §17.7: каждые 16 прогонов ступени и ни разу чаще. Уступок у
     // блокирующего цикла нет вовсе, и отчёт «с места уступки» дал бы здесь пустой список — то самое
     // молчание, которого протокол не знает.
@@ -780,16 +821,17 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // пока второе поколение не прогнали.
     const carriedCentroids = result.centroids;
     expect(carriedCentroids.length).toBeGreaterThan(0);
+
     const second = await client.evolve(
-      { ...testRequest(result.population, NEXT_GENERATION), prevCentroids: carriedCentroids },
+      { ...testRequest(result.population, NEXT_GENERATION, seed), prevCentroids: carriedCentroids },
       () => undefined,
     );
 
     // Эталон — прямой вызов на тех же ненулевых центроидах. Копия популяции нужна второму
     // эталону: шаг 2 пишет разметку ниш прямо в неё.
     const spare = structuredClone(direct.population);
-    const directSecond = stepGenerationAt(direct.population, Int32Array.from(direct.centroids), NEXT_GENERATION);
-    const withoutPrev = stepGenerationAt(spare, null, NEXT_GENERATION);
+    const directSecond = stepGenerationAt(direct.population, Int32Array.from(direct.centroids), NEXT_GENERATION, seed);
+    const withoutPrev = stepGenerationAt(spare, null, NEXT_GENERATION, seed);
     expect(
       Array.from(directSecond.population.niches),
       'фикстура обязана разводить «с центроидами» и «без них», иначе проверка ниже тавтологична',
@@ -935,10 +977,10 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // появится новый `ArrayBuffer` вместо подменяемой пары.
     const journals = watched.sent.filter((one) => one.type === 'events');
     expect(journals.length, 'волна прошла многими шагами, иначе проверять нечего').toBeGreaterThan(1);
-    expect(journals[0].named, 'у сообщения events ровно один буфер').toBe(1);
+    expect(journals[0].named, 'у сообщения events два буфера: журнал и факты HP (D325)').toBe(2);
     const results = watched.sent.filter((one) => one.type === 'waveResult');
     expect(results.length).toBe(1);
-    expect(results[0].named, 'итог волны везёт три буфера: две карты и хвост журнала').toBe(3);
+    expect(results[0].named, 'итог волны везёт четыре буфера: две карты, хвост журнала и факты HP').toBe(4);
     for (const one of watched.sent) {
       expect(one.attached, `сообщение ${one.type} увезло буферы копией, а не переносом`).toBe(0);
     }
@@ -968,15 +1010,34 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // присланных трёх, прошли бы набор целиком. `ticks` — это скорости ×2 и ×3 (§17.7), `actions` —
     // единственное, что игрок делает внутри волны в фазе 0 (§6.3, D190).
     const client = connected();
-    const runner = simulateWave(content, protoLayout(content, biome), testSpec(), SEED);
-
     // Фикстура обязана кончаться на кратном трём тике. Условие продолжения §8.17 проверяется МЕЖДУ
     // сообщениями, а не внутри шага: волна, кончившаяся посреди тройки, доиграла бы ещё тик-другой
     // вхолостую, и `state.tick` внутри `hashState` увёл бы хэш. Это свойство протокола, а не теста,
     // и здесь оно объявлено, чтобы красная строка называла причину.
+    //
+    // Длина волны фикстуры — следствие темпа выпуска и физики движения: `testSpec()` кончалась на
+    // 456-м тике; после D310 — на 448-м (тело на последнем повороте идёт к ядру от оси столбца 20, а
+    // не от его кромки), и выпуск всех групп сдвигали на два тика вручную. Потолок интервала D332
+    // растянул расписание групп, и ручной сдвиг пришлось бы подбирать при каждой такой правке заново,
+    // поэтому он вычисляется: наименьший сдвиг выпуска всех групп, при котором волна кончается на
+    // кратном трём тике. Волна та же — сдвинут только момент старта.
+    const base = testSpec();
+    const shifted = (by: number): WaveSpec => ({
+      ...base,
+      groups: base.groups.map((g) => ({ ...g, delayTicks: g.delayTicks + by })),
+    });
+    let shift = 0;
+    while (
+      shift < TRIPLE_SPEED &&
+      simulateWave(content, protoLayout(content, biome), shifted(shift), SEED).ticks % TRIPLE_SPEED !== 0
+    ) {
+      shift++;
+    }
+    const spec = shifted(shift);
+    const runner = simulateWave(content, protoLayout(content, biome), spec, SEED);
     expect(runner.ticks % TRIPLE_SPEED, 'волна фикстуры кончается на тике, кратном трём').toBe(0);
 
-    const fast = await playWave(client, SEED, TRIPLE_SPEED);
+    const fast = await playWave(client, SEED, TRIPLE_SPEED, [], undefined, spec);
     expect(fast.steps, 'втрое больше тиков на шаг — втрое меньше шагов').toBe(runner.ticks / TRIPLE_SPEED);
     expect(fast.result.ticks).toBe(runner.ticks);
     expect(fast.result.hash, 'скорость волну не меняет: тот же сид — тот же хэш').toBe(runner.hash);
@@ -1079,7 +1140,12 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     expect(worker.received.filter((msg) => msg.type === 'stepWave').length, 'в Worker ушёл один шаг').toBe(1);
 
     // Зеркало: отвеченный шаг открывает дорогу следующему, и журнал уезжает обратно между ними.
-    worker.reply({ type: 'events', events: new Int32Array(EVENT_STRIDE * FAKE_RECORDS), count: FAKE_RECORDS });
+    worker.reply({
+      type: 'events',
+      events: new Int32Array(EVENT_STRIDE * FAKE_RECORDS),
+      count: FAKE_RECORDS,
+      facts: new Int32Array(0),
+    });
     await step;
     const next = client.stepWave(1, []);
     await worker.wait(5);
@@ -1191,7 +1257,7 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     // Ход поколения и его итог прошли насквозь, а шаг волны всё ещё ждёт своего ответа.
     expect(stepped, 'чужое сообщение закрыло ожидание шага').toBe(false);
 
-    worker.reply({ type: 'events', events: new Int32Array(0), count: 0 });
+    worker.reply({ type: 'events', events: new Int32Array(0), count: 0, facts: new Int32Array(0) });
     await stepping;
     expect(stepped).toBe(true);
   });
@@ -1246,5 +1312,146 @@ describe('T-0.6.2 · Worker и его клиент', () => {
     const failure = answers.find((msg): msg is ErrorMsg => msg.type === 'error');
     expect(failure, 'пустая волна осталась без единого ответа').toBeDefined();
     expect(failure?.code).toBe('startWave');
+  });
+});
+
+/**
+ * Конец канала Worker-а, который умирает вне протокола: скрипт не загрузился, упал при вычислении
+ * модуля или его убила среда. Сообщения уходят и пропадают, ответа нет, а среда объявляет событие
+ * `error` у самого `Worker` — сообщение `error` §17.7 шлёт диспетчер, а его в этом случае нет вовсе.
+ *
+ * Буферы уходят НАСТОЯЩИМ переносом в порт, который никто не слушает: так видно, что повторить
+ * отправку тех же буферов после смерти нечем — они отсоединены у отправителя.
+ */
+function dyingWorker(): {
+  endpoint: MessageEndpoint;
+  sent: ToWorker[];
+  die(): void;
+  answer(msg: FromWorker): void;
+} {
+  const sink = new MessageChannel();
+  const sent: ToWorker[] = [];
+  const endpoint: MessageEndpoint = {
+    postMessage(message: unknown, transfer?: Transferable[]): void {
+      sent.push(message as ToWorker);
+      sink.port1.postMessage(message, transfer ?? []);
+    },
+    onmessage: null,
+    onerror: null,
+  };
+  return {
+    endpoint,
+    sent,
+    die(): void {
+      // Провал загрузки скрипта приходит событием без `message`: ровно такой случай и проверяется.
+      endpoint.onerror?.(new Event('error') as ErrorEvent);
+    },
+    answer(msg: FromWorker): void {
+      endpoint.onmessage?.(new MessageEvent('message', { data: msg }));
+    },
+  };
+}
+
+/** Запасной клиент — связка с настоящим диспетчером, как у fallback T-0.6.3, только без срезов. */
+function spareClient(): CoreClient {
+  const channel = new MessageChannel();
+  attachDispatcher(channel.port2);
+  return createClient(channel.port1);
+}
+
+describe('R14 · Worker, упавший вне протокола', () => {
+  it('роняет ожидания, объявляет сбой и больше не принимает работу', async () => {
+    // Без этого забег висел навсегда: Worker не загрузился, игрок нажал «Готов», шаг волны ушёл в
+    // никуда, и ни ответа, ни отказа не пришло — таймер 0:00, «Готов» заперт, `errors` пуст.
+    const worker = dyingWorker();
+    const client = createClient(worker.endpoint);
+    const seen: string[] = [];
+    client.onError((message) => seen.push(message));
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    const stepping = client.stepWave(1, []);
+
+    worker.die();
+    await expect(stepping, 'шаг, ушедший мёртвому Worker-у, отклонён').rejects.toThrow(/worker/);
+    await expect(finished, 'и волна вместе с ним').rejects.toThrow(/worker/);
+    expect(seen, 'сбой объявлен наблюдателю ровно один раз').toHaveLength(1);
+
+    // Мёртвому Worker-у работа больше не уходит: новое ожидание повисло бы так же навсегда.
+    const before = worker.sent.length;
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    await expect(client.stepWave(1, [])).rejects.toThrow(/worker/);
+    await expect(client.finish()).rejects.toThrow(/worker/);
+    await expect(client.evolve(testRequest(testPopulation()), () => undefined)).rejects.toThrow(/worker/);
+    expect(worker.sent.length, 'мёртвому Worker-у ничего не отправлено').toBe(before);
+  });
+
+  it('Worker, не ответивший ни разу, подменяется срезами, и волна доигрывается тем же хэшем', async () => {
+    // R14: «Worker недоступен или падает» → fallback, детекция — ошибки инициализации. Не ответив ни
+    // разу, Worker не продвинул волну ни на тик, поэтому повторить `init` и `startWave` на запасном
+    // клиенте безопасно: хэш обязан совпасть с волной, сыгранной без всякого сбоя.
+    const { result: reference } = await playWave(connected(), SEED);
+
+    const worker = dyingWorker();
+    let switched = 0;
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => {
+      switched++;
+    });
+    const seen: string[] = [];
+    client.onError((message) => seen.push(message));
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    let ended = false;
+    void finished.then(() => {
+      ended = true;
+    });
+    const first = client.stepWave(1, []);
+    worker.die();
+    await first;
+    while (!ended) await client.stepWave(1, []);
+    const result = await finished;
+
+    expect(switched, 'подмена случилась ровно один раз').toBe(1);
+    expect(seen, 'сбой Worker-а виден и после подмены').toHaveLength(1);
+    expect(result.hash).toBe(reference.hash);
+    expect(Array.from(result.events)).toEqual(Array.from(reference.events));
+  });
+
+  it('поколение, отправленное Worker-у, который так и не ответил, досчитывает запасной клиент', async () => {
+    // Популяция уехала переносом и у отправителя отсоединена, поэтому повторить можно только копию,
+    // снятую до отправки. Эталон — прямой вызов ядра на своей копии.
+    const worker = dyingWorker();
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => undefined);
+    client.init(raw, content.contentHash);
+    const pending = client.evolve(testRequest(testPopulation()), () => undefined);
+    worker.die();
+    const result = await pending;
+
+    const direct = stepGenerationAt(testPopulation(), null, GENERATION);
+    expect(Array.from(result.population.genomes)).toEqual(Array.from(direct.population.genomes));
+    expect(result.waveSpec.wave).toBe(direct.waveSpec.wave);
+  });
+
+  it('Worker, который уже отвечал, не подменяется: сбой посреди волны остаётся сбоем (D269)', async () => {
+    // Ответивший Worker уже продвинул волну, и повторить её с середины нечем. Автомат забега
+    // заканчивает такой забег поражением (D269) — подмена здесь молча переиграла бы волну заново.
+    const worker = dyingWorker();
+    let switched = 0;
+    const client = withFailover(createClient(worker.endpoint), spareClient, () => {
+      switched++;
+    });
+    client.init(raw, content.contentHash);
+    client.startWave(protoLayout(content, biome), testSpec(), SEED);
+    const finished = client.finish();
+    const first = client.stepWave(1, []);
+    worker.answer({ type: 'events', events: new Int32Array(0), count: 0, facts: new Int32Array(0) });
+    await first;
+
+    const second = client.stepWave(1, []);
+    worker.die();
+    await expect(second).rejects.toThrow(/worker/);
+    await expect(finished).rejects.toThrow(/worker/);
+    expect(switched).toBe(0);
   });
 });

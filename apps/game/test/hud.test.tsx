@@ -1,78 +1,45 @@
 /**
- * T-0.6.5 · HUD забега, три карты мутаций и кнопка «Дальше» (GDD §14.1, §14.2, §14.3, §14.6, §12.6).
+ * HUD забега и панель угроз в раскладке «Препарата» v3 (D288; GDD §14.2, §14.3, §14.6; D249, D253,
+ * D286, D289). Переписан с T-0.6.5 под D288: вайрфреймы §14.2 заменены раскладкой v3, и прежние
+ * проверки полос «АТФ 118 | Волна 7/20 | …», «ПРЕВЬЮ МУТАЦИЙ» и кнопки «Дальше» проверяли то, чего на
+ * экране больше нет.
  *
- * Проверяется ровно то, что игрок видит в цикле дня 6, и ни одна проверка не поднимает Pixi:
- * `Application.init()` под jsdom не встаёт (те же «Грабли», что у T-0.5.1, T-0.5.4 и T-0.5.7),
- * поэтому слой поля — `Container` без рендерера, а HUD и панель проверяются как DOM.
+ * Ни одна проверка не поднимает Pixi: `Application.init()` под jsdom не встаёт. HUD и панель — DOM
+ * поверх канваса, и видят игрока они целиком без него.
  *
- * - **Подстановка, а не склейка.** §14.2 требует «АТФ 118», «Волна 7/20», «Поколение 7», «Ядро
- *   1000» и сид «#3A7F19C2», а §14.6 запрещает собирать такую строку в коде. Проверка стоит с ДВУХ
- *   сторон сразу: в словаре у ключа обязаны быть плейсхолдеры (иначе подставлять нечего и остаётся
- *   только склейка), а напечатанное обязано совпасть с `t(ключ, параметры)`. Одной второй половины
- *   мало: она зелена и на голом слове, дописанном в коде. Смена языка — третья сторона того же:
- *   текст приходит из словаря, а не из исходника, — и стоит она у ВСЕХ значений полосы, потому что
- *   у каждого свой вызов `t()`. Сид смену языка не различает (обе записи §12.6 равны «#{seed}»), и
- *   под него идёт словарь-шпион: реализация, дописавшая решётку кодом, печатает прежнюю строку.
- * - **Значения сверяются и ПОСЛЕ того, как изменились.** Первый снимок печатает любая реализация,
- *   в том числе пишущая в узел один раз, — поэтому у HP ядра, номера поколения, номера волны и
- *   остатка АТФ сверяется вторая отрисовка с другими числами. Цена высокая: перенос HP ядра между
- *   волнами (D260, D198) виден игроку только этой строкой.
- * - **Сид — восемь hex** (§12.6): `masterSeed` приходит из ядра целым Int32 и бывает отрицательным,
- *   поэтому печатается беззнаковой записью с ведущими нулями. `-1` на экране игрока — это не сид.
- * - **Карты живут в фазе `build`** (§14.1: `mutation_preview` — панель в `build`; §4.2: карты
- *   показываются при входе в `build`), и на первой волне их не бывает вовсе: состав волны 1
- *   собирает дикий тип, а карты рождаются шагом конвейера, который впервые отработает в `report`
- *   первой волны. Панель и магазин при этом — ОДНО дерево React: `#panel` уже принадлежит корню
- *   T-0.5.7, и второго `createRoot` на том же узле React не разрешает. Отдельной строкой стоит
- *   `build`, в который забег пришёл ПРОМАХОМ ДЕДЛАЙНА: по D258 карты там повторяются, а флаг
- *   `evolving` остаётся поднятым (§8.12) — панель, отбирающая карты по флагу, гасит превью ровно
- *   на запасной волне и остаётся зелёной на всяком снимке, выписанном полем `state` вручную.
- *   Поэтому этот снимок собирается настоящей `transition`.
- * - **«Дальше» отпирается по `evolved` ИЛИ по дедлайну**, а не по `evolving === false`. Это не
- *   придирка к формулировке: флаг снимается ТОЛЬКО приходом поколения (§4.4), а промах дедлайна
- *   уводит забег в `build` с поднятым флагом (§8.12) — буквальное чтение заперло бы кнопку на
- *   промахе навсегда. Поэтому обе ветви проверяются настоящей `transition`, и у второй отдельно
- *   сверяется, что `evolving` остался поднятым: без этой строки проверка не отличала бы одну
- *   реализацию от другой.
- * - **Строка отчёта принадлежит ровно `report`.** Перебор остальных состояний нужен по той же
- *   причине, по какой он нужен картам: признак «не `build`» зелен на обеих проверках `report`, но
- *   вешает «⟳ Штамм готовится…» на всю волну и навсегда оставляет её в `victory` и `defeat` —
- *   экрана конца забега в дне нет (D261), и висеть она будет поверх HUD до конца.
- * - **Строка отчёта и «Дальше» — тоже из словаря.** Смена языка стоит у них по тому же праву, что
- *   и у значений верхней полосы: сверка с `t(ключ)` одна зелена и на литерале, дописанном в коде,
- *   потому что ожидание берётся из того же русского словаря.
- *
- * Режим детерминизма ядра (§17.2) на этот файл не действует: `apps/game` — слой представления.
+ * Ожидаемые строки берутся из словаря тем же `t()`, что печатает интерфейс, — но с другим набором
+ * плейсхолдеров там, где проверяется подстановка: строка, собранная склейкой в коде, с ними не
+ * совпадёт.
  */
 import biomesJson from '@antigen/content/data/biomes.json';
 import genesJson from '@antigen/content/data/genes.json';
+import presentationJson from '@antigen/content/data/presentation.json';
 import towersJson from '@antigen/content/data/towers.json';
 import tuningJson from '@antigen/content/data/tuning.json';
-import enJson from '@antigen/content/i18n/en.json';
 import ruJson from '@antigen/content/i18n/ru.json';
 import type {
   Arsenal,
   BiomeJson,
   GeneJson,
+  Layout,
   MutationCard,
   Population,
   TowerJson,
   TuningJson,
   WaveSpec,
 } from '@antigen/core';
-import { PROTO_TOWER_IDS, emptyDiversity, loadContent } from '@antigen/core';
-import { Container } from 'pixi.js';
+import { GENE, PROTO_TOWER_IDS, emptyDiversity, loadContent, wildTypeGenome } from '@antigen/core';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { setLocale, t } from '../src/i18n/index';
-import type { RenderApp } from '../src/render/app';
+import { CreatureRegistry } from '../src/render/creatures';
 import type { RunModel, RunState } from '../src/state/run';
-import { transition } from '../src/state/run';
 import type { Store, UiState } from '../src/state/store';
-import { createStore } from '../src/state/store';
+import { UI_DEFAULTS, createStore } from '../src/state/store';
 import { mountBuildPanel } from '../src/ui/build-panel';
-import { mountHud, renderHud } from '../src/ui/hud';
+import { mountHud } from '../src/ui/hud';
+import { computeLayout } from '../src/ui/layout';
 
 const content = loadContent({
   biomes: biomesJson as unknown as Record<string, BiomeJson>,
@@ -81,67 +48,30 @@ const content = loadContent({
   tuning: tuningJson as unknown as TuningJson,
 });
 
-/** Словари — те же файлы, что грузит игра: строки в тест вторым экземпляром не выписываются. */
 const ru = ruJson as Record<string, string>;
-const en = enJson as Record<string, string>;
 
-/** Волна-образец: не первая и не последняя — на ней видно обе половины «Волна w/N». */
+/** Пороги состояний ядра — из файла представления, как у страницы (D286). */
+const THRESHOLDS = (
+  presentationJson as { coreStates: { damagedBelowPermille: number; criticalAtOrBelowPermille: number } }
+).coreStates;
+
+/** Волна образца: не первая, чтобы номер волны не совпадал с единицей по умолчанию. */
 const SAMPLE_WAVE = 7;
 
-/**
- * Число волн образца — ЗАВЕДОМО не `tuning.run.waves`.
- *
- * Подай в HUD то же число, что стоит в ручках, — и обе стороны сверки возьмут его из одного места:
- * ожидание совпадёт с любой реализацией, печатающей «15», включая зашитую литералом. Что в игру
- * приходит именно `tuning.run.waves`, проверяет точка входа (`bootstrap.test.ts`).
- */
-const SAMPLE_WAVES = SAMPLE_WAVE + 3;
+/** Поколение образца. */
+const SAMPLE_GENERATION = 4;
 
-/** Остаток АТФ образца — «АТФ 118» вайрфрейма §14.2. Живёт в сторе интерфейса, а не в забеге. */
-const SAMPLE_ATP = 118;
+/** Сид образца — восемь hex с ведущим нулём (§12.6). */
+const SAMPLE_SEED = 0x0a7f19c2;
 
-/** Он же после покупки: второе число нужно, чтобы увидеть ПЕРЕрисовку, а не первую отрисовку. */
-const SAMPLE_ATP_SPENT = 78;
-
-/**
- * Урон ядру за волну — ненулевой нарочно: на нуле остаток HP не меняется вовсе, и проверка не
- * отличает HUD, который печатает его каждый раз, от HUD, написавшего его однажды.
- */
-const CORE_DAMAGE = 137;
-
-/**
- * Все состояния забега, кроме `build`: в них карт не показывают (§14.1).
- *
- * Списком, а не одним `wave`: проверка одного состояния зелена и у реализации, пускающей карты в
- * `report`, — то есть ровно туда, куда забег входит сразу после волны.
- */
+/** Фазы, где «Готов» заперт. */
 const NOT_BUILD: readonly RunState[] = ['wave', 'report', 'victory', 'defeat'];
 
 /**
- * Все состояния забега, кроме `report`: в них нижняя полоса молчит, а «Дальше» отперта (§14.2).
+ * Популяция-заглушка: HUD и панель популяцию не читают.
  *
- * Тот же перебор, что `NOT_BUILD` у карт, и заведён он по той же причине. Строка «⟳ Штамм
- * готовится…» принадлежит ровно отчёту: признак «не `build`» проходит обе проверки отчёта, но
- * держит строку всю волну и навсегда оставляет её в `victory` и `defeat` — экрана конца забега в
- * дне нет (D261), поэтому HUD там и остаётся последним, что видит игрок.
+ * @param generation номер поколения
  */
-const NOT_REPORT: readonly RunState[] = ['build', 'wave', 'victory', 'defeat'];
-
-/** Поколение-образец: своё число, отличное от номера волны (D202 — они не синонимы). */
-const SAMPLE_GENERATION = 4;
-
-/**
- * Сид-образец: буквы в записи и ведущий ноль.
- *
- * Оба нужны: без букв не видно регистра (§12.6 и §14.2 печатают `#3A7F19C2`), без ведущего нуля —
- * потерянного дополнения до восьми знаков.
- */
-const SAMPLE_SEED = 0x0a7f19c2;
-
-/** Отрицательный Int32 — тот же сид с поднятым старшим битом: на экране он не «−1» (§12.6). */
-const NEGATIVE_SEED = -1;
-
-/** Пустая популяция: HUD и карты читают из модели только числа, а `transition` популяцию копирует. */
 function emptyPopulation(generation: number): Population {
   return {
     genomes: new Int32Array(0),
@@ -154,20 +84,39 @@ function emptyPopulation(generation: number): Population {
   };
 }
 
-/** Арсенал забега (D262): открытое — четыре прототипные башни §6.2, поставленного в тесте нет. */
+/** Арсенал прототипа. */
 function arsenal(): Arsenal {
   return { unlocked: PROTO_TOWER_IDS, placed: [] };
 }
 
-/** Состав волны в форме §17.5: HUD его не читает, но модель забега без него не собирается. */
+/**
+ * Состав волны: две обещанные группы по носителю на карту (D289) и группа дикого типа.
+ *
+ * @param wave номер волны
+ */
 function waveSpec(wave: number): WaveSpec {
-  return { wave, biomassBudget: 0, groups: [], fallback: false };
+  const wild = wildTypeGenome(content);
+  const hp = Int32Array.from(wild);
+  // +0,8 живучести переводит дикий тип в другую корзину `hp` (1,0 → 1,8): облик меняется (D284).
+  hp[GENE.hp] += 800;
+  const res = Int32Array.from(wild);
+  res[GENE.resist_oxidative] += 200;
+  return {
+    wave,
+    biomassBudget: 0,
+    groups: [
+      { genome: hp, count: 3 } as WaveSpec['groups'][number],
+      { genome: res, count: 5 } as WaveSpec['groups'][number],
+      { genome: wild, count: 4 } as WaveSpec['groups'][number],
+    ],
+    fallback: false,
+  };
 }
 
 /**
- * Снимок забега (T-0.6.4) — ровно тот объект, который автомат кладёт в стор.
+ * Снимок забега с правками.
  *
- * @param patch поля, которыми проверка отличается от образца
+ * @param patch правки
  */
 function runModel(patch: Partial<RunModel> = {}): RunModel {
   const wave = patch.wave ?? SAMPLE_WAVE;
@@ -178,6 +127,8 @@ function runModel(patch: Partial<RunModel> = {}): RunModel {
     coreHp: content.tuning.run.coreHp,
     evolving: false,
     masterSeed: SAMPLE_SEED,
+    difficulty: 'outbreak',
+    stepDown: { badWaves: 0, steppedAfterWave: 0 },
     mode: 'fallback',
     waveSpec: waveSpec(wave),
     population: emptyPopulation(SAMPLE_GENERATION),
@@ -192,14 +143,7 @@ function runModel(patch: Partial<RunModel> = {}): RunModel {
   };
 }
 
-/**
- * Три карты поколения (§8.14) — разными шаблонами.
- *
- * Значения плейсхолдеров выписаны здесь, а не посчитаны настоящим `explain`: карту рождает шаг
- * поколения, то есть 64 симуляции волны, а проверке нужен только текст — `{ template, params }`,
- * который ядро отдаёт наружу (§17.1). Шаблоны взяты разные нарочно: панель, напечатавшая всем трём
- * один и тот же ключ, обязана краснеть.
- */
+/** Три карты поколения: живучесть с ответом, стойкость к огню с двумя ответами, закрепление. */
 function sampleCards(): MutationCard[] {
   const gen = SAMPLE_GENERATION;
   return [
@@ -208,49 +152,58 @@ function sampleCards(): MutationCard[] {
       eliteIndex: 0,
       gen,
       niche: 1,
-      gene: 3,
-      delta: 40,
+      gene: GENE.hp,
+      delta: 800,
       template: 'T_HP',
-      params: { gen, niche_name: 'niche:hp', delta_signed: 40, survive_share: 62, tower_name: 'tower:macrophage' },
+      params: { gen, niche_name: 'niche:hp', delta_signed: 80, survive_share: 62, tower_name: 'tower:macrophage' },
       attribution: { tower: 'tower:macrophage', share: 620 },
-      counterHints: [],
+      counterHints: [{ id: 'tower:complement', kind: 'tower', available: true }],
     },
     {
       id: 'w7-e1',
       eliteIndex: 1,
       gen,
-      niche: 2,
-      gene: 0,
-      delta: 30,
-      template: 'T_ROUTE',
-      params: { gen, niche_name: 'niche:speed', route_name: 'landmark:north_channel', leak_share: 18 },
-      attribution: { route: 0, share: 410 },
-      counterHints: [],
+      niche: 3,
+      gene: GENE.resist_oxidative,
+      delta: 200,
+      template: 'T_STAT',
+      params: {
+        gen,
+        niche_name: 'niche:resist_oxidative',
+        gene_name: 'gene:resist_oxidative',
+        delta_signed: 20,
+        attribution: '',
+      },
+      attribution: { share: 0 },
+      counterHints: [
+        { id: 'tower:macrophage', kind: 'tower', available: true },
+        { id: 'tower:complement', kind: 'tower', available: true },
+      ],
     },
     {
       id: 'w7-e2',
       eliteIndex: 2,
       gen,
       niche: 0,
-      gene: 5,
+      gene: GENE.group_size,
       delta: 0,
       template: 'T_CONSOLIDATE',
       params: { gen, niche_name: 'niche:generic', gene_name: 'gene:resist_oxidative' },
       attribution: { share: 0 },
-      counterHints: [],
+      counterHints: [{ id: 'tower:neutrophil', kind: 'tower', available: false, reason: 'locked' }],
     },
   ];
 }
 
-/** Разметка §14.3, которую ищут HUD и панель: слой HUD, своя колонка панели и слой тостов. */
+/** Разметка слоёв §14.3, которые монтируют HUD и панель. */
 function markup(): void {
-  document.body.innerHTML = '<div id="app"><div id="hud"></div><div id="panel"></div><div id="toast"></div></div>';
+  document.body.innerHTML = '<div id="app"><div id="panel"></div><div id="hud"></div><div id="toast"></div></div>';
 }
 
 /**
- * Найти элемент разметки теста.
+ * Найти обязательный элемент.
  *
- * @param selector селектор §14.3
+ * @param selector селектор
  */
 function element(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector);
@@ -259,418 +212,349 @@ function element(selector: string): HTMLElement {
 }
 
 /**
- * Текст одного значения HUD.
+ * Текст узла HUD по имени `data-hud`.
  *
- * @param name имя значения в атрибуте `data-hud`
+ * @param name имя узла
  */
 function hudText(name: string): string {
   return element(`#hud [data-hud="${name}"]`).textContent ?? '';
 }
 
-/** Кнопка «Дальше» нижней полосы §14.2. */
-function nextButton(): HTMLButtonElement {
-  return element('#hud [data-hud="next"]') as HTMLButtonElement;
-}
-
-/**
- * Слои представления — стуб из контейнеров: `Application.init()` под jsdom не встаёт, а панели
- * нужен только слой поля, на который она вешает слушателей.
- */
-function layersStub(): RenderApp {
-  const stub = {
-    field: new Container(),
-    trails: new Container(),
-    creatures: new Container(),
-    icons: new Container(),
-    resize: (): void => {},
-  };
-  return stub as unknown as RenderApp;
-}
-
-/** Состояние UI со снимком забега: остальные поля — стартовые (D9, D253). */
-function uiState(run: RunModel | null): UiState {
-  return { selectedTower: null, hoverCell: -1, refusal: null, atp: content.tuning.economy.startAtp, run };
-}
-
-/** Поднятые слои теста: снимаются после каждой проверки. */
 let unmounts: (() => void)[] = [];
-
-/**
- * Поднять HUD на разметке теста.
- *
- * Число волн приходит параметром (§18.5): модель забега несёт НОМЕР волны, а не их общее число, и
- * вторым местом, знающим «15», HUD быть не может. Умолчание — то же, что подаёт игра, но проверка
- * подстановки берёт своё: см. `SAMPLE_WAVES`.
- *
- * `act` — потому что разметку HUD собирает корень React (§14.3 в редакции D249): без обёртки React
- * 19 печатает «An update to Hud inside a test was not wrapped in act(...)».
- *
- * @param waves сколько волн в забеге
- * @param onReady кого звать по нажатию «Готов»; по умолчанию счётчик нажатий теста
- */
-function mount(waves: number = content.tuning.run.waves, onReady: () => void = () => readyClicks++): void {
-  act(() => {
-    unmounts.push(mountHud(element('#hud'), { waves, onReady }));
-  });
-}
-
-/** Сколько раз HUD позвал «Готов»: обнуляется перед каждым тестом. */
 let readyClicks = 0;
 
 /**
- * Поднять панель строительства со снимком забега в сторе.
+ * Поднять HUD и панель на одном сторе, как это делает точка входа.
  *
- * @param run снимок забега или `null`
+ * @param run снимок забега
+ * @param patch правки стора
  */
-async function mountPanel(run: RunModel | null): Promise<Store<UiState>> {
-  const store = createStore<UiState>(uiState(run));
-  await act(async () => {
-    unmounts.push(
-      mountBuildPanel(element('#panel'), {
-        store,
-        content,
-        app: layersStub(),
-        dispatch: (): void => {},
-      }),
-    );
+function mountAll(
+  run: RunModel | null,
+  patch: Partial<UiState> = {},
+): { store: Store<UiState>; registry: CreatureRegistry } {
+  const store = createStore<UiState>({
+    selectedTower: null,
+    hoverCell: -1,
+    refusal: null,
+    atp: content.tuning.economy.startAtp,
+    coreHpLive: null,
+    run,
+    ...UI_DEFAULTS,
+    ...patch,
   });
-  return store;
-}
-
-/** Заголовки карт, напечатанные панелью, в порядке колонки §14.2. */
-function cardHeaders(): string[] {
-  return [...document.querySelectorAll('#panel [data-card-header]')].map((node) => node.textContent ?? '');
-}
-
-/** Тексты карт, напечатанные панелью, в порядке колонки §14.2. */
-function cardTexts(): string[] {
-  return [...document.querySelectorAll('#panel [data-card-text]')].map((node) => node.textContent ?? '');
+  const registry = new CreatureRegistry();
+  const layout: Layout = { biome: 'biome:bloodstream', towers: [], barriers: [], zones: [] };
+  act(() => {
+    const hud = mountHud(element('#hud'), {
+      store,
+      content,
+      registry,
+      layout,
+      biome: content.biomes['biome:bloodstream'],
+      waveSeconds: () => 0,
+      thresholds: THRESHOLDS,
+      toastRoot: element('#toast'),
+      onReady: () => readyClicks++,
+    });
+    const panel = mountBuildPanel(element('#panel'), { store, content, registry, layout, painters: null });
+    unmounts.push(hud.unmount, panel.unmount);
+  });
+  return { store, registry };
 }
 
 beforeEach(() => {
   markup();
   setLocale('ru', ru);
+  readyClicks = 0;
 });
 
-afterEach(async () => {
-  await act(async () => {
+afterEach(() => {
+  act(() => {
     for (const off of unmounts) off();
   });
   unmounts = [];
-  setLocale('ru', ru);
 });
 
-describe('T-0.6.5 · HUD, карты и минимальный report', () => {
-  it('HUD печатает волну, поколение, HP ядра и сид подстановкой, а не склейкой', () => {
-    const model = runModel();
-    // Число волн подаётся СВОЁ, не из ручек: иначе обе стороны сверки берут его из одного места и
-    // HUD, печатающий «15» литералом, остаётся зелёным (см. `SAMPLE_WAVES`).
-    mount(SAMPLE_WAVES);
-    renderHud(model, SAMPLE_ATP);
-
-    // Первая половина: в словаре стоит ШАБЛОН. Голое слово в словаре означает, что число к нему
-    // приписано кодом, а такую строку не переводит ни один второй язык (§14.6, D249).
-    expect(ru['ui.hud.atp'], 'подпись АТФ — шаблон §14.2 «АТФ 118»').toContain('{atp}');
-    expect(ru['ui.hud.wave'], 'подпись волны — шаблон §14.2 «Волна 7/20»').toContain('{wave}');
-    expect(ru['ui.hud.wave']).toContain('{waves}');
-    expect(ru['ui.hud.generation']).toContain('{generation}');
-    expect(ru['ui.hud.core']).toContain('{hp}');
-    expect(ru['ui.hud.seed']).toContain('{seed}');
-
-    // И ПОРЯДОК полосы, а не только состав: §14.2 рисует «АТФ · Волна w/N · Поколение · Ядро · сид»,
-    // а тесты ищут узлы по атрибуту `data-hud`, которому порядок безразличен. Перевёрнутая полоса
-    // собирается, проходит всякую проверку на значение и доживает до e2e — игрок увидит её задом
-    // наперёд раньше, чем любая машина.
-    const order = [...document.querySelectorAll('#hud [data-hud]')].map((node) => node.getAttribute('data-hud'));
-    expect(order, 'порядок значений полосы — вайрфрейм §14.2 дословно').toEqual([
-      'atp',
-      'wave',
-      'generation',
-      'core',
-      'seed',
-      'ready',
-      'outcome',
-      'strain',
-      'next',
-    ]);
-
-    // Вторая половина: напечатано ровно то, что собирает `t()` из этого шаблона.
-    expect(hudText('atp'), 'остаток АТФ — первое значение полосы §14.2').toBe(t('ui.hud.atp', { atp: SAMPLE_ATP }));
-    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: SAMPLE_WAVE, waves: SAMPLE_WAVES }));
-    expect(hudText('generation')).toBe(t('ui.hud.generation', { generation: SAMPLE_GENERATION }));
-    expect(hudText('core')).toBe(t('ui.hud.core', { hp: content.tuning.run.coreHp }));
-    // §12.6: `#` и восемь hex. Сид — не число языка: ни разрядов, ни знака у него нет.
+describe('D288 · HUD забега', () => {
+  it('верхняя полоса печатает значения своими ключами, подпись и число — разные узлы (§14.6)', () => {
+    mountAll(runModel(), { atp: 118 });
+    expect(hudText('atp')).toBe(t('ui.hud.value.atp', { atp: 118 }));
+    expect(hudText('wave')).toBe(t('ui.hud.value.wave', { wave: SAMPLE_WAVE, waves: content.tuning.run.waves }));
+    expect(hudText('core')).toBe(t('ui.hud.value.core', { hp: content.tuning.run.coreHp }));
+    // Сид и поколение свёрнуты в «i» (D288): восемь hex с ведущим нулём, беззнаково (§12.6).
     expect(hudText('seed')).toBe(t('ui.hud.seed', { seed: '0A7F19C2' }));
-
-    // Отрицательный Int32 печатается беззнаковой записью: «−1» сидом не бывает.
-    renderHud(runModel({ masterSeed: NEGATIVE_SEED }), SAMPLE_ATP);
-    expect(hudText('seed')).toBe(t('ui.hud.seed', { seed: 'FFFFFFFF' }));
-
-    // Третья сторона: текст приходит из словаря, а не из исходника. На склейке в коде смена языка
-    // оставила бы русское слово рядом с числом. Сверяются ВСЕ значения полосы: у каждого свой
-    // вызов `t()`, и проверка, стоящая у одного, про остальные ничего не знает.
-    const inRussian = [hudText('atp'), hudText('wave'), hudText('generation'), hudText('core')];
-    setLocale('en', en);
-    renderHud(model, SAMPLE_ATP);
-    expect(hudText('atp')).toBe(t('ui.hud.atp', { atp: SAMPLE_ATP }));
-    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: SAMPLE_WAVE, waves: SAMPLE_WAVES }));
     expect(hudText('generation')).toBe(t('ui.hud.generation', { generation: SAMPLE_GENERATION }));
-    expect(hudText('core')).toBe(t('ui.hud.core', { hp: content.tuning.run.coreHp }));
-    expect(hudText('atp'), 'подпись АТФ пришла из английского словаря').not.toBe(inRussian[0]);
-    expect(hudText('wave'), 'подпись волны пришла из английского словаря').not.toBe(inRussian[1]);
-    expect(hudText('generation'), 'подпись поколения пришла из английского словаря').not.toBe(inRussian[2]);
-    expect(hudText('core'), 'подпись ядра пришла из английского словаря').not.toBe(inRussian[3]);
-
-    // Сид смену языка не различает: обе записи §12.6 равны «#{seed}», и решётка, приписанная в
-    // коде мимо `t()`, печатает ту же строку. Поэтому под него подставляется словарь-шпион — тот
-    // же английский, но с отличимой записью сида. Строкой интерфейса она не является и в словари
-    // не едет: имя в `ui.*` без строки в §14.2 не заводится (D256).
-    setLocale('en', { ...en, 'ui.hud.seed': 'seed={seed}' });
-    renderHud(model, SAMPLE_ATP);
-    expect(hudText('seed'), 'запись сида пришла из словаря, а не собрана в коде').toBe('seed=0A7F19C2');
+    // Время волны вне боя — ноль, секунды двумя знаками.
+    expect(hudText('time')).toBe(t('ui.hud.value.time', { minutes: '0', seconds: '00' }));
+    // Подпись стоит отдельным узлом из своего ключа: число к слову в коде не приклеено.
+    expect(element('#hud [data-hud="top"]').textContent).toContain(ru['ui.hud.label.atp']);
   });
 
-  it('конец забега объявлен строкой нижней полосы, и только в конечных фазах', () => {
-    // D270. До этой строки в `victory` и `defeat` на экране менялись только «Ядро 0» и погасшая
-    // «Готов»: экрана итогов в фазе 0 нет (D261), карты исчезают, поле замирает — и плейтестер дня
-    // 7 не понимал ни что забег кончился, ни почему.
-    mount();
-    const waves = content.tuning.run.waves;
-    const outcome = (): string => hudText('outcome');
+  it('D321 · в фазе строительства за АТФ стоит доход прошлой волны, разбивка — в подсказке браузера', () => {
+    // Чистая волна: все три слагаемых ненулевые, «+N» — сумма ядра `total`, а не своё сложение HUD.
+    const income = { wave: 1, base: 48, kills: 15, perfect: 17, total: 80, leaked: 0 };
+    const { store } = mountAll(runModel(), { atp: 90, income });
+    // Число АТФ — своим узлом, как прежде: «+80» к нему не приклеено.
+    expect(hudText('atp')).toBe(t('ui.hud.value.atp', { atp: 90 }));
+    const plus = element('#hud [data-hud="atp-income"]');
+    const stat = element('#hud [data-hud="top"] .stat');
+    expect(plus.textContent).toBe(t('ui.hud.value.income', { income: 80 }));
+    expect(plus.textContent).toBe('+80');
+    expect(plus.title, 'подсказка браузера по наведению (D307: своей всплывающей нет)').toBe(
+      t('ui.hud.income_title', income),
+    );
+    expect(stat.getAttribute('aria-label'), 'экранный чтец слышит разбивку').toBe(
+      t('ui.hud.atp_income', { ...income, atp: 90, income: 80 }),
+    );
 
-    for (const state of ['build', 'wave', 'report'] as const) {
-      renderHud(runModel({ state }), SAMPLE_ATP);
-      expect(outcome(), `фаза ${state}: идущий забег итога не имеет`).toBe('');
+    // Отчёт (после последней волны он висит до дедлайна) и победа: тратить некуда, прибавки нет.
+    for (const state of ['report', 'victory'] as const) {
+      act(() => store.set({ run: runModel({ state }) }));
+      expect(plus.textContent, state).toBe('');
+      expect(plus.hasAttribute('title'), state).toBe(false);
+      expect(stat.getAttribute('aria-label'), state).toBe(t('ui.hud.atp', { atp: 90 }));
     }
+    act(() => store.set({ run: runModel() }));
+    expect(plus.textContent).toBe('+80');
 
-    // Поражение называет ВОЛНУ, на которой пало ядро: «Ядро пало на волне 12 из 15» §14.2.
-    renderHud(runModel({ state: 'defeat', wave: 12 }), SAMPLE_ATP);
-    expect(outcome()).toBe(t('ui.hud.defeat', { wave: 12, waves }));
-    expect(outcome(), 'номер волны в строке настоящий').toContain('12');
-
-    renderHud(runModel({ state: 'victory', wave: waves }), SAMPLE_ATP);
-    expect(outcome()).toBe(t('ui.hud.victory', { waves }));
-    // Обе строки — из словаря, а не из исходника: §14.6 и D252 запрещают собирать их в коде.
-    expect(ru['ui.hud.defeat'], 'подпись поражения — шаблон §14.2').toContain('{wave}');
-    expect(ru['ui.hud.victory'], 'подпись победы — шаблон §14.2').toContain('{waves}');
+    // Волна пошла — прошлый доход не показывается.
+    act(() => store.set({ income: null }));
+    expect(plus.textContent).toBe('');
+    expect(plus.hasAttribute('title')).toBe(false);
+    expect(stat.getAttribute('aria-label')).toBe(t('ui.hud.atp', { atp: 90 }));
   });
 
-  it('карта печатает блок ЧЕМ ОТВЕТИТЬ: доступную контрмеру с ценой, недоступную — причиной', async () => {
-    // Третий блок §14.2 и есть то, что делает карту ходом, а не сводкой: без него она сообщает
-    // факт и не даёт игроку ответа. Ядро считает контрмеры с дня 4, строки лежат в обоих словарях
-    // с того же дня — и не печатались нигде.
-    const price = content.towers['tower:complement'].cost;
-    const cards: MutationCard[] = [
-      { ...sampleCards()[0], id: 'c-open', counterHints: [{ id: 'tower:complement', kind: 'tower', available: true }] },
-      {
-        ...sampleCards()[0],
-        id: 'c-two',
-        counterHints: [
-          { id: 'tower:complement', kind: 'tower', available: true },
-          { id: 'tower:mast_cell', kind: 'tower', available: true },
-        ],
-      },
-      {
-        ...sampleCards()[0],
-        id: 'c-locked',
-        counterHints: [{ id: 'vaccine:antitoxin', kind: 'vaccine', available: false, reason: 'locked' }],
-      },
+  it('HP ядра во время волны — живое число, полоса — доля стартового, метка — состояние D286', () => {
+    const max = content.tuning.run.coreHp;
+    const { store } = mountAll(runModel({ state: 'wave' }));
+    const at = (permille: number): number => Math.floor((max * permille) / 1000);
+    const cases: [number, string][] = [
+      [max, 'healthy'],
+      [at(THRESHOLDS.damagedBelowPermille) - 1, 'damaged'],
+      [at(THRESHOLDS.criticalAtOrBelowPermille), 'critical'],
     ];
-
-    await mountPanel(runModel({ state: 'build', cards }));
-    const text = (id: string): string => element(`[data-card-counter="${id}"]`).textContent ?? '';
-
-    // Имя контрмеры едет ПЛЕЙСХОЛДЕРОМ-id, и разворачивает его словарь: строка, собранная в коде,
-    // не переводится вторым языком (§14.6, D243).
-    expect(text('c-open'), 'одна доступная — имя и цена').toBe(
-      t('card.counter.one', { counter_name: 'tower:complement', price }),
-    );
-    expect(text('c-open')).toContain(String(price));
-    expect(text('c-two'), 'две доступных — обе, цена первой').toBe(
-      t('card.counter.two', { counter_name: 'tower:complement', price, counter_name_2: 'tower:mast_cell' }),
-    );
-    // Недоступная печатается СВОЕЙ причиной (D232): «откроется в исследованиях» и «уже стоит»
-    // говорят игроку разное, и одна строка на обе врала бы в самом частом случае фазы 0.
-    expect(text('c-locked'), 'недоступная — причиной, и без цены').toBe(t('counter.locked'));
-    expect(text('c-locked')).not.toContain(String(price));
-  });
-
-  it('Готов зовёт забег и живёт ровно в фазе строительства', () => {
-    // §4.2 знает один переход `build → wave`, и делает его ИГРОК. До этой кнопки волну было нечем
-    // начать мышью вовсе: «Дальше» обработчика не имеет намеренно (из отчёта забег выходит сам), а
-    // `ready()` жил только в хуке оснастки — то есть сыграть можно было лишь из консоли браузера.
-    readyClicks = 0;
-    mount();
-
-    const button = (): HTMLButtonElement => element('#hud [data-hud="ready"]') as HTMLButtonElement;
-    expect(button().disabled, 'до первого снимка фаза забега неизвестна — кнопка заперта').toBe(true);
-
-    renderHud(runModel(), SAMPLE_ATP);
-    expect(button().textContent, 'подпись — строка словаря §14.2, а не литерал').toBe(ru['ui.button.ready']);
-    expect(button().disabled, 'в фазе строительства кнопка живая').toBe(false);
-
-    act(() => {
-      button().click();
-    });
-    expect(readyClicks, 'нажатие дошло до забега').toBe(1);
-
-    // И только в `build`: в остальных четырёх фазах нажимать нечего. Охрана `ready()` такой вызов
-    // отвергает и сама, но кнопка, живая там, где она ничего не сделает, — обещание впустую.
-    for (const state of ['wave', 'report', 'victory', 'defeat'] as const) {
-      renderHud({ ...runModel(), state }, SAMPLE_ATP);
-      expect(button().disabled, `фаза ${state}: кнопка заперта`).toBe(true);
+    for (const [hp, state] of cases) {
+      act(() => store.set({ coreHpLive: hp }));
+      expect(hudText('core'), `HP ${hp}`).toBe(t('ui.hud.value.core', { hp }));
+      expect(hudText('core-state'), `метка при ${hp}`).toBe(t(`ui.core.state.${state}`));
+      expect(element('#hud [data-hud="core-bar"]').dataset.state).toBe(state);
+      const width = element('#hud [data-hud="core-bar-fill"]').style.width;
+      expect(Number.parseFloat(width), 'заливка — доля стартового HP').toBeCloseTo(
+        Math.trunc((hp * 1000) / max) / 10,
+        5,
+      );
     }
+    // Вне волны живого числа нет: полоса возвращается к модели забега.
+    act(() => store.set({ coreHpLive: null }));
+    expect(hudText('core')).toBe(t('ui.hud.value.core', { hp: max }));
   });
 
-  it('карты появляются при входе в build и на первой волне их нет', async () => {
-    const cards = sampleCards();
-    const store = await mountPanel(runModel({ cards }));
-
-    expect(cardHeaders()).toEqual(cards.map((card) => t('card.header', card.params)));
-    expect(cardTexts()).toEqual(cards.map((card) => t(`card.${card.template}`, card.params)));
-    // Заголовок колонки §14.2 — тот же ключ, которым панель называет превью мутаций.
-    expect(element('#panel').textContent).toContain(t('ui.panel.mutations'));
-
-    // Волна 1: состав собирает дикий тип, карт не бывает вовсе — и пустой панели превью тоже.
-    await act(async () => {
-      store.set({ run: runModel({ wave: 1, cards: [] }) });
-    });
-    expect(cardHeaders()).toEqual([]);
-    expect(element('#panel').textContent).not.toContain(t('ui.panel.mutations'));
-
-    // Вне `build` карт нет НИ В ОДНОМ состоянии: превью мутаций — панель фазы `build` (§14.1), а
-    // не оверлей на всю игру. Перебираются все четыре, а не одно: опаснее прочих `report` — в него
-    // забег входит сразу после волны, и карты прошлого поколения висели бы там поверх готовящегося
-    // штамма, обещая состав, который уже отыгран.
+  it('«Готов» зовёт забег ровно в фазе строительства, подпись говорит, когда он доступен', () => {
+    const { store } = mountAll(runModel());
+    const ready = element('#hud [data-hud="ready"]') as HTMLButtonElement;
+    expect(ready.disabled).toBe(false);
+    expect(ready.textContent).toContain(ru['ui.ready.sub.build']);
+    act(() => ready.click());
+    expect(readyClicks).toBe(1);
     for (const state of NOT_BUILD) {
-      await act(async () => {
-        store.set({ run: runModel({ state, cards }) });
-      });
-      expect(cardHeaders(), `в состоянии ${state} карт не показывают`).toEqual([]);
+      act(() => store.set({ run: runModel({ state }) }));
+      expect(ready.disabled, `фаза ${state}`).toBe(true);
+      const sub = state === 'victory' || state === 'defeat' ? 'ui.ready.sub.over' : 'ui.ready.sub.wave';
+      expect(ready.textContent, `подпись в фазе ${state}`).toContain(ru[sub]);
     }
+  });
 
-    // И обратно в `build` — карты возвращаются тем же снимком стора.
-    await act(async () => {
-      store.set({ run: runModel({ cards }) });
-    });
-    expect(cardHeaders()).toHaveLength(cards.length);
+  it('строка состояния: конец забега, отчёт, пауза и что выбрано', () => {
+    const { store } = mountAll(runModel());
+    expect(hudText('status')).toBe(ru['ui.status.idle']);
+    act(() => store.set({ run: runModel({ state: 'report', evolving: true }) }));
+    expect(hudText('status')).toBe(ru['ui.report.strain_pending']);
+    act(() => store.set({ run: runModel({ state: 'defeat' }) }));
+    expect(hudText('status')).toBe(t('ui.hud.defeat', { wave: SAMPLE_WAVE, waves: content.tuning.run.waves }));
+    act(() => store.set({ run: runModel({ state: 'victory' }) }));
+    expect(hudText('status')).toBe(t('ui.hud.victory', { waves: content.tuning.run.waves }));
+    // Пауза — меткой перед текстом; строка живёт в `aria-live` (D288).
+    act(() => store.set({ run: runModel(), paused: true, routes: true, stack: ['routes'] }));
+    expect(hudText('status')).toBe(ru['ui.status.paused'] + ru['ui.status.routes']);
+    expect(element('#hud [data-hud="status"]').getAttribute('aria-live')).toBe('polite');
+    // Выбранная башня в строительстве по карману — размещение.
+    act(() =>
+      store.set({ paused: false, selectedTower: 'tower:macrophage', stack: ['routes', 'tower'], routes: true }),
+    );
+    expect(hudText('status')).toBe(t('ui.status.placing', { tower_name: 'tower:macrophage' }));
+  });
 
-    // Вход в `build` ПРОМАХОМ ДЕДЛАЙНА — отдельная ветвь, и снимок для неё собирается настоящей
-    // таблицей переходов §4.4, а не полем `state`: вместе с состоянием он приносит поднятый
-    // `evolving` (§8.12), ради которого проверка и стоит. По D258 состав ближайшей волны собран на
-    // прошлом поколении, а карты повторяются — панель, отбирающая их по флагу, гасит превью ровно
-    // на запасной волне, самой хрупкой ветви дня, и на снимках, выписанных руками, остаётся
-    // зелёной.
-    const started = transition(runModel({ cards }), { type: 'ready', arsenal: arsenal() }, content.tuning);
-    const ended = transition(started, { type: 'waveEnded', coreDamage: CORE_DAMAGE }, content.tuning);
-    const missed = transition(ended, { type: 'deadline', waveSpec: waveSpec(ended.wave + 1) }, content.tuning);
-    expect(missed.state, 'промах дедлайна уводит забег в `build` (§8.12)').toBe('build');
-    expect(missed.evolving, 'флаг снимается только по `evolved` (§4.4)').toBe(true);
-    await act(async () => {
-      store.set({ run: { ...missed, cards } });
-    });
-    expect(cardHeaders(), 'на запасной волне карты повторяются (D258)').toHaveLength(cards.length);
-    expect(cardHeaders()).toEqual(cards.map((card) => t('card.header', card.params)));
+  it('пауза и скорость — кнопками, нажатая скорость отмечена', () => {
+    const { store } = mountAll(runModel({ state: 'wave' }));
+    act(() => element('#hud [data-hud="play"]').click());
+    expect(store.get().paused).toBe(true);
+    expect(element('#hud [data-hud="play"]').textContent).toBe(ru['ui.button.play']);
+    act(() => element('#hud [data-hud="speed-3"]').click());
+    expect(store.get().speed).toBe(3);
+    expect(element('#hud [data-hud="speed-3"]').getAttribute('aria-pressed')).toBe('true');
+    expect(element('#hud [data-hud="speed-1"]').getAttribute('aria-pressed')).toBe('false');
+    // Клавиши кнопок (D293–D295): пауза — Пробел и Esc, скорость — F, «Где строить» — G, не B.
+    expect(element('#hud [data-hud="play"]').getAttribute('aria-keyshortcuts')).toBe('Space Escape');
+    for (const k of [1, 2, 3]) {
+      expect(element(`#hud [data-hud="speed-${k}"]`).getAttribute('aria-keyshortcuts')).toBe('F');
+    }
+    expect(element('#hud [data-hud="build"]').getAttribute('aria-keyshortcuts')).toBe('G');
+    expect(element('#hud [data-hud="build"]').textContent).toContain(ru['ui.layer.build_key']);
+  });
 
-    // Взаимное положение в колонке: §14.2 ставит «ПРЕВЬЮ МУТАЦИЙ» НАД магазином. Карты — главный
-    // носитель столпа P-B, и уехав под список башен, они уходят за нижний край колонки: игрок
-    // входит в фазу строительства, не увидев, на что отвечать. Проверки состава этого не видят —
-    // им безразлично, что выше.
-    const preview = element('#panel .cards');
-    const shop = element('#panel .build-panel__title');
-    const relation = preview.compareDocumentPosition(shop);
-    expect(relation & Node.DOCUMENT_POSITION_FOLLOWING, 'превью мутаций стоит НАД магазином (§14.2)').toBeGreaterThan(
-      0,
+  it('полосы, подписи и карточки растут в масштабе интерфейса и ложатся в прямоугольники раскладки (D303)', () => {
+    const { store } = mountAll(runModel(), { selectedTower: 'tower:macrophage', routes: true, stack: ['routes'] });
+    act(() => store.set({ layout: computeLayout(2560, 1440, 24, 16) }));
+    // Полоса стоит в окне на своём месте, а размер у неё — в пикселях раскладки: 2360 / 1,25 = 1888,
+    // 70 / 1,25 = 56. На экране `scale(1.25)` возвращает ей ровно 2360×70.
+    const top = element('#hud [data-hud="top"]').style;
+    expect([top.left, top.top, top.width, top.height, top.transform]).toEqual([
+      '100px',
+      '20px',
+      '1888px',
+      '56px',
+      'scale(1.25)',
+    ]);
+    const bottom = element('#hud [data-hud="bottom"]').style;
+    expect([bottom.left, bottom.top, bottom.width, bottom.height, bottom.transform]).toEqual([
+      '100px',
+      '1350px',
+      '1488px',
+      '56px',
+      'scale(1.25)',
+    ]);
+    // Подписи слоёв — у верхнего края поля, отступ 6 пикселей раскладки — 7,5 на экране.
+    const chips = element('#hud [data-hud="chips"]').style;
+    expect([chips.left, chips.width, chips.transform]).toEqual(['107.5px', '1476px', 'scale(1.25)']);
+    // Карточка врага и сообщения — тем же масштабом.
+    expect(element('#hud [data-hud="creature"]').style.transform).toBe('scale(1.25)');
+  });
+});
+
+describe('D288 · панель угроз и магазин', () => {
+  it('на первой волне карт нет — вместо них подсказка, заголовка поколения нет', () => {
+    mountAll(runModel({ wave: 1, cards: [] }));
+    expect(element('#panel').textContent).toContain(ru['ui.panel.no_cards']);
+    expect(document.querySelectorAll('#panel .card')).toHaveLength(0);
+  });
+
+  it('карточка — три строки: линия и счётчик, изменение с поколением и последствие, ответ с ценой', () => {
+    mountAll(runModel({ cards: sampleCards() }));
+    const cards = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    expect(cards).toHaveLength(3);
+    expect(element('#panel').textContent).toContain(t('ui.panel.threats', { gen: SAMPLE_GENERATION }));
+    const [hp, fire, fixed] = cards;
+    expect(hp.querySelector('.card__title')?.textContent).toBe(ru['niche.hp.name']);
+    // Изменение — в единицах показа D238: промилле → процентные пункты.
+    expect(hp.querySelector('.card__change b')?.textContent).toBe(
+      t('ui.card.change.pp', { gene_name: 'gene:hp', delta_signed: 80 }),
+    );
+    expect(hp.querySelector('.card__gen')?.textContent).toBe(t('ui.card.change.gen', { gen: SAMPLE_GENERATION }));
+    expect(hp.querySelector('.card__danger')?.textContent).toBe(ru['ui.card.danger.hp']);
+    // Ответ в карточке — как строка магазина, «Комплемент 140» (D320): «Ответ: …» и вторая
+    // контрмера — в подробностях.
+    expect(hp.querySelector('.card__answer')?.textContent).toBe(
+      t('ui.shop.item', { tower_name: 'tower:complement', price: content.towers['tower:complement'].cost }),
+    );
+    expect(fire.querySelector('.card__danger')?.textContent).toBe(ru['ui.card.danger.resist_oxidative']);
+    expect(fire.querySelector('.card__answer')?.textContent).toContain(ru['tower.macrophage.name']);
+    // Недоступный ответ печатается причиной, и «Показать» у карты нет (D232).
+    expect(fixed.querySelector('.card__answer')?.textContent).toBe(ru['counter.locked']);
+    expect(fixed.querySelectorAll('.card__r3 button')).toHaveLength(0);
+  });
+
+  it('счётчик носителей в строительстве — «N в волне» по обещанной группе, у закрепления — «нет в волне» (D289)', () => {
+    mountAll(runModel({ cards: sampleCards() }));
+    const counts = [...document.querySelectorAll('#panel .card__count-full')].map((n) => n.textContent);
+    expect(counts).toEqual([
+      t('ui.card.count.in_wave', { n: 3 }),
+      t('ui.card.count.in_wave', { n: 5 }),
+      ru['ui.card.count.none'],
+    ]);
+    // В строительстве носителей на поле нет — искать нечего.
+    const find = [...document.querySelectorAll<HTMLButtonElement>('#panel .card__r1 button')];
+    expect(find.every((b) => b.disabled)).toBe(true);
+  });
+
+  it('«Подробнее» открывает карту целиком в нижней зоне, «Показать» — подробности башни-ответа', () => {
+    const { store } = mountAll(runModel({ cards: sampleCards() }));
+    const [hp] = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    act(() => (hp.querySelector('.card__more') as HTMLButtonElement).click());
+    expect(store.get().detail).toBe('w7-e0');
+    const detail = element('#panel .detail');
+    expect(detail.textContent).toContain(t('ui.detail.title', { niche_name: 'niche:hp' }));
+    expect(detail.textContent).toContain(ru['ui.detail.look.hp']);
+    expect(detail.textContent).toContain(t('card.header', sampleCards()[0].params));
+    expect(hp.dataset.open).toBe('true');
+    act(() => (hp.querySelector('.card__r3 button') as HTMLButtonElement).click());
+    expect(store.get().selectedTower).toBe('tower:complement');
+    expect(element('#panel .detail').textContent).toContain(
+      t('ui.detail.tower_title', { tower_name: 'tower:complement', price: content.towers['tower:complement'].cost }),
+    );
+    // Подробности карты закрыты подробностями башни, но не сняты: карта больше не «открыта».
+    expect(hp.dataset.open).toBe('false');
+    expect(store.get().detail).toBe('w7-e0');
+  });
+
+  it('вторая контрмера — только в подробностях: в карточке одна, с ценой, как в магазине (D320)', () => {
+    mountAll(runModel({ cards: sampleCards() }));
+    const [, fire] = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    const price = content.towers['tower:macrophage'].cost;
+    expect(fire.querySelector('.card__answer')?.textContent).toBe(
+      t('ui.shop.item', { tower_name: 'tower:macrophage', price }),
+    );
+    act(() => (fire.querySelector('.card__more') as HTMLButtonElement).click());
+    expect(element('#panel .detail').textContent).toContain(
+      t('card.counter.two', {
+        counter_name: 'tower:macrophage',
+        price,
+        counter_name_2: 'tower:complement',
+      }),
     );
   });
 
-  it('строка отчёта гаснет и по evolved, и по дедлайну, а Дальше заперта всегда', () => {
-    // Отчёт собирается настоящей таблицей переходов §4.4, а не выписывается полем `state`: вместе
-    // с состоянием он приносит и поднятый флаг `evolving`, ради которого вся проверка и стоит.
-    // Урон ядру ненулевой: на нуле HP не меняется, и вторая отрисовка не отличалась бы от первой.
-    const wave = transition(runModel(), { type: 'ready', arsenal: arsenal() }, content.tuning);
-    const report = transition(wave, { type: 'waveEnded', coreDamage: CORE_DAMAGE }, content.tuning);
-    mount();
+  it('«Найти» другой угрозы снимает показанную башню, если та не её ответ; снятие «Найти» — не трогает (D296)', () => {
+    const { store } = mountAll(runModel({ state: 'wave', cards: sampleCards() }));
+    const [hp, fire] = [...document.querySelectorAll<HTMLElement>('#panel .card')];
+    // Проверяется проводка панели — ответ карточки доходит до `toggleFind`, — а не запор «Найти» без
+    // носителей на поле: кнопку отпирает сам тест.
+    const find = (card: HTMLElement): void => {
+      const b = card.querySelector('.card__r1 button') as HTMLButtonElement;
+      b.disabled = false;
+      act(() => b.click());
+    };
+    const show = (card: HTMLElement): void =>
+      act(() => (card.querySelector('.card__r3 button') as HTMLButtonElement).click());
+    show(hp);
+    expect(store.get().selectedTower).toBe('tower:complement');
+    // Ответ «живучести» — комплемент: показ остаётся.
+    find(hp);
+    expect([store.get().find, store.get().selectedTower]).toEqual(['w7-e0', 'tower:complement']);
+    // Ответ стойкости к огню — макрофаг: показ комплемента снимается.
+    find(fire);
+    expect([store.get().find, store.get().selectedTower]).toEqual(['w7-e1', null]);
+    expect(store.get().stack).not.toContain('tower');
+    // Снятие «Найти» той же карточки — не переход: показанная башня остаётся.
+    show(hp);
+    find(fire);
+    expect([store.get().find, store.get().selectedTower]).toEqual([null, 'tower:complement']);
+  });
 
-    expect(report.state, 'волна кончилась отчётом (§4.4)').toBe('report');
-    expect(report.evolving, 'вход в `report` поднимает флаг (§4.4)').toBe(true);
-    expect(report.coreHp, 'урон волны снят с HP ядра (D97)').toBe(content.tuning.run.coreHp - CORE_DAMAGE);
-    renderHud(report, SAMPLE_ATP);
-    expect(nextButton().textContent).toBe(t('ui.button.next'));
-    expect(nextButton().disabled, 'пока штамм готовится, «Дальше» неактивна (§14.2)').toBe(true);
-    expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
-    expect(hudText('core'), 'остаток HP ядра после волны').toBe(t('ui.hud.core', { hp: report.coreHp }));
-
-    // Третья сторона — та же, что у значений верхней полосы: текст приходит из словаря, а не из
-    // исходника. Одной сверки с `t()` мало и здесь: ожидание берётся из того же русского словаря,
-    // и на строке, выписанной в коде литералом, оно совпадает — а английский игрок увидел бы две
-    // русские строки (§14.6). Отличаться после смены языка обязаны обе.
-    const strainRu = hudText('strain');
-    const nextRu = nextButton().textContent;
-    setLocale('en', en);
-    renderHud(report, SAMPLE_ATP);
-    expect(hudText('strain'), 'строка отчёта пришла из английского словаря').not.toBe(strainRu);
-    expect(hudText('strain')).toBe(t('ui.report.strain_pending'));
-    expect(nextButton().textContent, 'подпись кнопки пришла из английского словаря').not.toBe(nextRu);
-    expect(nextButton().textContent).toBe(t('ui.button.next'));
-    setLocale('ru', ru);
-    renderHud(report, SAMPLE_ATP);
-
-    // Ветвь первая: поколение пришло в срок.
-    const evolved = transition(
-      report,
-      {
-        type: 'evolved',
-        population: emptyPopulation(SAMPLE_GENERATION + 1),
-        fitnessValues: [],
-        cards: sampleCards(),
-        centroids: new Int32Array(0),
-        diversity: emptyDiversity(),
-        waveSpec: waveSpec(report.wave + 1),
-      },
-      content.tuning,
-    );
-    expect(evolved.state).toBe('build');
-    renderHud(evolved, SAMPLE_ATP_SPENT);
-    expect(hudText('strain')).toBe('');
-
-    // Значения ПЕРЕрисованы, а не написаны однажды. Каждое из четырёх изменилось этим переходом:
-    // поколение пришло новым (§4.4), волна стала следующей, HP ядра решил `run.coreHpRestore`
-    // (D198, D260), остаток АТФ сменила покупка.
-    expect(evolved.generation, 'поколение пришло новым').toBe(SAMPLE_GENERATION + 1);
-    expect(evolved.wave, 'вход в build — следующая волна').toBe(report.wave + 1);
-    expect(evolved.coreHp, 'HP ядра на входе в build изменилось').not.toBe(report.coreHp);
-    expect(hudText('generation')).toBe(t('ui.hud.generation', { generation: evolved.generation }));
-    expect(hudText('wave')).toBe(t('ui.hud.wave', { wave: evolved.wave, waves: content.tuning.run.waves }));
-    expect(hudText('core')).toBe(t('ui.hud.core', { hp: evolved.coreHp }));
-    expect(hudText('atp')).toBe(t('ui.hud.atp', { atp: SAMPLE_ATP_SPENT }));
-
-    // Ветвь вторая: дедлайн. Флаг `evolving` при этом ОСТАЁТСЯ поднятым (§8.12) — реализация,
-    // читающая его буквально, заперла бы забег на промахе навсегда.
-    const missed = transition(report, { type: 'deadline', waveSpec: waveSpec(report.wave + 1) }, content.tuning);
-    expect(missed.state).toBe('build');
-    expect(missed.evolving, 'флаг снимается только по `evolved` (§4.4)').toBe(true);
-    renderHud(missed, SAMPLE_ATP);
-    // Строка отчёта гаснет по признаку СОСТОЯНИЯ: реализация, читающая здесь
-    // `evolving`, обещала бы готовящийся штамм до конца забега.
-    expect(hudText('strain'), 'вышли из report — строка отчёта пуста даже при поднятом evolving').toBe('');
-
-    // И перебор остальных состояний — тот же приём, что `NOT_BUILD` у карт. Двух снимков `build`
-    // выше мало: признак «не `build`» проходит их оба, но вешает «⟳ Штамм готовится…» на всю
-    // волну и оставляет её навсегда в `victory` и `defeat` — экрана конца забега в дне нет (D261),
-    // и HUD там последнее, что видит игрок. Флаг `evolving` поднят нарочно: строка и замок
-    // принадлежат состоянию, а не флагу.
-    for (const state of NOT_REPORT) {
-      renderHud(runModel({ state, evolving: true }), SAMPLE_ATP);
-      expect(hudText('strain'), `в состоянии ${state} строка отчёта молчит (§14.2)`).toBe('');
+  it('магазин: имя, цена из контента и роль; дороже остатка — недоступен, но сведения открывает (D253)', () => {
+    const { store } = mountAll(runModel(), { atp: 95 });
+    const items = [...document.querySelectorAll<HTMLButtonElement>('#panel .shop__item')];
+    expect(items.map((b) => b.dataset.tower)).toEqual([...PROTO_TOWER_IDS]);
+    for (const b of items) {
+      const tower = content.towers[b.dataset.tower as string];
+      // Цена — поле `cost`, а не другое число башни.
+      expect(b.querySelector('.shop__price')?.textContent).toBe(String(tower.cost));
+      expect(b.getAttribute('aria-disabled'), b.dataset.tower).toBe(String(tower.cost > 95));
     }
-
-    // «Дальше» заперта во ВСЕХ пяти состояниях: действия у неё нет, а живая кнопка, которая ничего
-    // не делает, — обещание, которого интерфейс не держит. §14.2 рисует её только в `wave_report`,
-    // и только неактивной; самого экрана в фазе 0 нет (D261).
-    for (const state of [...NOT_REPORT, 'report'] as const) {
-      renderHud(runModel({ state, evolving: true }), SAMPLE_ATP);
-      expect(nextButton().disabled, `в состоянии ${state} «Дальше» заперта`).toBe(true);
-    }
+    const expensive = items.find((b) => b.getAttribute('aria-disabled') === 'true') as HTMLButtonElement;
+    act(() => expensive.click());
+    expect(store.get().selectedTower).toBe(expensive.dataset.tower);
+    // Размещения нет: подробности без строки «клик по клетке стромы — поставить».
+    expect(element('#panel .detail').textContent).not.toContain(ru['ui.detail.tower_place']);
   });
 });

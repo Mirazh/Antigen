@@ -28,7 +28,9 @@
  * ДРУГАЯ величина и лежит в `evolution.degradeMs` (D201).
  */
 
-import type { CoreClient } from './client';
+import type { Action, Layout, RawContentFiles, WaveResult, WaveSpec } from '@antigen/core';
+
+import type { CoreClient, EventsHandler, EvolvedResult, EvolveRequest, ProgressHandler } from './client';
 import { createClient, createWorkers } from './client';
 import type { GenerationRunner, GenerationWork } from './dispatch';
 import { attachDispatcher } from './dispatch';
@@ -48,6 +50,11 @@ export interface CoreClients {
   sim: CoreClient;
   /** Выбор среды; его кладёт в стор забега автомат T-0.6.4, а показывает `window.__antigen.run`. */
   mode: CoreMode;
+  /**
+   * Кого звать, когда Worker, не ответив ни разу, умер и пара ушла на срезы (R14). Необязателен:
+   * пара, собранная срезами с самого начала, уходить уже некуда.
+   */
+  onFallback?(cb: () => void): void;
 }
 
 /**
@@ -75,7 +82,156 @@ export function isWorkerAvailable(): boolean {
  */
 export function createCoreClients(): CoreClients {
   if (!isWorkerAvailable()) return { ...createFallbackClients(), mode: 'fallback' };
-  return { ...createWorkers(), mode: 'worker' };
+  const workers = createWorkers();
+  const listeners: (() => void)[] = [];
+  const clients: CoreClients = {
+    evo: workers.evo,
+    sim: workers.sim,
+    mode: 'worker',
+    onFallback(cb: () => void): void {
+      listeners.push(cb);
+    },
+  };
+  // Наличие глобала ещё не доказывает, что Worker соберётся (R14: «Worker недоступен или падает»):
+  // скрипт грузится асинхронно, и узнать о провале можно только событием `error`. Каждый клиент
+  // пары уходит на срезы сам, а `mode` становится `fallback` на первой же подмене — ровно этим полем
+  // критерий T-0.6.6 отличает боевой путь от запасного.
+  const switched = (): void => {
+    if (clients.mode === 'fallback') return;
+    clients.mode = 'fallback';
+    for (const cb of listeners) cb();
+  };
+  clients.evo = withFailover(workers.evo, slicedPair, switched);
+  clients.sim = withFailover(workers.sim, slicedPair, switched);
+  return clients;
+}
+
+/**
+ * Клиент, который уходит на запасной, если основной умер, так ни разу и не ответив (R14).
+ *
+ * **Когда подмена законна.** Не ответивший Worker не продвинул ни волны, ни поколения: боевая волна
+ * отвечает на каждый шаг, поколение — ходом оценки или итогом. Значит, повторить на запасном `init`,
+ * начатую волну и висящий шаг безопасно — хэш выйдет тот же, что без сбоя. Ответивший Worker уже
+ * продвинул волну, повторить её с середины нечем, и его смерть остаётся сбоем: автомат забега
+ * закрывает забег по D269, а отчёт отпускает свой дедлайн по D268.
+ *
+ * **Поколение повторяется с копии.** Популяция уезжает в `evolve` переносом и у отправителя
+ * отсоединена, поэтому пока основной не доказал, что жив, запрос копируется до отправки. Копия
+ * дешёвая — 64 генома на поколение против 256 симуляций его оценки.
+ *
+ * **Порядок.** Основной сообщает о смерти (`onBroken`) синхронно и раньше, чем отклоняет ожидания,
+ * поэтому к моменту, когда ждущий увидит отказ, подмена уже случилась, и он повторяет работу на
+ * запасном.
+ *
+ * @param primary основной клиент — за настоящим `Worker`
+ * @param spare фабрика запасного — главный поток срезами
+ * @param onSwitch кого позвать после подмены
+ */
+export function withFailover(primary: CoreClient, spare: () => CoreClient, onSwitch: () => void): CoreClient {
+  return new FailoverClient(primary, spare, onSwitch);
+}
+
+/** Реализация `withFailover`: держит всё, что нужно повторить на запасном клиенте. */
+class FailoverClient implements CoreClient {
+  private current: CoreClient;
+  /** Подмена уже случилась: второй не бывает, запасной клиент живёт в главном потоке. */
+  private switched = false;
+  private initArgs: [RawContentFiles, string] | null = null;
+  /** Последняя начатая волна: повторяется на запасном, если основной не успел её продвинуть. */
+  private waveArgs: [Layout, WaveSpec, number, number | undefined] | null = null;
+  private deadlineCb: (() => void) | null = null;
+  private errorCb: ((message: string) => void) | null = null;
+  private brokenCb: ((failure: Error, answered: boolean) => void) | null = null;
+  private eventsCb: EventsHandler | null = null;
+
+  constructor(
+    primary: CoreClient,
+    private readonly spare: () => CoreClient,
+    private readonly onSwitch: () => void,
+  ) {
+    this.current = primary;
+    primary.onBroken((failure, answered) => {
+      if (!answered && !this.switched) this.switchToSpare();
+      else this.brokenCb?.(failure, answered);
+    });
+  }
+
+  get msPerRun(): number {
+    return this.current.msPerRun;
+  }
+
+  init(content: RawContentFiles, contentHash: string): void {
+    this.initArgs = [content, contentHash];
+    this.current.init(content, contentHash);
+  }
+
+  evolve(req: EvolveRequest, onProgress: ProgressHandler): Promise<EvolvedResult> {
+    const client = this.current;
+    // Копия — только пока основной не доказал, что жив: после подмены повторять уже нечего.
+    const backup = this.switched ? null : structuredClone(req);
+    return client.evolve(req, onProgress).catch((failure: unknown) => {
+      if (this.current !== client && backup !== null) return this.current.evolve(backup, onProgress);
+      throw failure;
+    });
+  }
+
+  onDeadline(cb: () => void): void {
+    this.deadlineCb = cb;
+    this.current.onDeadline(cb);
+  }
+
+  onError(cb: (message: string) => void): void {
+    this.errorCb = cb;
+    this.current.onError(cb);
+  }
+
+  onBroken(cb: (failure: Error, answered: boolean) => void): void {
+    this.brokenCb = cb;
+  }
+
+  startWave(layout: Layout, spec: WaveSpec, seed: number, coreHp?: number): void {
+    this.waveArgs = [layout, spec, seed, coreHp];
+    this.current.startWave(layout, spec, seed, coreHp);
+  }
+
+  stepWave(ticks: 1 | 2 | 3, actions: Action[]): Promise<void> {
+    const client = this.current;
+    return client.stepWave(ticks, actions).catch((failure: unknown) => {
+      if (this.current !== client) return this.current.stepWave(ticks, actions);
+      throw failure;
+    });
+  }
+
+  onEvents(cb: EventsHandler): void {
+    this.eventsCb = cb;
+    this.current.onEvents(cb);
+  }
+
+  finish(): Promise<WaveResult> {
+    const client = this.current;
+    return client.finish().catch((failure: unknown) => {
+      if (this.current !== client) return this.current.finish();
+      throw failure;
+    });
+  }
+
+  abort(): void {
+    this.current.abort();
+  }
+
+  /** Подмена: запасной получает всех наблюдателей, контент и начатую волну — в том же порядке. */
+  private switchToSpare(): void {
+    const next = this.spare();
+    this.current = next;
+    this.switched = true;
+    if (this.deadlineCb !== null) next.onDeadline(this.deadlineCb);
+    if (this.errorCb !== null) next.onError(this.errorCb);
+    if (this.eventsCb !== null) next.onEvents(this.eventsCb);
+    if (this.brokenCb !== null) next.onBroken(this.brokenCb);
+    if (this.initArgs !== null) next.init(...this.initArgs);
+    if (this.waveArgs !== null) next.startWave(...this.waveArgs);
+    this.onSwitch();
+  }
 }
 
 /**

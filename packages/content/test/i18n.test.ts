@@ -109,20 +109,20 @@ const TEMPLATES_OUTSIDE_GENES: readonly string[] = ['T_BEHAVIOR_MORE', 'T_CONSOL
  * которой нет в этих трёх разделах, здесь нет тоже. Недостающая подпись правится в GDD, а не
  * дописывается в `ru.json`.
  *
- * Чего в списке нет намеренно: `ui.build.unavailable` — ключ-заглушка четырёх ветвей `BuildAction`,
- * которые фаза 0 не исполняет (`sell`, `relocate`, `upgrade`, `priority`). Ветви недостижимы, текста
- * для них нет ни в §14.2, ни в §14.4, ни в §5.2, и значение приедет вместе с самими ветвями (T-1.11,
- * T-1.14). Инвентарь закрыт в обе стороны, поэтому дописать его заранее было бы нельзя: ключ без
- * значения роняет сверку так же, как значение без ключа.
+ * `ui.build.unavailable` — отказ четырёх ветвей `BuildAction`, которые фаза 0 не исполняет (`sell`,
+ * `relocate`, `upgrade`, `priority`): интерфейс их не предлагает, но ядро отвечает этим ключом любому,
+ * кто их подаст, и `t()` без значения ронял HUD. Строка стоит в §14.2 по D326 (уточняет D256).
  */
 const UI_KEYS: readonly string[] = [
   // §5.2: «Отказ — красная подсветка разорванного пути 1,5 с и тост „Путь перекрыт“». Имя ключа
   // задано ядром (`sim/build-actions.ts`, T-0.5.6): оно возвращает его полем `reason`.
   'ui.build.path_blocked',
-  // §14.2, вайрфрейм `build_phase`: три заголовка панели.
+  // §14.2 (D326): отказ ветвей, которых фаза 0 не исполняет, — ядро возвращает его полем `reason`.
+  'ui.build.unavailable',
+  // §14.2, вайрфрейм `build_phase`: заголовок магазина — теперь подпись группы кнопок для чтения
+  // экрана. «ВЫБРАНО» и «ПРЕВЬЮ МУТАЦИЙ» ушли вместе со старой панелью (D288): их место заняли строка
+  // состояния и заголовок карточек угроз.
   'ui.panel.shop',
-  'ui.panel.selected',
-  'ui.panel.mutations',
   // §14.2, строка магазина «[Макрофаг 100]»: имя и цена одной строкой, потому что §14.6 запрещает
   // склейку — порядок слов задаёт шаблон, а не код кнопки.
   'ui.shop.item',
@@ -151,6 +151,141 @@ const UI_KEYS: readonly string[] = [
   'ui.report.strain_pending',
   // §14.4: «постановка — только в `build` (в `wave` — тост „Только в фазе строительства“)».
   'ui.toast.build_phase_only',
+  // §14.2, вайрфреймы `run_hud`, `build_phase` и `mutation_preview` в раскладке D288: таблица «Строки
+  // вайрфреймов» раздела перечисляет каждую строку ниже, и ключ законен ровно потому, что стоит там
+  // (D252, D256). Верхняя полоса, карточки угроз, подробности, магазин, нижняя полоса и то, что на поле.
+  'ui.hud.label.atp',
+  'ui.hud.label.core',
+  'ui.hud.label.wave',
+  'ui.hud.label.time',
+  'ui.hud.value.atp',
+  'ui.hud.value.income',
+  'ui.hud.income_title',
+  'ui.hud.atp_income',
+  'ui.hud.value.core',
+  'ui.hud.value.core_max',
+  'ui.hud.value.wave',
+  'ui.hud.value.time',
+  'ui.hud.core_aria',
+  'ui.core.state.healthy',
+  'ui.core.state.damaged',
+  'ui.core.state.critical',
+  'ui.layer.routes',
+  'ui.layer.routes_key',
+  'ui.layer.routes_title',
+  'ui.layer.build',
+  'ui.layer.build_key',
+  'ui.layer.build_title',
+  'ui.info.aria',
+  'ui.info.button',
+  'ui.info.keys',
+  'ui.panel.threats',
+  'ui.panel.no_cards',
+  'ui.card.count.in_wave',
+  'ui.card.count.on_field',
+  'ui.card.count.not_out',
+  'ui.card.count.not_out_short',
+  'ui.card.count.leaked',
+  'ui.card.count.died',
+  'ui.card.count.gone',
+  'ui.card.count.gone_short',
+  'ui.card.count.none',
+  'ui.card.find',
+  'ui.card.find_aria',
+  'ui.card.change.pp',
+  'ui.card.change.plain',
+  'ui.card.change.gen',
+  'ui.card.danger.speed',
+  'ui.card.danger.hp',
+  'ui.card.danger.resist_kinetic',
+  'ui.card.danger.resist_oxidative',
+  'ui.card.danger.resist_enzymatic',
+  'ui.card.danger.group_size',
+  'ui.card.danger.path_preference',
+  'ui.card.danger.choke_pause',
+  'ui.card.danger.generic',
+  'ui.card.more',
+  'ui.card.more_aria',
+  'ui.card.show',
+  'ui.card.show_aria',
+  'ui.detail.title',
+  'ui.detail.close_aria',
+  'ui.button.close',
+  'ui.detail.look.speed',
+  'ui.detail.look.hp',
+  'ui.detail.look.resist_kinetic',
+  'ui.detail.look.resist_oxidative',
+  'ui.detail.look.resist_enzymatic',
+  'ui.detail.look.hidden',
+  'ui.detail.tower_title',
+  'ui.detail.tower_type',
+  'ui.detail.tower_place',
+  'ui.detail.tower_on_field',
+  'ui.detail.tower_wait',
+  'ui.detail.hint',
+  'ui.detail.more_below',
+  'ui.detail.switch_aria',
+  'ui.shop.role.macrophage',
+  'ui.shop.role.neutrophil',
+  'ui.shop.role.complement',
+  'ui.shop.role.mast_cell',
+  'ui.shop.item_title',
+  'ui.hud.progress_aria',
+  'ui.button.play',
+  'ui.button.pause',
+  'ui.button.play_aria',
+  'ui.button.pause_aria',
+  'ui.button.speed',
+  'ui.button.speed_aria',
+  'ui.ready.sub.build',
+  'ui.ready.sub.wave',
+  'ui.ready.sub.over',
+  'ui.status.paused',
+  'ui.status.idle',
+  'ui.status.creature',
+  'ui.status.creature_wild',
+  'ui.status.creature_other',
+  'ui.status.placing',
+  'ui.status.tower',
+  'ui.status.detail',
+  'ui.status.card',
+  'ui.status.routes',
+  'ui.status.build',
+  'ui.chip.routes',
+  'ui.chip.build_title',
+  'ui.chip.build_ok',
+  'ui.chip.build_busy',
+  'ui.chip.build_path',
+  'ui.cell.buildable',
+  'ui.cell.blocked',
+  'ui.cell.tower',
+  'ui.cell.wall',
+  'ui.cell.core',
+  'ui.cell.vessel',
+  'ui.creature.aria',
+  'ui.creature.close_aria',
+  'ui.creature.carrier',
+  'ui.creature.carrier_sub',
+  'ui.creature.wild',
+  'ui.creature.other',
+  'ui.creature.other_sub',
+  'ui.creature.gene.pct',
+  'ui.creature.gene.plain',
+  'ui.creature.gene.sec',
+  'ui.creature.dying',
+  'ui.creature.leaking',
+  'ui.toast.selected_leaked',
+  'ui.toast.selected_died',
+  // §14.7 (D302): окно меньше 960×540 — полоса предупреждения над интерфейсом, уменьшенным до 0,75.
+  'ui.window.small',
+  // D323: экран загрузки — клетка делится, пока считается ткань «Препарата».
+  'ui.loading',
+  // §14.2 (D325): у выбранного врага на поле — плашка «HP / максимум» с фактическим замедлением и
+  // табло чисел фактически снятого HP (одно воздействие и сумма группы «Σ»).
+  'ui.selected.hp',
+  'ui.selected.slow',
+  'ui.selected.loss',
+  'ui.selected.sum',
 ];
 
 /** Падежные поля ключа по D239 и §14.6: `.name` именительный, остальные — формы, которых требуют шаблоны. */
@@ -471,7 +606,7 @@ describe('T-0.4.5 · локализация RU/EN', () => {
     const victim = 'card.T_ROUTE';
     const broken: Bundle = { ...en, [victim]: en[victim].replace('{leak_share}', 'more') };
     expect(parityErrors(ru, broken)).toEqual([
-      `у ключа «${victim}» плейсхолдеры «gen,leak_share,route_name» против «gen,route_name»`,
+      `у ключа «${victim}» плейсхолдеры «leak_share,route_name» против «route_name»`,
     ]);
   });
 

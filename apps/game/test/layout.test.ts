@@ -97,9 +97,8 @@ describe('раскладка оверлея', () => {
     // Слой 0 — именно `<canvas>`: Pixi получает его готовым из разметки (`createRenderApp`).
     expect(doc.getElementById('field')?.tagName).toBe('CANVAS');
 
-    // Порядок колонок grid §14.3 задан порядком в разметке: канвас в первой, панель во второй.
+    // Порядок в разметке — порядок слоёв снизу вверх: канвас, панель, HUD, экраны, модалки, тосты.
     const children = [...(doc.getElementById('app')?.children ?? [])].map((el) => el.id);
-    expect(children.slice(0, 2)).toEqual(['field', 'panel']);
     expect(children).toEqual(['field', 'panel', 'hud', 'screen', 'modal', 'toast']);
 
     // Два подключения страницы. Ни одно из них не проверяется больше нигде: `layout.css` читается
@@ -110,25 +109,35 @@ describe('раскладка оверлея', () => {
     expect(doc.querySelector('script[type="module"]')?.getAttribute('src')).toBe('/src/main.ts');
   });
 
-  it('дословные блоки §14.3 стоят в layout.css как в документе', () => {
-    // §14.3 даёт CSS кодом, и из шести элементов раскладки дословно заданы три. Проверяются они
-    // посимвольно: 480 px — то самое умолчание §14.7, от которого пляшет весь расчёт масштаба, а
-    // порядок колонок `minmax(0, 1fr) var(--panel-w, 480px)` ставит поле первым, панель второй.
+  it('дословные блоки §14.3 стоят в layout.css как в документе (D288)', () => {
+    // §14.3 в редакции D288: группу «поле + панель» ставит раскладка по размеру окна, а не CSS grid,
+    // поэтому у `#app` осталось два объявления — точка отсчёта слоёв и высота окна.
     const app = declarations('#app');
-    expect(app.get('display')).toBe('grid');
-    expect(app.get('grid-template-columns')).toBe('minmax(0, 1fr) var(--panel-w, 480px)');
-    expect(app.get('height')).toBe('100dvh');
-    // Сверх дословного блока: без этой строки четыре слоя с `position: absolute; inset: 0` считают
-    // от окна, а не от `#app`.
     expect(app.get('position')).toBe('relative');
+    expect(app.get('height')).toBe('100dvh');
+    expect(app.get('display'), 'сетки колонок больше нет').toBeUndefined();
 
-    // Канвас — в первой колонке. Во второй он заезжает прямо под панель, и падений при этом ноль.
-    expect(declarations('#field').get('grid-column')).toBe('1');
+    // Канвас — во всё окно от левого верхнего угла: сцену в прямоугольник поля ставит `RenderApp`.
+    const field = declarations('#field');
+    expect([field.get('position'), field.get('left'), field.get('top')]).toEqual(['absolute', '0', '0']);
 
     // Базовый кегль §14.3: множитель `--ui-scale` и 14px, а не 16px.
     const root = declarations(':root');
     expect(root.get('--ui-scale')).toBe('1');
     expect(root.get('font-size')).toBe('calc(14px * var(--ui-scale))');
+  });
+
+  it('масштаб интерфейса: коробки растут от угла, полоса предупреждения — 14 px вне масштаба (D302, D303)', () => {
+    // Раскладка ставит коробке место в окне, размер в пикселях раскладки и `scale(ui)`: рост от левого
+    // верхнего угла — условие того, что прямоугольник на экране совпадает с посчитанным.
+    expect(declarations('#panel, .bar, .chips, .ttag, .ctip, .note').get('transform-origin')).toBe('0 0');
+    // Минимум страницы — 960×540 в масштабе 0,75: меньше него окно прокручивается (D302).
+    const app = declarations('#app');
+    expect([app.get('min-width'), app.get('min-height')]).toEqual(['720px', '405px']);
+    // Полоса предупреждения масштаба не несёт: её текст — 14 px на экране и в окне 0,75.
+    const note = declarations('.winnote');
+    expect(note.get('font-size')).toBe('14px');
+    expect(note.get('transform')).toBeUndefined();
   });
 
   it('слои оверлея стоят по таблице §14.3', () => {
@@ -143,7 +152,7 @@ describe('раскладка оверлея', () => {
     // схлопывается в нулевой размер — и ни одного падения.
     const layers = [
       { selector: '#hud', z: '10', pointerEvents: 'none', box: 'overlay' },
-      { selector: '#panel', z: '20', pointerEvents: 'auto', box: 'column' },
+      { selector: '#panel', z: '20', pointerEvents: 'auto', box: 'placed' },
       { selector: '#screen', z: '30', pointerEvents: 'auto', box: 'overlay' },
       { selector: '#modal', z: '40', pointerEvents: 'auto', box: 'overlay' },
       { selector: '#toast', z: '50', pointerEvents: 'none', box: 'overlay' },
@@ -157,9 +166,10 @@ describe('раскладка оверлея', () => {
         expect(rule.get('position'), `${layer.selector}: position`).toBe('absolute');
         expect(rule.get('inset'), `${layer.selector}: inset`).toBe('0');
       } else {
-        // Вторая колонка `grid-template-columns` — та самая `var(--panel-w, 480px)`, от ширины
-        // которой считается доступная полю область.
-        expect(rule.get('grid-column'), `${layer.selector}: grid-column`).toBe('2');
+        // Панель ставит раскладка (D288): абсолютно и без `inset` — её прямоугольник пишет
+        // `computeLayout`, растянутая на всё окно она легла бы на поле.
+        expect(rule.get('position'), `${layer.selector}: position`).toBe('absolute');
+        expect(rule.get('inset'), `${layer.selector}: inset`).toBeUndefined();
       }
     }
 

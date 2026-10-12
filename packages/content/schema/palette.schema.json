@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "antigen://schema/palette.schema.json",
   "title": "Палитра направления (D139; ANTIGEN_ART.md, раздел 2.1)",
-  "description": "Ровно одиннадцать ролей D139 — семь свотчей направления плюс четыре цвета типов урона — и объект derived с производными тонами. Двенадцатого поля enemyDark в файле нет: loadPalette берёт его тоном роли «UI / текст».",
+  "description": "Ровно одиннадцать ролей D139 — семь свотчей направления плюс четыре цвета типов урона — и объект derived с производными тонами. Двенадцатого поля enemyDark в файле нет: loadPalette берёт его тоном роли «UI / текст». Сверх ролей (D282) — необязательные объекты interface (тона интерфейса вне ролей, одинаковые у всех направлений) и living (тона живого поля «Препарата»).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -38,6 +38,141 @@
       "properties": {
         "wall": { "$ref": "#/definitions/hex", "description": "Тон стенки: есть у всех пяти направлений" },
         "panel": { "$ref": "#/definitions/hex", "description": "Подложка панели: есть только у microscope и pixel-lab; без неё панель стоит на роли «Фон»" }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Тона интерфейса вне ролей D139 (D282): приглушённый текст, предупреждение, фокус, подложки кнопок, полоса и состояния ядра, слои «Кратчайшие пути» и «Где строить»; одинаковы у всех направлений",
+      "required": ["muted", "warn", "focus", "surface", "disabledBg", "disabledText", "openBg", "hoverBg", "ink", "coreBar", "coreLoss", "stateHealthy", "stateDamaged", "stateCritical", "towerTag", "routeMain", "routeSide", "routeCell", "buildOk", "buildOkEdge", "buildBlock", "buildBlockEdge", "pathHatch", "gridLine"],
+      "properties": {
+        "muted": { "$ref": "#/definitions/hex" },
+        "warn": { "$ref": "#/definitions/hex" },
+        "focus": { "$ref": "#/definitions/hex" },
+        "surface": { "$ref": "#/definitions/hex" },
+        "disabledBg": { "$ref": "#/definitions/hex" },
+        "disabledText": { "$ref": "#/definitions/hex" },
+        "openBg": { "$ref": "#/definitions/hex" },
+        "hoverBg": { "$ref": "#/definitions/hex" },
+        "ink": { "$ref": "#/definitions/hex" },
+        "coreBar": { "$ref": "#/definitions/hex" },
+        "coreLoss": { "$ref": "#/definitions/hex" },
+        "stateHealthy": { "$ref": "#/definitions/hex" },
+        "stateDamaged": { "$ref": "#/definitions/hex" },
+        "stateCritical": { "$ref": "#/definitions/hex" },
+        "towerTag": { "$ref": "#/definitions/hex" },
+        "routeMain": { "$ref": "#/definitions/hex" },
+        "routeSide": { "$ref": "#/definitions/hex" },
+        "routeCell": { "$ref": "#/definitions/hex" },
+        "buildOk": { "$ref": "#/definitions/hex" },
+        "buildOkEdge": { "$ref": "#/definitions/hex" },
+        "buildBlock": { "$ref": "#/definitions/hex" },
+        "buildBlockEdge": { "$ref": "#/definitions/hex" },
+        "pathHatch": { "$ref": "#/definitions/hex" },
+        "gridLine": { "$ref": "#/definitions/hex" }
+      }
+    },
+    "living": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Тона живого поля «Препарата» (D281, D282): ткань, микроб, клетки союзников, орган, кровь, эффекты и метка",
+      "required": ["field", "microbe", "cell", "organ", "blood", "effect", "marker"],
+      "properties": {
+        "field": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Ткань: просвет и плазма, строма, коллаген, плотная ткань, мембраны и ядра клеток фона, кромка и тень листка интерфейса над тканью (D322)",
+          "required": ["lumen", "plasma2", "stroma", "stroma2", "fiber", "wall", "wall2", "membrane", "nucleus", "chromatin", "endoNucleus", "edge", "shade"],
+          "properties": {
+            "lumen": { "$ref": "#/definitions/hex" },
+            "plasma2": { "$ref": "#/definitions/hex" },
+            "stroma": { "$ref": "#/definitions/hex" },
+            "stroma2": { "$ref": "#/definitions/hex" },
+            "fiber": { "$ref": "#/definitions/hex" },
+            "wall": { "$ref": "#/definitions/hex" },
+            "wall2": { "$ref": "#/definitions/hex" },
+            "membrane": { "$ref": "#/definitions/hex" },
+            "nucleus": { "$ref": "#/definitions/hex" },
+            "chromatin": { "$ref": "#/definitions/hex" },
+            "endoNucleus": { "$ref": "#/definitions/hex" },
+            "edge": { "$ref": "#/definitions/hex" },
+            "shade": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "microbe": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Патоген: тело, мембрана, пятно живучести, жгутики, капсула, погибшая доля, подводка узоров стойкостей",
+          "required": ["body", "membrane", "nucleoid", "granule", "flag", "capsule", "dead", "ribShadow", "bumpEdge"],
+          "properties": {
+            "body": { "$ref": "#/definitions/hex" },
+            "membrane": { "$ref": "#/definitions/hex" },
+            "nucleoid": { "$ref": "#/definitions/hex" },
+            "granule": { "$ref": "#/definitions/hex" },
+            "flag": { "$ref": "#/definitions/hex" },
+            "capsule": { "$ref": "#/definitions/hex" },
+            "dead": { "$ref": "#/definitions/hex" },
+            "ribShadow": { "$ref": "#/definitions/hex" },
+            "bumpEdge": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "cell": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Союзник: тело, контур, ядро, гранулы, вакуоли, белки комплемента, площадка",
+          "required": ["fill", "edge", "nucleus", "granule", "vacuole", "protein", "plinth"],
+          "properties": {
+            "fill": { "$ref": "#/definitions/hex" },
+            "edge": { "$ref": "#/definitions/hex" },
+            "nucleus": { "$ref": "#/definitions/hex" },
+            "granule": { "$ref": "#/definitions/hex" },
+            "vacuole": { "$ref": "#/definitions/hex" },
+            "protein": { "$ref": "#/definitions/hex" },
+            "plinth": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "organ": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Орган-ядро: паренхима, капсула, дольки, фолликулы, воспаление, некроз, критическое состояние",
+          "required": ["base", "rim", "lobule", "damage", "follicle", "inflamed", "necrosis", "critical"],
+          "properties": {
+            "base": { "$ref": "#/definitions/hex" },
+            "rim": { "$ref": "#/definitions/hex" },
+            "lobule": { "$ref": "#/definitions/hex" },
+            "damage": { "$ref": "#/definitions/hex" },
+            "follicle": { "$ref": "#/definitions/hex" },
+            "inflamed": { "$ref": "#/definitions/hex" },
+            "necrosis": { "$ref": "#/definitions/hex" },
+            "critical": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "blood": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Эритроциты и тромбоциты в просвете",
+          "required": ["rbcFill", "rbcCenter", "rbcEdge", "plateletFill", "plateletEdge"],
+          "properties": {
+            "rbcFill": { "$ref": "#/definitions/hex" },
+            "rbcCenter": { "$ref": "#/definitions/hex" },
+            "rbcEdge": { "$ref": "#/definitions/hex" },
+            "plateletFill": { "$ref": "#/definitions/hex" },
+            "plateletEdge": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "effect": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Эффекты сверх семантического слоя: пепел огня, дуга прорыва, кромка капли",
+          "required": ["ash", "breach", "breachDark", "dropletEdge"],
+          "properties": {
+            "ash": { "$ref": "#/definitions/hex" },
+            "breach": { "$ref": "#/definitions/hex" },
+            "breachDark": { "$ref": "#/definitions/hex" },
+            "dropletEdge": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "marker": { "$ref": "#/definitions/hex", "description": "Кольцо метки у мини-фенотипа «после» в подробностях карточки угрозы" }
       }
     }
   },

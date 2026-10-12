@@ -5,7 +5,7 @@
  * (дикий тип, 30 существ, пятнадцать групп по два), медиана прогонов после **отброшенного**
  * прогрева, порог в тиках в секунду и ненулевой код возврата ниже порога.
  *
- * Числа фикстуры (591 тик, хэш волны) выписаны здесь значениями: фикстура — часть измерения
+ * Числа фикстуры (598 тиков, хэш волны) выписаны здесь значениями: фикстура — часть измерения
  * (D194), и её молчаливая правка обязана ронять тест, а не менять число в отчёте.
  */
 
@@ -80,16 +80,23 @@ describe('фикстура волны 30 существ', () => {
     ]);
   });
 
-  it('фикстура замера не изменилась: 591 тик и тот же хэш волны', () => {
+  it('фикстура замера не изменилась: 598 тиков и тот же хэш волны', () => {
     const result = simulateWave(content, benchLayout(content), benchWaveSpec(content), BENCH_SEED_BASE);
     // Расстановка `protoLayout` вырождена (южный вход не накрыт) — это часть измерения, а не
     // дефект (D194): 16 убито, 14 утекло из тридцати.
-    expect(result.ticks).toBe(591);
-    // Хэш пересчитан прогоном после D195: `coreHp` — второе слово `hashState`, и понижение
-    // 1000 → 667 обязано его сдвинуть. Длина волны и исход не изменились — `coreHp` ни на одно
-    // решение симуляции не влияет (D97), и подстановка 1000 обратно воспроизводит прежний
-    // `fb3c259f01fbc3da`.
-    expect(result.hash).toBe('157f991687a68133');
+    //
+    // Длина и хэш пересчитаны прогоном дважды. После D309 дикий тип больше не срезает через строму,
+    // а идёт по сосуду (ряд 2 или 13 → столбец 20 → ядро), путь длиннее: 591 → 606 тиков. После D310
+    // тело на повороте стягивается к оси столбца 20, и последний шаг на восток, в ядро, начинается с
+    // середины клетки, а не с западной кромки: на восемь тиков короче, 606 → 598. Исход оба раза тот
+    // же — 16 убито, 14 утекло: башни `protoLayout` стоят в ряду 1 над северным сосудом, а по рядам 2
+    // и 13 тело идёт по оси и до D310. Хэши: до D309 — `157f991687a68133`, после D309 —
+    // `dbd5fc2ba681c1be`, после D310 — `204376c379dc1826`, после D314 и D315 — нынешний; до D195 —
+    // `fb3c259f01fbc3da` (понижение `coreHp` 1000 → 667 сдвинуло второе слово `hashState`, не
+    // изменив ни длины, ни исхода, D97). D314 и D315 дописали две колонки существа (остаток горения
+    // и флаг входа в клетку), а колонки хэшируются целиком: хэш сдвинулся, длина и исход — нет.
+    expect(result.ticks).toBe(598);
+    expect(result.hash).toBe('1967288b803f6326');
     expect(result.killed).toBe(16);
     expect(result.leaked).toBe(14);
     expect(result.ticks).toBeLessThan(REFERENCE_WAVE_TICKS);
@@ -111,9 +118,9 @@ describe('метод замера', () => {
     expect(result.msPerRun).toBe(12.5);
     expect(result.msPerRun).not.toBe((10 + 12.5 + 40) / 3);
     expect(result.simsPerSec).toBe(80);
-    expect(result.ticksPerRun).toBe(591);
-    expect(result.ticksPerSec).toBe(591 * 80);
-    expect(result.simsPerRefWave).toBeCloseTo((591 * 80) / REFERENCE_WAVE_TICKS, 9);
+    expect(result.ticksPerRun).toBe(598);
+    expect(result.ticksPerSec).toBe(598 * 80);
+    expect(result.simsPerRefWave).toBeCloseTo((598 * 80) / REFERENCE_WAVE_TICKS, 9);
   });
 
   it('медиана чётного числа прогонов — среднее двух средних', () => {
@@ -129,21 +136,21 @@ describe('метод замера', () => {
 
   it('ticksPerRun — тики одной симуляции, а не сумма прогона', () => {
     // Три симуляции в прогоне: 30 / 37.5 / 120 мс на прогон — это 10 / 12.5 / 40 мс на симуляцию,
-    // медиана 12.5. Тиков прогон насимулировал 1773 (три волны по 591), а в `ticksPerRun` обязано
-    // попасть 591: порог D194 сравнивается с `simsPerSec × ticksPerRun`, и сумма завысила бы его
+    // медиана 12.5. Тиков прогон насимулировал 1794 (три волны по 598), а в `ticksPerRun` обязано
+    // попасть 598: порог D194 сравнивается с `simsPerSec × ticksPerRun`, и сумма завысила бы его
     // ровно в `runs` раз — на умолчании `--runs 64` порог брался бы в 64 раза фиктивно.
     const now = scriptedClock([0, 100, 0, 30, 0, 37.5, 0, 120]);
     const result = bench(content, { runs: 3, repeats: 3, now });
 
     expect(result.runs).toBe(3);
-    expect(result.waves.map((w) => w.ticks)).toEqual([591, 591, 591]);
-    expect(result.waves.reduce((sum, w) => sum + w.ticks, 0)).toBe(1773);
+    expect(result.waves.map((w) => w.ticks)).toEqual([598, 598, 598]);
+    expect(result.waves.reduce((sum, w) => sum + w.ticks, 0)).toBe(1794);
     expect(result.msPerRunPasses).toEqual([10, 12.5, 40]);
     expect(result.msPerRun).toBe(12.5);
     expect(result.simsPerSec).toBe(80);
-    expect(result.ticksPerRun).toBe(591);
-    expect(result.ticksPerSec).toBe(591 * 80);
-    expect(result.simsPerRefWave).toBeCloseTo((591 * 80) / REFERENCE_WAVE_TICKS, 9);
+    expect(result.ticksPerRun).toBe(598);
+    expect(result.ticksPerSec).toBe(598 * 80);
+    expect(result.simsPerRefWave).toBeCloseTo((598 * 80) / REFERENCE_WAVE_TICKS, 9);
   });
 
   it('меньше трёх прогонов замера — отказ', () => {
@@ -155,10 +162,10 @@ describe('метод замера', () => {
     const result = bench(content, { runs: 3, repeats: MIN_REPEATS });
     expect(result.seeds).toEqual([BENCH_SEED_BASE, BENCH_SEED_BASE + 1, BENCH_SEED_BASE + 2]);
     expect(result.waves).toHaveLength(3);
-    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 591, hash: '157f991687a68133' });
+    expect(result.waves[0]).toEqual({ seed: BENCH_SEED_BASE, ticks: 598, hash: '1967288b803f6326' });
     // Сид меняет хэш, но не длину: длина фикстуры от сида не зависит (существа дикие).
     expect(new Set(result.waves.map((w) => w.hash)).size).toBe(3);
-    expect(result.waves.every((w) => w.ticks === 591)).toBe(true);
+    expect(result.waves.every((w) => w.ticks === 598)).toBe(true);
   });
 
   it('порог сравнивается тиками в секунду, приведёнными к эталонной волне', () => {
@@ -168,17 +175,17 @@ describe('метод замера', () => {
     expect(TICKS_PER_SEC_THRESHOLD / REFERENCE_WAVE_TICKS).toBe(300);
 
     // Оба набора перекошены так, что вердикт по медиане противоположен вердикту по среднему:
-    // 0.5, 2, 2 — медиана 2 (295 500 тиков/с, порог НЕ взят), среднее 1.5 (394 000, взят был бы).
+    // 0.5, 2, 2 — медиана 2 (299 000 тиков/с, порог НЕ взят), среднее 1.5 (≈398 667, взят был бы).
     const slow = bench(content, { runs: 1, repeats: 3, now: scriptedClock([0, 1, 0, 0.5, 0, 2, 0, 2]) });
     expect(slow.msPerRun).toBe(2);
-    expect(slow.ticksPerSec).toBe(591 * 500);
+    expect(slow.ticksPerSec).toBe(598 * 500);
     expect(slow.ticksPerSec).toBeLessThan(TICKS_PER_SEC_THRESHOLD);
     expect(meetsThreshold(slow)).toBe(false);
 
-    // 10, 1, 1 — медиана 1 (591 000 тиков/с, порог взят), среднее 4 (147 750, взят не был бы).
+    // 10, 1, 1 — медиана 1 (598 000 тиков/с, порог взят), среднее 4 (149 500, взят не был бы).
     const fast = bench(content, { runs: 1, repeats: 3, now: scriptedClock([0, 1, 0, 10, 0, 1, 0, 1]) });
     expect(fast.msPerRun).toBe(1);
-    expect(fast.ticksPerSec).toBe(591 * 1000);
+    expect(fast.ticksPerSec).toBe(598 * 1000);
     expect(fast.ticksPerSec).toBeGreaterThanOrEqual(TICKS_PER_SEC_THRESHOLD);
     expect(meetsThreshold(fast)).toBe(true);
   });

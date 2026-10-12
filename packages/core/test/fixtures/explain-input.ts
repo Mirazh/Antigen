@@ -210,7 +210,7 @@ function protoBudget(): MutationBudget {
 /**
  * Замороженные гены прототипа: всё, что не открыто фазой контента, плюс запертое биомом (§7.7).
  *
- * Собирается из данных, а не списком индексов: `resolveBudget` (T-0.8.1) соберёт ровно это.
+ * Собирается из данных, а не списком индексов: `runBudget` (`run/inputs.ts`) собирает ровно это.
  */
 function protoLockedGenes(): Uint8Array {
   const locked = new Uint8Array(GENE_COUNT);

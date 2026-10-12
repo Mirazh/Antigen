@@ -1,6 +1,6 @@
 /**
  * Один тик волны — 50 мс, жёстко зафиксированный порядок шагов (GDD §17.2, §7.4; D28, D73, D74,
- * D75, D76, D78, D97, D100, D101, D102, D107, D175, D187, D188, D189, D190).
+ * D75, D76, D78, D97, D100, D101, D102, D107, D175, D187, D188, D189, D190, D310, D311).
  *
  * Это единственное место, где меняется состояние волны. От порядка шагов зависит побитовый хэш,
  * поэтому здесь важнее, чем где бы то ни было, чтобы код читался как перечень §17.2, а не как
@@ -13,7 +13,7 @@
  * | −1 | действия игрока этого тика (`priority`) | D190 |
  * | 0 | спавн групп и вылупление спор | D73 |
  * | 1 | переходы конечных автоматов, по возрастанию слота | §7.4, D75 |
- * | 2 | движение по полю класса | D74 |
+ * | 2 | движение по полю класса | D74, D310 |
  * | 3 | башни: перевыбор цели, удары, периодика | §6, D78, D86 |
  * | 4 | смерти и побочные эффекты, по возрастанию слота | §7.4, D75 |
  * | 5 | достижение ядра и утечка | D22, D97 |
@@ -82,7 +82,7 @@ import {
 /** Клетка — 1024 мировых единицы (C3, §17.2). */
 const CELL_UNITS = 1024;
 
-/** Половина клетки: существо ставится в центр клетки входа. */
+/** Половина клетки: существо ставится в центр клетки входа; к ней же стягивается поперёк хода (D310). */
 const HALF_CELL_UNITS = 512;
 
 /** Доля пути и стойкости считаются в промилле (§17.2). */
@@ -326,6 +326,9 @@ function spawnOne(state: SimState, g: number, at: number): void {
   columns[CreatureColumn.lastSurfaceCell][slot] = entrance.index;
   columns[CreatureColumn.pathFrac][slot] = 0;
   columns[CreatureColumn.chokeCellsLeft][slot] = 0;
+  columns[CreatureColumn.burnAcc][slot] = 0;
+  // D315: выход со спавна — тоже вход в клетку, и правило `choke_pause` проверяется уже на этом тике.
+  columns[CreatureColumn.cellEntered][slot] = 1;
   state.killerTower[slot] = KILLER_NONE;
 
   state.alive++;
@@ -351,17 +354,19 @@ function spawnOne(state: SimState, g: number, at: number): void {
  * соседей (8-связность) и союзников меньше трёх; `waiting → moving` через `chokePauseTicks` или
  * при трёх союзниках; `waiting` не чаще одного раза на шесть клеток.
  *
- * «При входе в клетку» здесь реализовано как проверка на каждом тике, пока существо `moving`, и
- * это не вольность: счётчик шести клеток (`chokeCellsLeft`) не даёт правилу сработать второй раз в
- * той же клетке, поэтому оба прочтения совпадают везде, кроме случая «условие стало истинным,
- * пока существо стоит на месте», — а стоять на месте `moving` в фазе 0 может только на клетке с
- * `dir = −1` (D102), где следующей клетки нет вовсе и правило не срабатывает по построению.
+ * «При входе в клетку» — буквально (D315): переход проверяется только на первом тике существа в
+ * новой клетке, то есть при `cellEntered = 1`. Флаг ставит шаг движения прошлого тика на смене
+ * клетки и спавн этого тика, а снимает этот шаг — у каждого существа, отработав его тик. Проверка
+ * на каждом тике расходилась с правилом не только у стоящего существа: союзники уходят вперёд или
+ * гибнут, пока кандидат идёт через клетку, и их число падало ниже трёх посреди неё — ожидание
+ * включалось там, где на входе его не было.
  */
 function transitionStep(state: SimState): void {
   const columns = state.creatures.columns;
   const stateColumn = columns[CreatureColumn.state];
   const ticksColumn = columns[CreatureColumn.stateTicks];
   const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
+  const enteredColumn = columns[CreatureColumn.cellEntered];
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
     if (state.occupied[slot] === 0) continue;
@@ -380,6 +385,7 @@ function transitionStep(state: SimState): void {
     } else if (creatureState === CreatureState.moving) {
       if (
         phenotype.chokePauseTicks > 0 &&
+        enteredColumn[slot] === 1 &&
         chokeColumn[slot] === 0 &&
         chokeAhead(state, slot) &&
         allyCount(state, slot) < ALLY_BREAKTHROUGH
@@ -387,6 +393,7 @@ function transitionStep(state: SimState): void {
         changeState(state, slot, CreatureState.waiting);
       }
     }
+    enteredColumn[slot] = 0;
 
     // Счётчик растёт **после** проверки и одинаково во всех ветках, включая ту, где состояние
     // только что сменилось: `stateTicks` — это «сколько тиков уже прожито в состоянии», а тик,
@@ -414,15 +421,15 @@ function changeState(state: SimState, slot: number, next: CreatureState): void {
  * в 8-связности (C5 строка 7).
  *
  * Проходимость — `walkable`, то есть без параметров класса: то же прочтение, что у §5.2 и у
- * `canPlace`. Класс-зависимая проходимость (`barrier` для норного) появится вместе с `burrow`
- * в фазах 1–2.
+ * `canPlace`. Это решение D311, а не пробел: узкое место — свойство карты, а не класса. После D309
+ * строма закрыта классу без генов маршрута, и по его проходимости почти каждая клетка сосуда
+ * шириной в одну клетку среди стромы стала бы узким местом (два соседа — сосуд до и после), а враг с
+ * `choke_pause` тормозил бы на каждом шаге. Поэтому строма здесь считается проходимой для всех
+ * (закреплено тестом `sim.test.ts` «D311 · узкое место choke_pause считается по карте»).
  */
 function chokeAhead(state: SimState, slot: number): boolean {
   const grid = state.grid;
-  const cell = state.creatures.columns[CreatureColumn.cell][slot];
-  const dir = flowDir(state, classIndexOf(state, slot), FLOW_VARIANT.withBarrier, cell);
-  if (dir < 0) return false;
-  const next = neighbor(grid, cell, dir);
+  const next = nextCellOf(state, slot);
   if (next < 0) return false;
 
   let passable = 0;
@@ -430,6 +437,14 @@ function chokeAhead(state: SimState, slot: number): boolean {
     if (walkable(grid, neighbor(grid, next, o))) passable++;
   }
   return passable <= CHOKE_NEIGHBOR_MAX;
+}
+
+/** Следующая по полю клетка существа (поле «с барьером», C3) или −1, если хода нет (D102). */
+function nextCellOf(state: SimState, slot: number): number {
+  const cell = state.creatures.columns[CreatureColumn.cell][slot];
+  const dir = flowDir(state, classIndexOf(state, slot), FLOW_VARIANT.withBarrier, cell);
+  if (dir < 0) return -1;
+  return neighbor(state.grid, cell, dir);
 }
 
 /**
@@ -462,10 +477,17 @@ function allyCount(state: SimState, slot: number): number {
  * Движение по полю класса и всё, что считается «раз в тик на существо»: телеметрия времени, доля
  * пути и запись `MOVE`.
  *
- * Сдвиг — D74 дословно: `x += trunc(speed × dirX / 1024)`, `y += trunc(speed × dirY / 1024)` по
- * табличному вектору направления; клетка = `(trunc(y/1024), trunc(x/1024))` и пересчитывается
- * **после** сдвига; перелёт через клетку не корректируется. Столкновений нет (D100): существа
- * проходят друг сквозь друга, ёмкость клетки не ограничена.
+ * Сдвиг вдоль хода — D74 дословно: `x += trunc(speed × dirX / 1024)`, `y += trunc(speed × dirY /
+ * 1024)` по табличному вектору направления; клетка = `(trunc(y/1024), trunc(x/1024))` и
+ * пересчитывается **после** сдвига; перелёт через клетку не корректируется. Столкновений нет (D100):
+ * существа проходят друг сквозь друга, ёмкость клетки не ограничена.
+ *
+ * Поперёк хода — D310: на ортогональном ходу поперечная координата стягивается к оси клетки
+ * (`stepTowardAxis`), на диагональном — нет. Порядок внутри тика существа закреплён: (1) направление
+ * и скорость читаются по клетке **до** сдвига; (2) сдвиг вдоль хода по D74; (3) стягивание поперёк;
+ * (4) пересчёт клетки. Шаги 2 и 3 трогают разные координаты, поэтому их порядок на результат не
+ * влияет, а стягивание клетку не меняет — оно не переходит середину. Клетка пересчитывается один раз,
+ * после обоих.
  *
  * На клетке с `dir = −1` существо стоит на месте (D102) — и тик от этого не срывается. Детектор
  * «застрял» и колонка `stallTicks` — T-0.9.1 («Не входит» карточки).
@@ -489,6 +511,7 @@ function moveStep(state: SimState): void {
   const xColumn = columns[CreatureColumn.x];
   const yColumn = columns[CreatureColumn.y];
   const chokeColumn = columns[CreatureColumn.chokeCellsLeft];
+  const enteredColumn = columns[CreatureColumn.cellEntered];
   const grid = state.grid;
 
   for (let slot = 0; slot < state.creatures.count; slot++) {
@@ -504,9 +527,14 @@ function moveStep(state: SimState): void {
         const vector = DIR_VECTORS[dir];
         xColumn[slot] += Math.trunc((speed * vector[0]) / CELL_UNITS);
         yColumn[slot] += Math.trunc((speed * vector[1]) / CELL_UNITS);
+        // D310: ход по вертикали стягивает x, ход по горизонтали — y; диагональ (обе проекции ≠ 0) —
+        // ничего.
+        if (vector[0] === 0) xColumn[slot] = stepTowardAxis(xColumn[slot], speed);
+        else if (vector[1] === 0) yColumn[slot] = stepTowardAxis(yColumn[slot], speed);
         const next = Math.trunc(yColumn[slot] / CELL_UNITS) * grid.width + Math.trunc(xColumn[slot] / CELL_UNITS);
         if (next !== cell) {
           cellColumn[slot] = next;
+          enteredColumn[slot] = 1;
           if (creatureState === CreatureState.moving) columns[CreatureColumn.lastSurfaceCell][slot] = next;
           if (chokeColumn[slot] > 0) chokeColumn[slot]--;
           updatePathFrac(state, slot, next, telemetry);
@@ -523,7 +551,7 @@ function moveStep(state: SimState): void {
       // приносит фитнес даром» (§7.4).
       telemetry.idleTicks++;
       if (creatureState === CreatureState.waiting) {
-        const landmark = landmarkOf(state, cellColumn[slot]);
+        const landmark = waitLandmarkOf(state, slot);
         if (landmark >= 0) telemetry.chokeWaitTicksByLandmark[landmark]++;
       }
     }
@@ -531,6 +559,34 @@ function moveStep(state: SimState): void {
     accumulateZoneTicks(state, cellColumn[slot], telemetry);
     pushEvent(state, EventType.MOVE, columns[CreatureColumn.id][slot], 0, xColumn[slot], yColumn[slot]);
   }
+}
+
+/**
+ * Поперечная координата после стягивания к оси клетки за тик (D310): к середине `trunc(c / 1024) ×
+ * 1024 + 512` на `min(|отступ|, speed)`.
+ *
+ * **Чья клетка.** D310 говорит «к середине его клетки», а по D74 клетка пересчитывается после сдвига
+ * вдоль хода. Для поперечной оси это одна и та же клетка: ортогональный сдвиг меняет только
+ * продольную координату, а середина поперёк хода задаётся поперечной, поэтому она берётся из самой
+ * координаты. На повороте это столбец (ряд) клетки поворота — ось сосуда, в который существо
+ * поворачивает: вошедшее в клетку (20, 2) у западной кромки выходит на ось столбца 20 за восемь
+ * тиков, ещё не покинув ряд 2 (`sim.test.ts`, «D310»).
+ *
+ * **Скорость** — та же, что у сдвига вдоль хода: собственная, урезанная замедлением
+ * (`effectiveSpeed`). «Не быстрее скорости» (C3) — значит не быстрее, чем существо идёт в этот тик;
+ * замедленное тело не выправляется поперёк быстрее, чем идёт вперёд.
+ *
+ * Середину стягивание не переходит (`min`), поэтому клетку не меняет и из неё не выводит. Отступ по
+ * модулю не больше половины клетки, скорость — Int32: переполнения нет.
+ *
+ * @param c поперечная координата, единицы (≥ 0: поле начинается в нуле)
+ * @param speed скорость этого тика, единиц
+ */
+function stepTowardAxis(c: number, speed: number): number {
+  const offset = c - (Math.trunc(c / CELL_UNITS) * CELL_UNITS + HALF_CELL_UNITS);
+  if (offset > 0) return c - Math.min(offset, speed);
+  if (offset < 0) return c + Math.min(-offset, speed);
+  return c;
 }
 
 /**
@@ -766,6 +822,9 @@ function deathStep(state: SimState): void {
     foldLifetimeTicks(telemetry, state.activeTicks[slot], lifetimeCap);
     state.deathHeat[columns[CreatureColumn.cell][slot]]++;
     state.killed++;
+    // Биомасса убитого — тем же доступом, что и у утечки: доход §11.2 считает СУММУ за волну,
+    // иначе осколки и споры стоимостью 4 давали бы 0 или 1 АТФ случайно (D12).
+    state.killedBiomass += phenotypeOf(state, slot).biomassCost;
     state.alive--;
     dropTarget(state, slot);
     freeSlot(state, slot);
@@ -888,6 +947,21 @@ function towerDataOf(state: SimState, tower: number): TowerData {
 /** Код типа урона — индекс в `DAMAGE_TYPES`: поле `a` записи `TOWER_SHOT` и `b` записи `HIT`. */
 function damageTypeCode(type: DamageType): number {
   return DAMAGE_TYPES.indexOf(type);
+}
+
+/**
+ * Ориентир тика ожидания — D315: ориентир следующей по полю клетки, той самой, что `chokeAhead`
+ * проверяет на узкое место, а без него — ориентир клетки ожидания; −1, если нет ни того, ни другого.
+ *
+ * Ожидающее стоит ПЕРЕД узким местом по построению правила, а ориентиры перемычек `bloodstream`
+ * покрывают сами перемычки: запись по клетке ожидания их не находила, и карта `T_CHOKE`
+ * отбрасывалась за пустой телеметрией.
+ */
+function waitLandmarkOf(state: SimState, slot: number): number {
+  const next = nextCellOf(state, slot);
+  const ahead = next < 0 ? -1 : landmarkOf(state, next);
+  if (ahead >= 0) return ahead;
+  return landmarkOf(state, state.creatures.columns[CreatureColumn.cell][slot]);
 }
 
 /**
